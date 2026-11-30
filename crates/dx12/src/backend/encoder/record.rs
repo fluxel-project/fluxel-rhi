@@ -246,16 +246,35 @@ impl fluxel_rhi_core::backend::CommandBackend for Dx12 {
                         validate_compute_states(encoder, before, after)?;
                         (before, after)
                     };
-                    let discard = (texture.0.sparse.is_some() || texture.0.backing_heap.is_some())
+                    let new_backing = (texture.0.sparse.is_some()
+                        || texture.0.backing_heap.is_some())
                         && from_layout == api::ImageLayout::Undefined
-                        && barrier_op.ownership.is_none()
-                        && ((!depth && after == D3D12_RESOURCE_STATE_RENDER_TARGET)
+                        && barrier_op.ownership.is_none();
+                    let initialize_copy_target = new_backing
+                        && !encoder.is_compute
+                        && !depth
+                        && after == D3D12_RESOURCE_STATE_COPY_DEST
+                        // SAFETY: the cloned texture owns the queried native resource.
+                        && unsafe { texture.0.resource.GetDesc() }.Flags
+                            .contains(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+                    // Some CopyDst textures are native RTVs for blit lowering.
+                    // A newly aliased subresource needs metadata initialization
+                    // before that internal draw, even when CopyDst is its
+                    // public first-use layout.
+                    let discard = new_backing
+                        && (initialize_copy_target
+                            || (!depth && after == D3D12_RESOURCE_STATE_RENDER_TARGET)
                             || (depth && after == D3D12_RESOURCE_STATE_DEPTH_WRITE));
                     if discard && encoder.is_compute {
                         return Err(Error::Unsupported(
                             "DX12 attachment discard requires graphics queue",
                         ));
                     }
+                    let first_state = if initialize_copy_target {
+                        D3D12_RESOURCE_STATE_RENDER_TARGET
+                    } else {
+                        after
+                    };
                     // Legacy UAV barriers cover the entire resource. Emit at
                     // most one, outside the mip/layer/plane transition loop.
                     if transition::needs_uav_barrier(
@@ -280,7 +299,7 @@ impl fluxel_rhi_core::backend::CommandBackend for Dx12 {
                                     &texture.0.resource,
                                     subresource,
                                     before,
-                                    after,
+                                    first_state,
                                 );
                                 if discard {
                                     let region = D3D12_DISCARD_REGION {
@@ -298,6 +317,15 @@ impl fluxel_rhi_core::backend::CommandBackend for Dx12 {
                                         encoder
                                             .list
                                             .DiscardResource(&texture.0.resource, Some(&region));
+                                    }
+                                    if initialize_copy_target {
+                                        barrier_sub(
+                                            &encoder.list,
+                                            &texture.0.resource,
+                                            subresource,
+                                            first_state,
+                                            after,
+                                        );
                                     }
                                 }
                             }
