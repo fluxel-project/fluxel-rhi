@@ -1,4 +1,4 @@
-//! Real GPU checks for primitive topology and vertex input.
+//! DX12 input-assembler format admission and vertex decoding.
 #![cfg(all(windows, feature = "hardware-tests"))]
 use fluxel_rhi_core::api::*;
 use fluxel_rhi_dx12::Dx12Instance;
@@ -10,6 +10,29 @@ use support::block as block_on;
 
 #[test]
 fn compressed_vertex_formats_are_decoded() {
+    check_vertex_color(VertexFormat::Unorm8(4), [255, 0, 0, 255], [255, 0, 0, 255]);
+}
+
+#[test]
+fn packed_rgb10a2_vertex_color_is_normalized() {
+    let packed = 1023u32 | (514 << 10) | (257 << 20) | (2 << 30);
+    check_vertex_color(
+        VertexFormat::Rgb10a2Unorm,
+        packed.to_le_bytes(),
+        [255, 128, 64, 170],
+    );
+}
+
+#[test]
+fn bgra_vertex_color_is_swizzled() {
+    check_vertex_color(
+        VertexFormat::Bgra8Unorm,
+        [37, 103, 211, 169],
+        [211, 103, 37, 169],
+    );
+}
+
+fn check_vertex_color(format: VertexFormat, color_bytes: [u8; 4], expected: [u8; 4]) {
     let d = block_on(Dx12Instance::new().unwrap().open_default()).unwrap();
     let lane = d
         .lanes()
@@ -17,40 +40,10 @@ fn compressed_vertex_formats_are_decoded() {
         .find(|l| l.class == LaneClass::Graphics)
         .unwrap()
         .id;
-    let dir = std::env::temp_dir().join(format!("fluxel-vertex-formats-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let src = dir.join("vertex.hlsl");
-    let out = dir.join("vertex.dxil");
-    std::fs::write(&src, "struct O { float4 p : SV_Position; float3 c : LOCATION0; }; O vs_main(float2 p : LOCATION0, float4 c : LOCATION1, uint2 flags : LOCATION2) { O o; o.p=float4(p,0.5,1); o.c=(flags.x==3 && flags.y==5) ? c.rgb : float3(0,0,0); return o; } float4 ps_main(O i) : SV_Target0 { return float4(i.c,1); }").unwrap();
-    let status = std::process::Command::new("dxc")
-        .args(["-T", "vs_6_0", "-E", "vs_main", "-Fo"])
-        .arg(&out)
-        .arg(&src)
-        .output()
-        .expect("hardware test requires dxc in PATH");
-    assert!(
-        status.status.success(),
-        "{}",
-        String::from_utf8_lossy(&status.stderr)
-    );
-    let bytes = std::fs::read(&out).unwrap();
-    let result = std::process::Command::new("dxc")
-        .args(["-T", "ps_6_0", "-E", "ps_main", "-Fo"])
-        .arg(&out)
-        .arg(&src)
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    let pixel = std::fs::read(&out).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
     let vs = block_on(d.shader(ShaderDesc {
         label: None,
         format: ShaderFormat::Dxil,
-        bytes: Arc::from(bytes),
+        bytes: Arc::from(include_bytes!("assets/vertex_formats.vs.dxil").as_slice()),
         entries: vec![ShaderEntryPoint {
             name: "vs_main".into(),
             stage: ShaderStage::Vertex,
@@ -62,7 +55,7 @@ fn compressed_vertex_formats_are_decoded() {
     let ps = block_on(d.shader(ShaderDesc {
         label: None,
         format: ShaderFormat::Dxil,
-        bytes: Arc::from(pixel),
+        bytes: Arc::from(include_bytes!("assets/vertex_formats.ps.dxil").as_slice()),
         entries: vec![ShaderEntryPoint {
             name: "ps_main".into(),
             stage: ShaderStage::Fragment,
@@ -78,16 +71,16 @@ fn compressed_vertex_formats_are_decoded() {
             push_constants: &[],
         })
         .unwrap();
-    let pipeline = block_on(d.raster_pipeline(RasterPipelineDesc {
+    let descriptor = |color_format| RasterPipelineDesc {
         label: None,
-        layout,
+        layout: layout.clone(),
         vertex: PipelineStage {
-            module: vs,
+            module: vs.clone(),
             entry: "vs_main".into(),
             constants: vec![],
         },
         fragment: Some(PipelineStage {
-            module: ps,
+            module: ps.clone(),
             entry: "ps_main".into(),
             constants: vec![],
         }),
@@ -103,7 +96,7 @@ fn compressed_vertex_formats_are_decoded() {
                 VertexAttribute {
                     location: 1,
                     offset: 4,
-                    format: VertexFormat::Unorm8(4),
+                    format: color_format,
                 },
                 VertexAttribute {
                     location: 2,
@@ -134,14 +127,57 @@ fn compressed_vertex_formats_are_decoded() {
         },
         multiview: None,
         cache: None,
-    }))
-    .unwrap();
+    };
+    if format == VertexFormat::Unorm8(4) {
+        for unsupported in [
+            VertexFormat::Float16(3),
+            VertexFormat::Uint8(3),
+            VertexFormat::Sint8(3),
+            VertexFormat::Unorm8(3),
+            VertexFormat::Snorm8(3),
+            VertexFormat::Uint16(3),
+            VertexFormat::Sint16(3),
+            VertexFormat::Unorm16(3),
+            VertexFormat::Snorm16(3),
+            VertexFormat::Float64(1),
+            VertexFormat::Uint64(1),
+        ] {
+            let expected = Error::Unsupported("DX12 vertex format");
+            assert_eq!(d.vertex_format_support(unsupported), Err(expected.clone()));
+            assert_eq!(
+                d.raster_pipeline_support(&descriptor(unsupported)),
+                Err(expected.clone())
+            );
+            assert_eq!(
+                block_on(d.raster_pipeline(descriptor(unsupported))).err(),
+                Some(expected)
+            );
+        }
+    }
+    let candidate = descriptor(format);
+    let support = d.vertex_format_support(format);
+    assert_eq!(d.raster_pipeline_support(&candidate), support);
+    let creation = block_on(d.raster_pipeline(candidate));
+    let pipeline = match support {
+        Ok(()) => creation.unwrap(),
+        Err(error @ Error::Unsupported("DX12 input assembler vertex format"))
+            if matches!(
+                format,
+                VertexFormat::Rgb10a2Unorm | VertexFormat::Bgra8Unorm
+            ) =>
+        {
+            assert_eq!(creation.err(), Some(error));
+            println!("VERTEX_FORMAT_UNAVAILABLE: {format:?}");
+            return;
+        }
+        Err(error) => panic!("unexpected {format:?} capability result: {error:?}"),
+    };
     let color = d
         .create_texture(&TextureDesc {
             label: None,
             dimension: TextureDimension::D2,
             extent: [16, 16, 1],
-            array_layers: 2,
+            array_layers: 1,
             format: TextureFormat::Rgba8Unorm,
             mip_levels: 1,
             samples: 1,
@@ -149,28 +185,22 @@ fn compressed_vertex_formats_are_decoded() {
             view_formats: vec![],
         })
         .unwrap();
-    let views = |texture: &Texture<_>, format, aspect| {
-        (0..2)
-            .map(|layer| {
-                d.create_view(
-                    texture,
-                    &TextureViewDesc {
-                        format,
-                        dimension: TextureViewDimension::D2Array,
-                        aspects: aspect,
-                        mips: 0..1,
-                        layers: layer..layer + 1,
-                    },
-                )
-                .unwrap()
-            })
-            .collect::<Vec<_>>()
-    };
-    let colors = views(&color, TextureFormat::Rgba8Unorm, TextureAspects::COLOR);
+    let view = d
+        .create_view(
+            &color,
+            &TextureViewDesc {
+                format: TextureFormat::Rgba8Unorm,
+                dimension: TextureViewDimension::D2,
+                aspects: TextureAspects::COLOR,
+                mips: 0..1,
+                layers: 0..1,
+            },
+        )
+        .unwrap();
     let vertex = d
         .create_buffer(&BufferDesc {
             label: None,
-            size: 36,
+            size: 40,
             usage: BufferUsage::VERTEX.union(BufferUsage::COPY_DST),
             memory: MemoryClass::Device,
         })
@@ -178,19 +208,38 @@ fn compressed_vertex_formats_are_decoded() {
     let dst = d
         .create_buffer(&BufferDesc {
             label: None,
-            size: 8192,
+            size: 4096,
             usage: BufferUsage::COPY_DST.union(BufferUsage::MAP_READ),
             memory: MemoryClass::Readback,
         })
         .unwrap();
     let mut e = d.encoder(lane).unwrap();
-    let mut data = Vec::new();
+    let mut data = vec![0x5a; 4];
     for (x, y) in [(0xbc00u16, 0xbc00u16), (0x3c00, 0xbc00), (0, 0x3c00)] {
         data.extend_from_slice(&x.to_ne_bytes());
         data.extend_from_slice(&y.to_ne_bytes());
-        data.extend_from_slice(&[255, 0, 0, 255, 3, 5, 0, 0]);
+        data.extend_from_slice(&color_bytes);
+        data.extend_from_slice(&[3, 5, 0, 0]);
     }
     e.write_buffer(&vertex, 0, &data).unwrap();
+    e.transition_resources(&[ResourceTransition::Buffer(BufferBarrier {
+        target: BufferSlice {
+            buffer: &vertex,
+            range: 0..40,
+        },
+        usage: StateTransition {
+            from: BufferUses {
+                stages: StageMask::EMPTY,
+                accesses: AccessMask::EMPTY,
+            },
+            to: BufferUses {
+                stages: StageMask::VERTEX_INPUT,
+                accesses: AccessMask::VERTEX_READ,
+            },
+        },
+        ownership: None,
+    })])
+    .unwrap();
     let empty = TextureUses {
         stages: StageMask::EMPTY,
         accesses: AccessMask::EMPTY,
@@ -209,7 +258,7 @@ fn compressed_vertex_formats_are_decoded() {
                 texture: &color,
                 aspects: TextureAspects::COLOR,
                 mips: 0..1,
-                layers: 0..2,
+                layers: 0..1,
             },
             usage: StateTransition { from, to },
             layout: Some(layouts),
@@ -223,7 +272,7 @@ fn compressed_vertex_formats_are_decoded() {
     )])
     .unwrap();
     let attachments = [Some(ColorAttachment {
-        view: AttachmentView::Texture(&colors[0]),
+        view: AttachmentView::Texture(&view),
         resolve_target: None,
         load: LoadOp::Clear(ClearColor::Float([0.0, 0.0, 0.0, 1.0])),
         store: StoreOp::Store,
@@ -262,7 +311,7 @@ fn compressed_vertex_formats_are_decoded() {
     })
     .unwrap();
     pass.set_pipeline(&pipeline).unwrap();
-    pass.set_vertex_buffer(0, &vertex, 0..36).unwrap();
+    pass.set_vertex_buffer(0, &vertex, 4..40).unwrap();
     pass.draw(0..3, 0..1).unwrap();
     pass.finish().unwrap();
     e.transition_resources(&[barrier(
@@ -271,25 +320,23 @@ fn compressed_vertex_formats_are_decoded() {
         (ImageLayout::ColorAttachment, ImageLayout::CopySrc),
     )])
     .unwrap();
-    for layer in 0..2 {
-        e.texture_to_buffer(
-            TextureRegion {
-                texture: &color,
-                mip: 0,
-                origin: [0, 0, layer],
-                extent: [16, 16, 1],
-                aspect: TextureAspects::COLOR,
-            },
-            &dst,
-            TexelCopyBufferLayout {
-                offset: u64::from(layer) * 4096,
-                bytes_per_row: 256,
-                rows_per_image: 16,
-            },
-        )
-        .unwrap();
-    }
-    let ticket = e.readback_buffer(&dst, 0..8192).unwrap();
+    e.texture_to_buffer(
+        TextureRegion {
+            texture: &color,
+            mip: 0,
+            origin: [0, 0, 0],
+            extent: [16, 16, 1],
+            aspect: TextureAspects::COLOR,
+        },
+        &dst,
+        TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: 256,
+            rows_per_image: 16,
+        },
+    )
+    .unwrap();
+    let ticket = e.readback_buffer(&dst, 0..4096).unwrap();
     let id = PlanId {
         device: d.id(),
         ordinal: 755321,
@@ -325,5 +372,6 @@ fn compressed_vertex_formats_are_decoded() {
     // SAFETY: the awaited completion point covers the readback.
     let bytes = unsafe { block_on(d.read_after(ticket, &point)).unwrap().bytes };
     let center = 8 * 256 + 8 * 4;
-    assert_eq!(&bytes[center..center + 4], &[255, 0, 0, 255]);
+    assert_eq!(&bytes[center..center + 4], &expected, "{format:?}");
+    println!("{format:?} decoded readback: {expected:?}");
 }

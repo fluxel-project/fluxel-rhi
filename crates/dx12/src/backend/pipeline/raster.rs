@@ -491,14 +491,22 @@ fn admitted_vertex_format(device: &Dx12Device, format: api::VertexFormat) -> Res
         )
     }
     .map_err(native_error)?;
-    if !support
-        .Support1
-        .contains(D3D12_FORMAT_SUPPORT1_IA_VERTEX_BUFFER)
-    {
+    admit_input_assembler_format(native, support.Support1)
+}
+
+fn admit_input_assembler_format(
+    format: DXGI_FORMAT,
+    support: D3D12_FORMAT_SUPPORT1,
+) -> Result<DXGI_FORMAT> {
+    if !support.contains(D3D12_FORMAT_SUPPORT1_IA_VERTEX_BUFFER) {
         return Err(Error::Unsupported("DX12 input assembler vertex format"));
     }
-    Ok(native)
+    Ok(format)
 }
+
+#[cfg(test)]
+#[path = "../../tests/backend/pipeline/vertex_formats.rs"]
+mod vertex_format_tests;
 
 fn vertex_format(v: api::VertexFormat) -> Result<DXGI_FORMAT> {
     match v {

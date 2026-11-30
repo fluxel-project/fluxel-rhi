@@ -12,10 +12,7 @@ pub(super) fn make(
     if !buffer.usage.contains(api::BufferUsage::VERTEX) {
         return Err(Error::Unsupported("DX12 vertex buffer usage"));
     }
-    if offset.checked_add(size).is_none_or(|end| end > buffer.size) {
-        return Err(Error::InvalidRange);
-    }
-    let size = u32::try_from(size).map_err(|_| Error::InvalidRange)?;
+    let size = checked_size(buffer.size, offset, size)?;
     // SAFETY: the buffer retains the native resource throughout the query.
     let base = unsafe { buffer.resource.GetGPUVirtualAddress() };
     Ok(D3D12_VERTEX_BUFFER_VIEW {
@@ -24,3 +21,18 @@ pub(super) fn make(
         StrideInBytes: stride,
     })
 }
+
+/// Validates the portable byte range before narrowing it to D3D12's view ABI.
+///
+/// This is deliberately shared by direct lists and bundles.  A D3D12 vertex
+/// view encodes its byte size as `u32`, even though Core uses `u64` ranges.
+fn checked_size(buffer_size: u64, offset: u64, size: u64) -> api::Result<u32> {
+    if offset.checked_add(size).is_none_or(|end| end > buffer_size) {
+        return Err(Error::InvalidRange);
+    }
+    u32::try_from(size).map_err(|_| Error::InvalidRange)
+}
+
+#[cfg(test)]
+#[path = "../../tests/backend/encoder/vertex_view.rs"]
+mod tests;

@@ -10,32 +10,22 @@ use support::block as block_on;
 
 #[test]
 fn point_list() {
-    check_primitive(
-        PrimitiveTopology::PointList,
-        PolygonMode::Fill,
-        false,
-        false,
-    );
+    check_primitive(PrimitiveTopology::PointList, PolygonMode::Fill, None, false);
 }
 #[test]
 fn line_list() {
-    check_primitive(PrimitiveTopology::LineList, PolygonMode::Fill, false, false);
+    check_primitive(PrimitiveTopology::LineList, PolygonMode::Fill, None, false);
 }
 #[test]
 fn line_strip() {
-    check_primitive(
-        PrimitiveTopology::LineStrip,
-        PolygonMode::Fill,
-        false,
-        false,
-    );
+    check_primitive(PrimitiveTopology::LineStrip, PolygonMode::Fill, None, false);
 }
 #[test]
 fn triangle_strip() {
     check_primitive(
         PrimitiveTopology::TriangleStrip,
         PolygonMode::Fill,
-        false,
+        None,
         false,
     );
 }
@@ -44,7 +34,7 @@ fn polygon_line() {
     check_primitive(
         PrimitiveTopology::TriangleList,
         PolygonMode::Line,
-        false,
+        None,
         false,
     );
 }
@@ -54,7 +44,7 @@ fn triangle_strip_indexed_restart() {
     check_primitive(
         PrimitiveTopology::TriangleStrip,
         PolygonMode::Fill,
-        true,
+        Some(IndexFormat::Uint16),
         false,
     );
 }
@@ -64,17 +54,28 @@ fn multiview_triangle_strip_indexed_restart() {
     check_primitive(
         PrimitiveTopology::TriangleStrip,
         PolygonMode::Fill,
+        Some(IndexFormat::Uint16),
         true,
-        true,
+    );
+}
+
+#[test]
+fn triangle_strip_rejects_mismatched_restart_index_width() {
+    check_primitive(
+        PrimitiveTopology::TriangleStrip,
+        PolygonMode::Fill,
+        Some(IndexFormat::Uint32),
+        false,
     );
 }
 
 fn check_primitive(
     topology: PrimitiveTopology,
     polygon_mode: PolygonMode,
-    restart: bool,
+    strip_index_binding: Option<IndexFormat>,
     multiview: bool,
 ) {
+    let restart = strip_index_binding.is_some();
     let d = block_on(Dx12Instance::new().unwrap().open_default()).unwrap();
     let lane = d
         .lanes()
@@ -260,7 +261,9 @@ fn check_primitive(
         let buffer = d
             .create_buffer(&BufferDesc {
                 label: None,
-                size: 14,
+                // Keep the allocation four-byte aligned so the negative
+                // Uint32 binding reaches the strip-format validation.
+                size: 16,
                 usage: BufferUsage::INDEX.union(BufferUsage::COPY_DST),
                 memory: MemoryClass::Device,
             })
@@ -351,10 +354,20 @@ fn check_primitive(
     pass.set_pipeline(&pipeline).unwrap();
     pass.set_vertex_buffer(0, &vertex, 0..if restart { 144 } else { 72 })
         .unwrap();
-    if let Some(indices) = &indices {
-        pass.set_index_buffer(indices, 0..14, IndexFormat::Uint16)
+    if let (Some(indices), Some(index_format)) = (&indices, strip_index_binding) {
+        let mismatched = matches!(index_format, IndexFormat::Uint32);
+        let index_range = if mismatched { 0..16 } else { 0..14 };
+        pass.set_index_buffer(indices, index_range, index_format)
             .unwrap();
-        pass.draw_indexed(0..7, 0, 0..1).unwrap();
+        let result = pass.draw_indexed(0..7, 0, 0..1);
+        if mismatched {
+            assert!(
+                matches!(result, Err(Error::InvalidState)),
+                "strip restart must reject an index-buffer width that differs from the pipeline"
+            );
+            return;
+        }
+        result.unwrap();
     } else {
         pass.draw(0..3, 0..1).unwrap();
     }

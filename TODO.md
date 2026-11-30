@@ -594,11 +594,17 @@ only with an exact native representation or an explicit vertex-pulling
 contract with shader linkage, layout, and cost evidence.
 [DXGI format definitions](https://learn.microsoft.com/en-us/windows/win32/api/dxgiformat/ne-dxgiformat-dxgi_format)
 
-**Acceptance:** Read back normalized and swizzled vertex data from an actual
-raster draw. Check query and pipeline agreement, including early rejection
-for unsupported packed and 64-bit formats. Check primary and bundle usage,
-overflow, non-16-byte offsets, zero stride, strip restart, and negative base
-vertex on indexed draws.
+**Device evidence boundary:** The tested hardware supports both packed
+formats. A unit test verifies the shared rejection when the input-assembler
+support bit is absent. Re-run the public query and pipeline parity fixture
+on a device that omits this bit for either packed format.
+
+**Verified:** GPU draws read back packed normalized and BGRA-swizzled vertex
+values. Format query, support query, and creation reject unmapped formats.
+Primary and bundle draws cover zero stride and a four-byte base offset.
+Admission rejects wrong usage and out-of-bounds views. A unit test covers
+native view-size narrowing. Indexed readbacks cover strip restart and negative
+base vertex. A width mismatch with the strip restart format is rejected.
 
 ### DX12 mesh output topology
 

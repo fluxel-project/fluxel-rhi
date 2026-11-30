@@ -410,6 +410,11 @@ creation verifies that each required format has a matching active typed 2D
 UAV register span. PSV0 identifies the register and view kind. The shader
 author supplies the operation and signedness contract for 32-bit atomics.
 
+DX12 vertex format support and raster input layout creation share the
+native input-assembler format check. Packed RGB10A2 UNORM and BGRA8 UNORM
+use their exact DXGI formats. Primary and bundle vertex views interpret
+their ranges as byte offsets and share usage, bounds, and native size checks.
+
 WGSL vertex and instance indices include the draw's starting offsets.
 Shader Model 6.8 vertex programs add `SV_StartVertexLocation` and
 `SV_StartInstanceLocation` to the corresponding native IDs. They use
