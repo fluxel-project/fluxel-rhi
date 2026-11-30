@@ -376,12 +376,17 @@ operations independently. DXC emitted the ten advertised operations in
 each address space. DX12 uses descriptor-table buffer bindings and checks
 OPTIONS11 for that path. OPTIONS9 qualifies group-shared operations.
 
-**Acceptance:** On each supported path, read back original and resulting
-values for add, signed and unsigned min/max, bitwise operations, exchange
-and compare-exchange. Include high bits, negative values, failed exchange,
-alignment and raw or structured buffer binding. Check rejection for an
-unsupported address space, lower shader profiles, non-compute programs,
-and a declared shader model above the device limit.
+**Evidence:** `int64_atomic_gpu` compares all twenty operation capabilities
+with the two native address-space gates. On Radeon 780M, native HLSL and
+stripped DXIL return the original and final values for all ten operations
+in raw buffers, structured buffers and workgroup memory, including both
+compare-exchange outcomes. Both buffer views use a nonzero offset and
+preserve guard bytes around and within their records. Misaligned and
+out-of-range views, lower shader profiles, non-compute entries, and HLSL
+profiles above the device maximum are refused. Radeon 780M and Microsoft
+Basic Render Driver both advertise both address spaces. Re-run the
+domain-capability refusal on an adapter without OPTIONS9 group-shared or
+OPTIONS11 descriptor-heap Int64 atomic support.
 
 ### DX12 floating-point atomics, memory qualifiers, and cooperative matrix
 
