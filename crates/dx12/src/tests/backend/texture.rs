@@ -2,6 +2,30 @@
 use super::*;
 
 #[test]
+fn float_filterability_requires_single_sample_load_and_filter_support() {
+    let load = D3D12_FORMAT_SUPPORT1_SHADER_LOAD;
+    let filter = D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE;
+    let both = load | filter;
+    for format in [
+        api::TextureFormat::R32Float,
+        api::TextureFormat::Rg32Float,
+        api::TextureFormat::Rgba32Float,
+    ] {
+        assert!(!filterable_color(format, 1, load));
+        assert!(!filterable_color(format, 1, filter));
+        assert!(filterable_color(format, 1, both));
+        assert!(!filterable_color(format, 4, both));
+    }
+    assert!(!filterable_color(api::TextureFormat::Rgba8Uint, 1, both));
+    assert!(!filterable_color(api::TextureFormat::Depth32Float, 1, both));
+    assert_eq!(sample_load_requirement(1), load);
+    assert_eq!(
+        sample_load_requirement(4),
+        D3D12_FORMAT_SUPPORT1_MULTISAMPLE_LOAD
+    );
+}
+
+#[test]
 fn bc_subsets_reject_non_dxgi_and_invalid_layouts() {
     let mut desc = api::TextureDesc {
         label: None,

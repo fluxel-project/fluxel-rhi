@@ -258,12 +258,17 @@ the explicit upload and readback heap capability.
 
 ### DX12 texture format admission
 
-**Acceptance gate.** Compare `texture_support().filterable` with float
-sampled bind-group creation for R32Float, Rg32Float, and Rgba32Float. Check
-WGSL with a filtering sampler and an output readback on supported hardware.
-On load-only formats, exercise a nonfiltering layout and reject filtering.
-Check that multisampled float, integer, and depth views require multisample
-load support and do not report filterability.
+**Float sampling evidence:** `float_texture_filter_gpu` compares
+`texture_support().filterable` with sampled bind-group creation for
+R32Float, Rg32Float, and Rgba32Float. All three admit linear sampling on
+Radeon 780M. WGSL readback checks raw loads and two interpolated values per
+format. Its 4× float, integer, and depth cases report no filterability,
+admit the typed multisampled load slot, and reject a single-sample view in it.
+A unit test checks the native load and filter support bits independently.
+Run the existing bind-group refusal and load case on an adapter that exposes
+one of these single-sample formats with shader load but without linear filtering.
+
+**Remaining acceptance.**
 Compare `storage_texture_binding_support` with single-entry layout creation
 for read, write, read-write and atomic access. Include typed store-only
 formats, BGRA storage, sRGB view formats, D2Array and unsupported cube storage
