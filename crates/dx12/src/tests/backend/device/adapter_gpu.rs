@@ -13,9 +13,10 @@ use windows::Win32::{
     Foundation::LUID,
     Graphics::{
         Direct3D12::{
-            D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_FEATURE_D3D12_OPTIONS16,
+            D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_FEATURE_D3D12_OPTIONS14,
+            D3D12_FEATURE_D3D12_OPTIONS16, D3D12_FEATURE_DATA_D3D12_OPTIONS14,
             D3D12_FEATURE_DATA_D3D12_OPTIONS16, ID3D12CommandAllocator, ID3D12GraphicsCommandList,
-            ID3D12GraphicsCommandList9,
+            ID3D12GraphicsCommandList8, ID3D12GraphicsCommandList9,
         },
         Dxgi::DXGI_ERROR_NOT_FOUND,
     },
@@ -122,7 +123,7 @@ fn core_adapters_match_dxgi_and_open_on_their_native_luids() -> Result<()> {
 }
 
 #[test]
-fn dynamic_depth_bias_capability_matches_options16_and_command_list9() -> Result<()> {
+fn dynamic_raster_capabilities_match_native_options_and_command_lists() -> Result<()> {
     let native_instance = Dx12Instance::new()?;
     let instance = native_instance.instance()?;
     let Some(adapter) = instance.enumerate()?.into_iter().next() else {
@@ -155,7 +156,22 @@ fn dynamic_depth_bias_capability_matches_options16_and_command_list9() -> Result
         && options.DynamicDepthBiasSupported.as_bool();
     assert_eq!(caps.dynamic_depth_bias, options16);
     assert_eq!(caps.dynamic_depth_bias_clamp, options16);
-    if options16 {
+    let mut stencil = D3D12_FEATURE_DATA_D3D12_OPTIONS14::default();
+    // SAFETY: the live device receives the exact writable OPTIONS14 structure.
+    let options14 = unsafe {
+        device.0.native.CheckFeatureSupport(
+            D3D12_FEATURE_D3D12_OPTIONS14,
+            (&mut stencil as *mut _) as *mut _,
+            std::mem::size_of_val(&stencil) as u32,
+        )
+    }
+    .is_ok()
+        && stencil
+            .IndependentFrontAndBackStencilRefMaskSupported
+            .as_bool();
+    assert_eq!(caps.stencil_reference_per_face, options14);
+    assert_eq!(caps.stencil_masks_per_face, options14);
+    if options14 || options16 {
         // SAFETY: the returned allocator/list belong to this live device and
         // are used only to validate the interface required by lowering.
         let allocator = unsafe {
@@ -177,7 +193,15 @@ fn dynamic_depth_bias_capability_matches_options16_and_command_list9() -> Result
                 )
         }
         .map_err(native_error)?;
-        assert!(list.cast::<ID3D12GraphicsCommandList9>().is_ok());
+        if options14 {
+            assert!(list.cast::<ID3D12GraphicsCommandList8>().is_ok());
+        }
+        if options16 {
+            assert!(list.cast::<ID3D12GraphicsCommandList9>().is_ok());
+        }
     }
+    println!(
+        "OPTIONS14 independent stencil faces: {options14}; OPTIONS16 dynamic bias: {options16}"
+    );
     Ok(())
 }

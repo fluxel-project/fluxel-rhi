@@ -878,19 +878,19 @@ and clamp admission from the same OPTIONS16 bit.
 
 ### DX12 per-face stencil references
 
-**Status:** Core raster passes and DX12 secondary work can set independent
-dynamic front and back stencil references on devices that report the DX12
-OPTIONS14 feature. Secondary work also records blend constants and shared
-stencil references. Graphics state restoration replays the primary values.
-Raster and mesh pipelines admit independent static read and write masks.
+**Verified:** `per_face_stencil_gpu` checks the effects of distinct front
+and back references and static read and write masks on opposite-facing
+primitives. It reads both active layers of a multiview raster pass and
+checks both faces with a separate mesh pipeline. The fixture distinguishes
+cached pipelines with different masks, checks read-only stencil admission
+and nonfinite secondary blend rejection, and verifies that shared reference
+writes update both faces. Repeated bundles and a typed-clear internal draw
+preserve primary stencil references and blend constants. The native
+capability probe matches both Core flags against OPTIONS14 and command list 8.
 
-**Acceptance:** Render opposite-facing primitives against distinct
-references. Verify state restoration after internal draws and repeated bundles
-with both default and explicitly set primary references and blend constants.
-Cover setting a shared value after a split value, nonfinite blend values,
-and unsupported-device rejection. Verify independent static masks, read-only
-attachment admission, and cache separation for distinct masks. Include mesh
-and multiview on devices that support the respective combinations.
+**Remaining device evidence:** Run the early-rejection fixture on a DX12
+adapter without independent front and back stencil support. The combined
+mesh multiview route follows the separate N04 boundary below.
 
 ### DX12 shader view index
 
