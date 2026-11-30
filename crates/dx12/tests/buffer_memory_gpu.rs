@@ -105,7 +105,26 @@ fn mapped_upload_to_odd_uniform_and_direct_device_readback() {
             push_constants: &[],
         })
         .unwrap();
-    let shader = block(d.shader(ShaderDesc { label: None, format: ShaderFormat::Wgsl, bytes: Arc::from(&b"struct U { a: vec4<u32>, b: u32 }; @group(0) @binding(0) var<uniform> u: U; @group(0) @binding(1) var<storage,read_write> out: array<u32>; @compute @workgroup_size(1) fn main() { out[0] = u.b; }"[..]), entries: vec![ShaderEntryPoint { name: "main".into(), stage: ShaderStage::Compute, workgroup_size: Some([1,1,1]) }], required_features: vec![] })).unwrap();
+    // Five scalar members keep the logical binding size at 20 bytes. A vec4
+    // member would give the struct 16-byte alignment and a padded size of 32.
+    let source = b"
+struct Uniforms { a: u32, b: u32, c: u32, d: u32, payload: u32 };
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var<storage, read_write> out: array<u32>;
+@compute @workgroup_size(1) fn main() { out[0] = u.payload; }
+";
+    let shader = block(d.shader(ShaderDesc {
+        label: None,
+        format: ShaderFormat::Wgsl,
+        bytes: Arc::from(&source[..]),
+        entries: vec![ShaderEntryPoint {
+            name: "main".into(),
+            stage: ShaderStage::Compute,
+            workgroup_size: Some([1, 1, 1]),
+        }],
+        required_features: vec![],
+    }))
+    .unwrap();
     let pipeline = block(d.compute().unwrap().create_pipeline(ComputePipelineDesc {
         label: None,
         layout: pipeline_layout,
