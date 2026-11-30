@@ -147,6 +147,13 @@ completion requests. It does not establish multi-queue conformance, arbitrary
 plans, or native partial/indeterminate recovery. The RenderGraph's compiler,
 hazard analysis, and resource-retirement tests belong to its own repository.
 
+DX12's `frames_in_flight_gpu` reuses one plan for three submissions before any
+host wait and verifies each resource before and after reuse. The backend
+tests verify distinct native fence values and independently retiring lanes.
+A separate child-process test injects a late QueueSignal failure after an
+earlier signal and verifies that the finite fence retires its owners while
+unsignaled compute and sparse mapping owners remain quarantined.
+
 Failure-boundary tests cover exact None/Partial/Unknown slot cases, clean
 presentation rejection/retry, and image/value/checkpoint/uncertainty Drop
 ordering through failure drain. The ignored GPU fixtures were explicitly

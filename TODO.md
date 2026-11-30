@@ -887,7 +887,9 @@ HDR display and pixel acceptance are pending.
 The output snapshot includes the system SDR white level when the active
 display paths identify an unambiguous target value.
 Opt-in HDR10 metadata write and clear use the current swapchain generation.
-The SDR window probe confirmed that the route is unavailable on its output.
+`surface_formats_gpu` verified that the SDR route rejects HDR10 configuration
+and metadata on the active sRGB output of the Radeon 780M. Its positive
+HDR10 branch requires an HDR-active output.
 Success means DXGI accepted the metadata. The display can ignore it.
 
 **Acceptance:** Reconfigure a live HWND between linear and sRGB views and
@@ -1037,20 +1039,17 @@ profile that separates ordinary raster recording from split recovery. Only
 then choose direct-indexed state or an explicit split-eligible pass contract;
 verify unchanged state restoration after multiple splits.
 
-### P7-RG-FRAMES-IN-FLIGHT — exercise cached plans with multiple live frames
+### DX12 visual verification for multithreaded recording
 
-**Status:** The example frame helper constructs a small plan per invocation and
-waits for device idle after each frame. It is a smoke path and does not measure
-cached-plan reuse, completion-frontier retirement, or overlapping frames.
-The DX12 `frames_in_flight_gpu` fixture submits three frames from a single
-cached plan before waiting. It records CPU and GPU timings and verifies each
-buffer's initial and recycled value after its covering checkpoint. DX12
-backend tests verify distinct native fence values and independently retire
-compute owners after direct retirement registration fails.
+**Status:** Example 13 completes the DX12 presentation smoke. Its first
+RenderDoc replay contains only the black clear. The expected scene includes
+a starfield and ships. A delayed capture with all resources retained timed
+out.
 
-**Remaining acceptance:** Fail a later handoff after a lane signal. Verify that
-earlier owners retire at that signal and later unsignaled owners stay
-quarantined, including sparse mapping owners.
+**Acceptance:** Read back the real GPU output of the current secondary
+workload and inspect the starfield and ship geometry. Use that output to
+distinguish the live bundle route from replay behavior before changing the
+example or backend. Keep the windowed presentation evidence separately.
 
 ### P4-AS-ARRAY-VK — Vulkan fixed acceleration-structure arrays
 
