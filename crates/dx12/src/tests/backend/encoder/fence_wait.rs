@@ -1,6 +1,6 @@
 //! Fence completion, wakeup, cancellation, and device-loss regressions.
 
-use super::{Dx12FenceFuture, fence_progress};
+use super::{fence_progress, Dx12FenceFuture};
 use fluxel_rhi_core::api::Error;
 
 #[test]
@@ -18,6 +18,92 @@ fn fence_future_is_send() {
 
 #[cfg(feature = "hardware-tests")]
 #[test]
+fn cached_plan_issues_distinct_native_fence_values() {
+    use crate::backend::Dx12Instance;
+    use fluxel_rhi_core::api::*;
+    use std::sync::Arc;
+
+    let device = support::block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    let lane = device
+        .lanes()
+        .iter()
+        .find(|lane| lane.class == LaneClass::Graphics)
+        .unwrap()
+        .id;
+    let buffer = device
+        .create_buffer(&BufferDesc {
+            label: None,
+            size: 12,
+            usage: BufferUsage::COPY_DST,
+            memory: MemoryClass::Device,
+        })
+        .unwrap();
+    // SAFETY: one graphics-lane step receives fresh work for each execution.
+    let plan = unsafe {
+        SubmissionPlan::from_compiled(
+            PlanId {
+                device: device.id(),
+                ordinal: 998_411,
+            },
+            Arc::from([StepDesc {
+                lane,
+                kind: StepKind::Commands,
+                waits: vec![],
+            }]),
+        )
+    };
+    let step = plan.step(0);
+    let mut points = Vec::new();
+    let mut previous_value = 0;
+    for frame in 0..3u32 {
+        let mut encoder = device.encoder(lane).unwrap();
+        encoder
+            .write_buffer(&buffer, u64::from(frame) * 4, &frame.to_le_bytes())
+            .unwrap();
+        let work = encoder.finish().unwrap();
+        // SAFETY: each list is consumed once on its recording lane. The
+        // writes use disjoint ranges on the same ordered queue.
+        let result = unsafe {
+            device.queue().submit(SubmitPacket {
+                plan: plan.clone(),
+                steps: vec![BoundStep {
+                    step,
+                    payload: StepPayload::Commands(vec![work]),
+                }],
+                completion: CompletionRequest::End,
+            })
+        };
+        let SubmitOutcome::Accepted(receipt) = result else {
+            panic!("frame {frame} submission rejected");
+        };
+        let [checkpoint] = receipt.checkpoints.as_slice() else {
+            panic!("expected one completion point for frame {frame}");
+        };
+        assert_eq!(checkpoint.covers.lane_frontiers, vec![(lane, step)]);
+        // SAFETY: inspect the retained fence identity and value without
+        // modifying the completion point or its native fence.
+        let native = unsafe { checkpoint.point.native_ref() };
+        // SAFETY: this device owns the graphics queue fence for this test.
+        assert_eq!(native.fence, unsafe { device.native_ref() }.0.fence);
+        assert!(native.value > previous_value);
+        previous_value = native.value;
+        points.push(checkpoint.point.clone());
+    }
+    for point in points {
+        support::block(device.wait_completion(&point)).unwrap();
+        assert!(matches!(
+            device.completion_status(&point),
+            Ok(CompletionState::Complete)
+        ));
+    }
+}
+
+#[cfg(feature = "hardware-tests")]
+#[path = "../support.rs"]
+mod support;
+
+#[cfg(feature = "hardware-tests")]
+#[test]
 fn native_wait_yields_wakes_and_can_be_cancelled() {
     use crate::backend::{Dx12, Dx12Instance};
     use fluxel_rhi_core::api::{AdapterId, DeviceId, DeviceRequest, InstanceId};
@@ -25,7 +111,7 @@ fn native_wait_yields_wakes_and_can_be_cancelled() {
     use std::{
         future::Future,
         pin::Pin,
-        sync::{Arc, Mutex, atomic::Ordering},
+        sync::{atomic::Ordering, Arc, Mutex},
         task::{Context, Poll, Wake, Waker},
         thread,
         time::{Duration, Instant},
