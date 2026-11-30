@@ -174,6 +174,118 @@ fn color_footprint_uses_the_selected_alignment_rules() {
 }
 
 #[test]
+fn volume_footprint_splits_compact_final_slice_without_scratch() {
+    use fluxel_rhi_core::api::TextureFormat::Rgba8Unorm;
+
+    let mut footprint = super::color_copy_footprint(
+        Rgba8Unorm,
+        TextureDimension::D3,
+        TexelCopyBufferLayout {
+            offset: 4,
+            bytes_per_row: 20,
+            rows_per_image: 4,
+        },
+        [3, 3, 2],
+        true,
+    )
+    .unwrap();
+    assert_eq!(footprint.byte_end, 136);
+
+    let tail = footprint
+        .split_volume_tail(136)
+        .expect("the logical final byte excludes the last padded row");
+    assert_eq!(footprint.placed.Offset, 4);
+    assert_eq!(footprint.placed.Footprint.Height, 4);
+    assert_eq!(footprint.placed.Footprint.Depth, 1);
+    assert_eq!(tail.placed.Offset, 84);
+    assert_eq!(tail.placed.Footprint.Height, 3);
+    assert_eq!(tail.placed.Footprint.Depth, 1);
+    assert_eq!(tail.row_bytes, 12);
+    assert_eq!(tail.size(), 52);
+    assert!(!tail.needs_scratch());
+}
+
+#[test]
+fn volume_footprint_uses_scratch_for_legacy_unaligned_tail() {
+    use fluxel_rhi_core::api::TextureFormat::Rgba8Unorm;
+
+    let mut footprint = super::color_copy_footprint(
+        Rgba8Unorm,
+        TextureDimension::D3,
+        TexelCopyBufferLayout {
+            offset: 512,
+            bytes_per_row: 256,
+            rows_per_image: 3,
+        },
+        [3, 2, 2],
+        false,
+    )
+    .unwrap();
+    assert_eq!(footprint.byte_end, 1548);
+
+    let tail = footprint
+        .split_volume_tail(1548)
+        .expect("the logical final byte excludes the last padded row");
+    assert_eq!(footprint.placed.Footprint.Depth, 1);
+    assert_eq!(tail.placed.Offset, 1280);
+    assert_eq!(tail.placed.Footprint.Height, 2);
+    assert_eq!(tail.placed.Footprint.Depth, 1);
+    assert_eq!(tail.row_bytes, 12);
+    assert_eq!(tail.size(), 268);
+    assert!(tail.needs_scratch());
+}
+
+#[test]
+fn volume_footprint_keeps_native_fast_path_when_final_padding_is_present() {
+    use fluxel_rhi_core::api::TextureFormat::Rgba8Unorm;
+
+    let mut footprint = super::color_copy_footprint(
+        Rgba8Unorm,
+        TextureDimension::D3,
+        TexelCopyBufferLayout {
+            offset: 512,
+            bytes_per_row: 256,
+            rows_per_image: 3,
+        },
+        [3, 2, 2],
+        false,
+    )
+    .unwrap();
+    assert!(footprint.split_volume_tail(1804).is_none());
+    assert_eq!(footprint.placed.Offset, 512);
+    assert_eq!(footprint.placed.Footprint.Height, 3);
+    assert_eq!(footprint.placed.Footprint.Depth, 2);
+}
+
+#[test]
+fn volume_footprint_does_not_split_single_row_or_full_height_images() {
+    use fluxel_rhi_core::api::TextureFormat::Rgba8Unorm;
+
+    for (extent, rows_per_image) in [([3, 1, 2], 1), ([3, 3, 2], 3)] {
+        let mut footprint = super::color_copy_footprint(
+            Rgba8Unorm,
+            TextureDimension::D3,
+            TexelCopyBufferLayout {
+                offset: 4,
+                bytes_per_row: 20,
+                rows_per_image,
+            },
+            extent,
+            true,
+        )
+        .unwrap();
+        let original_offset = footprint.placed.Offset;
+        let original_height = footprint.placed.Footprint.Height;
+        let original_depth = footprint.placed.Footprint.Depth;
+        let logical_end = footprint.byte_end;
+        assert!(footprint.split_volume_tail(logical_end).is_none());
+        assert_eq!(footprint.placed.Offset, original_offset);
+        assert_eq!(footprint.placed.Footprint.Height, original_height);
+        assert_eq!(footprint.placed.Footprint.Depth, original_depth);
+    }
+}
+
+#[test]
 fn generic_copies_round_trip_real_gpu_bytes() {
     let (device, lane) = device_and_lane();
     let source = device

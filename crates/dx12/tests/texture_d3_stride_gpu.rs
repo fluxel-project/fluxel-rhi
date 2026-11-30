@@ -1,8 +1,10 @@
 //! D3 texture writes preserve distinct slices across GPU readback.
 #![cfg(all(windows, feature = "hardware-tests"))]
 use fluxel_rhi_core::api::*;
-use fluxel_rhi_dx12::Dx12Instance;
+use fluxel_rhi_dx12::{Dx12, Dx12Instance};
 use std::sync::Arc;
+#[path = "texture_d3_stride_gpu/texel_aligned.rs"]
+mod texel_aligned;
 #[path = "support/mod.rs"]
 mod support;
 use support::block;

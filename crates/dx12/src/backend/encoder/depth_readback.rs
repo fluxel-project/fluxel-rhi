@@ -27,7 +27,7 @@ impl PlaneFootprints {
     }
 }
 
-fn scratch_buffer(encoder: &Dx12Encoder, size: u64) -> Result<ID3D12Resource, Error> {
+pub(super) fn scratch_buffer(encoder: &Dx12Encoder, size: u64) -> Result<ID3D12Resource, Error> {
     let heap = D3D12_HEAP_PROPERTIES {
         Type: D3D12_HEAP_TYPE_DEFAULT,
         CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_UNKNOWN,

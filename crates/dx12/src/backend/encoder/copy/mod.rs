@@ -10,13 +10,17 @@ use std::mem::ManuallyDrop;
 use fluxel_rhi_core::api::{self, Error, Result};
 use windows::{
     Win32::Graphics::Direct3D12::{
-        D3D12_BOX, D3D12_PLACED_SUBRESOURCE_FOOTPRINT, D3D12_SUBRESOURCE_FOOTPRINT,
+        D3D12_BOX, D3D12_PLACED_SUBRESOURCE_FOOTPRINT, D3D12_RESOURCE_STATE_COPY_DEST,
+        D3D12_RESOURCE_STATE_COPY_SOURCE, ID3D12Resource,
     },
     core::Interface,
 };
 
 use super::{Dx12Encoder, copy_location};
 use crate::backend::{Dx12Buffer, Dx12Texture};
+
+mod footprint;
+pub(super) use footprint::{ColorCopyFootprint, color_copy_footprint};
 
 fn same_resource(
     left: &windows::Win32::Graphics::Direct3D12::ID3D12Resource,
@@ -86,92 +90,6 @@ pub(super) fn validate_region(
             }
         })
         .ok_or(Error::InvalidRange)
-}
-
-/// A native buffer footprint covering exactly the copied color rows plus the
-/// caller's inter-image padding. Array images occupy consecutive row bands.
-pub(super) struct ColorCopyFootprint {
-    pub(super) placed: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
-    pub(super) byte_end: u64,
-    pub(super) copy_height: u32,
-    pub(super) array_layer_height: u32,
-}
-
-pub(super) fn color_copy_footprint(
-    format: api::TextureFormat,
-    dimension: api::TextureDimension,
-    layout: api::TexelCopyBufferLayout,
-    extent: [u32; 3],
-    texel_aligned: bool,
-) -> Result<ColorCopyFootprint> {
-    use crate::backend::texture::{bc_block_bytes, color_texel_bytes, dxgi_format};
-    use windows::Win32::Graphics::Direct3D12::{
-        D3D12_TEXTURE_DATA_PITCH_ALIGNMENT, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT,
-    };
-    let block = bc_block_bytes(format);
-    let block_extent = if block.is_some() { 4 } else { 1 };
-    let unit_bytes = block
-        .or_else(|| color_texel_bytes(format))
-        .ok_or(Error::Unsupported("DX12 color texture copy format"))?;
-    let columns = extent[0].div_ceil(block_extent);
-    let rows = extent[1].div_ceil(block_extent);
-    let tight = columns.checked_mul(unit_bytes).ok_or(Error::InvalidRange)?;
-    let (offset_alignment, pitch_alignment) = if texel_aligned {
-        (unit_bytes, unit_bytes)
-    } else {
-        (
-            D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT,
-            D3D12_TEXTURE_DATA_PITCH_ALIGNMENT,
-        )
-    };
-    if layout.offset % u64::from(offset_alignment) != 0
-        || layout.bytes_per_row < tight
-        || layout.bytes_per_row % pitch_alignment != 0
-        || layout.rows_per_image < rows
-    {
-        return Err(Error::InvalidRange);
-    }
-    let preceding_rows = u64::from(layout.rows_per_image) * u64::from(extent[2] - 1);
-    let byte_end = preceding_rows
-        .checked_add(u64::from(rows - 1))
-        .and_then(|n| n.checked_mul(u64::from(layout.bytes_per_row)))
-        .and_then(|n| n.checked_add(u64::from(tight)))
-        .and_then(|n| n.checked_add(layout.offset))
-        .ok_or(Error::InvalidRange)?;
-    let is_volume = dimension == api::TextureDimension::D3;
-    let footprint_rows = if !is_volume {
-        u32::try_from(preceding_rows + u64::from(rows)).map_err(|_| Error::InvalidRange)?
-    } else if extent[2] > 1 {
-        layout.rows_per_image
-    } else {
-        rows
-    };
-    let height = footprint_rows
-        .checked_mul(block_extent)
-        .ok_or(Error::InvalidRange)?;
-    let array_layer_height = if !is_volume && extent[2] > 1 {
-        layout
-            .rows_per_image
-            .checked_mul(block_extent)
-            .ok_or(Error::InvalidRange)?
-    } else {
-        0
-    };
-    Ok(ColorCopyFootprint {
-        placed: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
-            Offset: layout.offset,
-            Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
-                Format: dxgi_format(format),
-                Width: columns * block_extent,
-                Height: height,
-                Depth: if is_volume { extent[2] } else { 1 },
-                RowPitch: layout.bytes_per_row,
-            },
-        },
-        byte_end,
-        copy_height: rows * block_extent,
-        array_layer_height,
-    })
 }
 
 pub(crate) fn buffer(
@@ -439,47 +357,110 @@ pub(crate) fn buffer_to_texture(
     if super::super::texture::is_depth(target.0.desc.format) {
         return super::depth_readback::buffer_to_texture(encoder, src, layout, dst);
     }
-    let (subresource, footprint) = validate_color_upload(encoder, src, layout, &dst, target)?;
+    let (subresource, mut footprint) = validate_color_upload(encoder, src, layout, &dst, target)?;
+    let tail = footprint.split_volume_tail(src.size);
+    let scratch = tail
+        .as_ref()
+        .filter(|tail| tail.needs_scratch())
+        .map(|tail| super::depth_readback::scratch_buffer(encoder, tail.size()))
+        .transpose()?;
     let is_array = target.0.desc.dimension != api::TextureDimension::D3;
     let layers = if is_array { dst.extent[2] } else { 1 };
     for layer in 0..layers {
-        let mut from = copy_location(&src.resource, footprint.placed, true, 0);
-        let mut to = copy_location(
-            &target.0.resource,
-            D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(),
-            false,
-            subresource + layer * target.0.desc.mip_levels,
-        );
-        // SAFETY: layout and region validation established copy bounds; both FFI
-        // locations own COM clones released immediately after synchronous encoding.
-        unsafe {
-            let box_ = D3D12_BOX {
-                left: 0,
-                top: layer * footprint.array_layer_height,
-                front: 0,
-                right: footprint.placed.Footprint.Width,
-                bottom: layer * footprint.array_layer_height + footprint.copy_height,
-                back: if is_array { 1 } else { dst.extent[2] },
-            };
-            encoder.list.CopyTextureRegion(
-                &to,
+        record_color_upload(
+            encoder,
+            (&src.resource, footprint.placed),
+            (
+                &target.0.resource,
+                subresource + layer * target.0.desc.mip_levels,
+            ),
+            [
                 dst.origin[0],
                 dst.origin[1],
-                if target.0.desc.dimension == api::TextureDimension::D3 {
-                    dst.origin[2]
-                } else {
-                    0
-                },
-                &from,
-                Some(&box_),
+                if is_array { 0 } else { dst.origin[2] },
+            ],
+            layer * footprint.array_layer_height,
+            footprint.copy_height,
+        );
+    }
+    if let Some(tail) = tail {
+        let mut placed = tail.placed;
+        let source = if let Some(scratch) = scratch.as_ref() {
+            // SAFETY: the validated tail range fits the source and the private
+            // scratch starts in COPY_DEST. Reading intervening padding is safe.
+            unsafe {
+                encoder.list.CopyBufferRegion(
+                    scratch,
+                    0,
+                    &src.resource,
+                    placed.Offset,
+                    tail.size(),
+                );
+            }
+            super::barrier(
+                &encoder.list,
+                scratch,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+                D3D12_RESOURCE_STATE_COPY_SOURCE,
             );
-            ManuallyDrop::drop(&mut from.pResource);
-            ManuallyDrop::drop(&mut to.pResource);
-        }
+            placed.Offset = 0;
+            scratch
+        } else {
+            &src.resource
+        };
+        record_color_upload(
+            encoder,
+            (source, placed),
+            (&target.0.resource, subresource),
+            [
+                dst.origin[0],
+                dst.origin[1],
+                dst.origin[2] + footprint.placed.Footprint.Depth,
+            ],
+            0,
+            footprint.copy_height,
+        );
+    }
+    if let Some(scratch) = scratch {
+        encoder.uploads.push(scratch);
     }
     encoder.buffers.push(src.clone());
     encoder.textures.push(target.clone());
     Ok(())
+}
+
+fn record_color_upload(
+    encoder: &Dx12Encoder,
+    source: (&ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT),
+    target: (&ID3D12Resource, u32),
+    origin: [u32; 3],
+    top: u32,
+    height: u32,
+) {
+    let mut from = copy_location(source.0, source.1, true, 0);
+    let mut to = copy_location(
+        target.0,
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(),
+        false,
+        target.1,
+    );
+    let area = D3D12_BOX {
+        left: 0,
+        top,
+        front: 0,
+        right: source.1.Footprint.Width,
+        bottom: top + height,
+        back: source.1.Footprint.Depth,
+    };
+    // SAFETY: the caller validates both native locations and supplies their
+    // copy states. The locations own COM clones during encoding.
+    unsafe {
+        encoder
+            .list
+            .CopyTextureRegion(&to, origin[0], origin[1], origin[2], &from, Some(&area));
+        ManuallyDrop::drop(&mut from.pResource);
+        ManuallyDrop::drop(&mut to.pResource);
+    }
 }
 
 pub(crate) fn texture_to_buffer(

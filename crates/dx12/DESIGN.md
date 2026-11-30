@@ -341,6 +341,14 @@ same resource usage, subresources, and footprint bounds as recording.
 The queries neither record commands nor reserve GPU scratch storage.
 Buffer-texture copies require a single-sample texture.
 
+A color volume copy requires bytes through the final copied row. If the
+buffer omits the final slice's padding, DX12 copies the prefix at its original
+slice stride and records the last slice with a trimmed footprint. A trimmed
+slice whose offset violates legacy placement alignment uses a private aligned
+buffer. Readback copies only active rows out of that buffer, preserving
+destination padding. A buffer that holds the full native volume footprint
+continues to use a single native copy.
+
 Bind-group creation checks sampler comparison mode and ordinary filtering
 before reserving descriptor tables. Filtering layouts accept ordinary point
 samplers. Nonfiltering layouts require ordinary point sampling for min,

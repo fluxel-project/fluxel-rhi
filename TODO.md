@@ -513,12 +513,16 @@ and full depth or stencil planes. The admission matrix compares invalid
 offsets, pitches, aspects, usages, memory classes, bounds, and MSAA in both
 directions. A failed query leaves the encoder usable. On Radeon 780M, the
 unrestricted pitch test verifies nonstandard offset, pitch, array padding,
-and distinct texels in three layers.
+and distinct texels in three layers. The volume fixture uses different compact
+offsets, row pitches and slice strides in both directions. It reads back the
+exact logical buffer end, preserves padding and an adjacent texture slice,
+and verifies both support queries reject a buffer one byte short.
 
 **Remaining evidence:** Radeon 780M and the software adapter both advertise
-unrestricted color copy alignment. The restricted offset and pitch checks run
-in a footprint unit test. Run the existing packed-layout refusal and aligned
-fallback test on a DX12 adapter without unrestricted copy pitch support.
+unrestricted color copy alignment. Footprint tests cover restricted offset and
+pitch, and select scratch for an unaligned trimmed D3 tail. Run the existing
+packed-layout refusal and aligned fallback tests, including the volume-tail
+scratch execution, on a DX12 adapter without unrestricted copy pitch support.
 
 **Deferred transfer shapes.** Standalone stencil clear has no value or
 aspect in `TextureClearValue`. Use a raster attachment stencil clear when
@@ -1207,9 +1211,8 @@ entire mip to check the other slices were preserved. Standalone resolve
 support and execution, and raster-pass resolve, reject a volume destination.
 Typed UAV admission and the remaining store-only device condition are
 recorded under [DX12 texture format admission](#dx12-texture-format-admission).
-Run direct color copies in both directions using texel-aligned offset and
-pitch on a device that reports the feature. Check block alignment, array and
-volume image strides, the exact final row, and rejection on the legacy path.
+Color volume copy and the restricted-adapter condition are recorded under
+[DX12 buffer-texture copy footprints](#dx12-buffer-texture-copy-footprints).
 
 ### P7-LOWERING-PROFILE — expose cost-bearing lowering facts to RenderGraph
 
