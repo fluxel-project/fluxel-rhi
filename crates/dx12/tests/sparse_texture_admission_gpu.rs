@@ -38,6 +38,7 @@ fn reserved_texture_admission_matches_native_tiers_and_axis_limits() {
         );
         tiers[tier as usize] += 1;
         println!("{}: D3D12 Tiled Resources Tier {tier}", adapter.name);
+        assert_eq!(device.capabilities().sparse_allocation_residency, tier != 0);
         let Some(sparse) = device.sparse() else {
             assert_eq!(tier, 0);
             continue;
@@ -50,6 +51,9 @@ fn reserved_texture_admission_matches_native_tiers_and_axis_limits() {
         tiers[1..].iter().sum::<i32>() > 0,
         "no usable sparse DX12 device"
     );
+    if tiers[0] == 0 {
+        eprintln!("SKIP: Tiled Resources Tier 0 adapter unavailable for sparse residency gating");
+    }
     if tiers[1] + tiers[2] == 0 {
         eprintln!("SKIP: Tiled Resources Tier 1/2 adapter unavailable for 3D refusal");
     }

@@ -89,6 +89,8 @@ pub(super) fn prepare(device: &Device<Dx12>) -> DescriptorState {
     memory.heap_support(&texture_heap_desc).unwrap();
     let buffer_heap = memory.heap(&buffer_heap_desc).unwrap();
     let texture_heap = memory.heap(&texture_heap_desc).unwrap();
+    memory.heap_residency_support(&buffer_heap).unwrap();
+    memory.heap_residency_support(&texture_heap).unwrap();
     memory
         .place_buffer(&buffer_heap, 0, &placed_buffer_desc)
         .unwrap();
@@ -189,6 +191,10 @@ pub(super) fn prepare(device: &Device<Dx12>) -> DescriptorState {
         let texture = sparse.texture(&desc).unwrap();
         let allocation_size = 65536;
         let allocation = sparse.allocation(allocation_size).unwrap();
+        sparse.make_allocation_resident(&allocation).unwrap();
+        // SAFETY: no submitted mappings use this allocation. Release the
+        // added reference while leaving the reference acquired at creation.
+        unsafe { sparse.evict_allocation(&allocation) }.unwrap();
         let allocation_for = sparse.allocation_for(&texture, allocation_size).unwrap();
         SparseState {
             desc,
@@ -235,6 +241,10 @@ impl DescriptorState {
         assert_device_lost!(
             memory.place_texture(&self.texture_heap, 0, &self.placed_texture_desc,)
         );
+        assert_device_lost!(memory.heap_residency_support(&self.buffer_heap));
+        assert_device_lost!(memory.make_heap_resident(&self.buffer_heap));
+        // SAFETY: this fixture never submits work that touches either heap.
+        assert_device_lost!(unsafe { memory.evict_heap(&self.texture_heap) });
         if let Some(sparse_state) = &self.sparse {
             let sparse = device.sparse().expect("sparse capability was retained");
             assert_device_lost!(sparse.texture(&sparse_state.desc));
@@ -242,7 +252,11 @@ impl DescriptorState {
             assert_device_lost!(
                 sparse.allocation_for(&sparse_state.texture, sparse_state.allocation_size,)
             );
+            assert_device_lost!(sparse.make_allocation_resident(&sparse_state._allocation));
+            // SAFETY: this allocation has no submitted sparse mappings.
+            assert_device_lost!(unsafe { sparse.evict_allocation(&sparse_state._allocation) });
             println!("reserved texture and both sparse allocation routes rejected after removal");
+            println!("explicit heap and sparse residency calls rejected after removal");
         }
         assert_device_lost!(device.texture_view_support(&self.texture, &self.texture_desc));
         assert_device_lost!(device.create_view(&self.texture, &self.texture_desc));

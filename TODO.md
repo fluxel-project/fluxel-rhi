@@ -247,15 +247,27 @@ In Stage 8, check the rejection with attachment and sampled usages.
 
 ### DX12 explicit heap residency
 
-**Acceptance gate.** In Stage 8, write a pattern to a resource placed in an
-explicit default heap, wait for its last uses on all lanes, evict the heap,
-make it resident again, and read the same bytes. Check the initial reference,
-balanced reference operations, wrong-device and removed-device errors, and the
-CPU-visible heap support result.
-For sparse allocation residency, include both heap classes, verify the support
-gate on devices without tiled resources, and evict and restore a heap while
-its completed tile mappings remain installed. Verify data through a mapped
-tile after restoration and repeat with a mapping on another queue lane.
+**Verified synchronous residency:** A placed buffer uses the initial default
+heap reference, survives a balanced additional make/evict pair, and reads
+back the same bytes on Direct and Compute after final eviction and restoration.
+The fixture waits for every use and checks foreign heaps and CPU-visible heap
+support. Device removal rejects support, make-resident, and eviction calls.
+Both sparse heap classes preserve mapped contents across eviction/restoration
+without rebinding. Direct mapping is followed by ordered Compute consumption
+for the non-attachment case.
+
+**Tier 0 sparse residency evidence:** `sparse_texture_admission_gpu` compares
+the reported sparse residency bit with the native tier. The available
+adapters expose Tiled Resources Tier 3 and 4. Run on Tier 0 to verify the
+negative gate on a matching target.
+
+**Deferred compute-lane sparse mapping:** DX12 preflight rejects it before
+handoff. Native mapping and sparse retention currently depend on the direct
+queue and its completion. Reopen when a consumer needs compute-lane mapping
+and can verify the selected native queue, mapping completion and per-lane
+partial-submission retention. Compute consumption of a completed direct-lane
+mapping is covered separately.
+
 For asynchronous residency, cover both budget modes, independent completion
 for two enqueues, receipt and wait cancellation, registration failure after
 native acceptance, and device loss. Verify that only native residency fence

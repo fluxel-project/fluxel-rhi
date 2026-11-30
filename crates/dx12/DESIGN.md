@@ -157,6 +157,9 @@ they add no tracking to submission or to the backend-owned allocator.
 Sparse allocations use the same calls on their backing heaps. Their reserved
 textures and tile mappings are unchanged across residency changes. Completion
 must cover accesses through every mapping as well as queued mapping operations.
+DX12 issues sparse mapping steps on the direct lane and rejects compute-lane
+mapping before queue handoff. Other lanes can consume an installed mapping
+after the caller orders the mapping and resource state transitions.
 Locally committed default buffers and textures own their implicit heaps.
 Only those allocation routes mark their resources eligible for committed
 residency. Placed, pool-backed, sparse and external resources require their
