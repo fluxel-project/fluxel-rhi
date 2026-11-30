@@ -183,7 +183,7 @@ fn run(lane_class: LaneClass) {
         e.transition_resources(&[target_barrier(
             empty,
             write,
-            ImageLayout::Common,
+            ImageLayout::Undefined,
             ImageLayout::CopyDst,
         )])
         .unwrap();

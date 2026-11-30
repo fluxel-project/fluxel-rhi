@@ -395,6 +395,12 @@ pub(crate) fn blit_compute(
             ..Default::default()
         }
     };
+    // D3D12 requires default-heap buffers to be created in COMMON.
+    let output_initial_state = if typed {
+        D3D12_RESOURCE_STATE_UNORDERED_ACCESS
+    } else {
+        D3D12_RESOURCE_STATE_COMMON
+    };
     let mut output = None;
     // SAFETY: creation descriptors and output slot remain valid for this call.
     unsafe {
@@ -402,7 +408,7 @@ pub(crate) fn blit_compute(
             &heap,
             D3D12_HEAP_FLAG_NONE,
             &resource_desc,
-            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            output_initial_state,
             None,
             &mut output,
         )
@@ -480,6 +486,15 @@ pub(crate) fn blit_compute(
     let output_gpu = output_desc.view_gpu();
     encoder.mip_blit_descriptors.push(output_desc);
     encoder.uploads.push(output.clone());
+    if !typed {
+        barrier_sub(
+            &encoder.list,
+            &output,
+            0,
+            output_initial_state,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+        );
+    }
     let source_size = [
         (src.desc.extent[0] >> source.mip).max(1),
         (src.desc.extent[1] >> source.mip).max(1),
