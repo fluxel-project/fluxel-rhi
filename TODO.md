@@ -22,13 +22,6 @@ and typeless allocations. Reject mismatched view formats and integer
 color average resolves. Reopen integer resolve when an explicit integer
 resolve mode has defined cross-backend semantics.
 
-### DX12 dual-source blending
-
-Verify standard WGSL `blend_src(0/1)`, HLSL, and stripped DXIL with one
-color target. Read back independent RGB and alpha factors. Reject a missing
-second output, an unwritten alpha consumed by the blend, additional color
-outputs, and incompatible target slots in both support and pipeline creation.
-
 ### DX12 device limit verification
 
 **Status:** Raster and mesh pipelines and raster pass recording use the
@@ -586,14 +579,6 @@ zero-count records on both indexed and non-indexed routes. It counts two
 bundle replays after the argument handle is dropped and verifies restoration
 of the primary vertex buffer and scissor. Public admission tests cover device
 ownership, usage, alignment, range, and index format.
-
-### DX12 secondary-source alpha blending
-
-**Status:** Both secondary-source alpha factors lower to their native DX12
-blend factors and share the single-target dual-source admission check.
-
-**Acceptance:** Read back an RGB result that distinguishes secondary-source
-alpha from secondary-source color. Cover both factors and invalid MRT use.
 
 ### DX12 whole-pass statistics semantics
 
@@ -1211,6 +1196,15 @@ requiring GPU or presentation behavior needs real Apple-target evidence.
 - First-pass test-suite consolidation across the RHI crates is complete. The
   inventories and review record are in the local Temp archive; no backend
   capability change was part of that work.
+
+### DX12 dual-source blending
+
+WGSL `blend_src(0/1)`, HLSL, and stripped DXIL passed single-target
+readback for both second-source alpha factors with independent RGB and alpha
+equations. Support and creation reject missing or incomplete outputs,
+extra color outputs, and incompatible target slots. A second-source factor
+in a min/max equation is rejected before PSO creation. A separate min/max
+equation without a second-source factor passed GPU readback.
 
 ## Deferred families, not active commitments
 

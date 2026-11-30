@@ -55,14 +55,11 @@ pub(crate) struct Attachments {
 }
 
 fn uses_dual_source(blend: api::BlendState) -> bool {
-    [
-        blend.color.src_factor,
-        blend.color.dst_factor,
-        blend.alpha.src_factor,
-        blend.alpha.dst_factor,
-    ]
-    .into_iter()
-    .any(api::BlendFactor::uses_secondary_source)
+    uses_secondary_factor(blend.color) || uses_secondary_factor(blend.alpha)
+}
+
+fn uses_secondary_factor(component: api::BlendComponent) -> bool {
+    component.src_factor.uses_secondary_source() || component.dst_factor.uses_secondary_source()
 }
 
 fn dual_source_outputs(target: &api::ColorTargetState, alpha_to_coverage: bool) -> Option<[u8; 2]> {
@@ -96,11 +93,7 @@ fn dual_source_outputs(target: &api::ColorTargetState, alpha_to_coverage: bool) 
             }
         }
     }
-    if writes & ALPHA != 0
-        && [blend.alpha.src_factor, blend.alpha.dst_factor]
-            .into_iter()
-            .any(Factor::uses_secondary_source)
-    {
+    if writes & ALPHA != 0 && uses_secondary_factor(blend.alpha) {
         second |= ALPHA;
     }
     Some([first, second])
@@ -188,6 +181,19 @@ fn lower_targets(
             if uses_dual_source(blend) && (index != 0 || targets.len() != 1) {
                 return Err(Error::Unsupported(
                     "DX12 dual source blend with multiple targets",
+                ));
+            }
+            // D3D12 rejects MIN/MAX only in the equation using a second-source
+            // factor. The other equation may still use a factor-free MIN/MAX.
+            if [blend.color, blend.alpha].into_iter().any(|component| {
+                uses_secondary_factor(component)
+                    && matches!(
+                        component.operation,
+                        api::BlendOperation::Min | api::BlendOperation::Max
+                    )
+            }) {
+                return Err(Error::Unsupported(
+                    "DX12 dual source blend min/max operation",
                 ));
             }
         }

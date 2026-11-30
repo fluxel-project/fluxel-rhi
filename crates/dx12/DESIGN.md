@@ -309,6 +309,12 @@ Dual-source blending uses a single color target at slot zero. WGSL
 output signature for the channels used by blending. A raster support
 query with dual-source blending compiles the selected fragment source
 when needed to obtain that signature, without creating a PSO.
+The RGB equation can use the second output's color or its scalar alpha.
+`Src1Alpha` and `OneMinusSrc1Alpha` consume that output's alpha even when
+only RGB channels are written. A blend target outside slot zero or a layout
+with additional color target slots is rejected.
+Each RGB or alpha equation that uses a second-source factor permits add,
+subtract, or reverse subtract. The other equation may use min or max.
 
 Storage texture allocation and view creation require a typed UAV and at
 least one typed access. Bind-group layout support and creation require the
