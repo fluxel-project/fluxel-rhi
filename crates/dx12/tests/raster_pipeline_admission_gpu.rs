@@ -5,6 +5,8 @@ use fluxel_rhi_core::api::*;
 use fluxel_rhi_dx12::{Dx12, Dx12Instance};
 use std::sync::Arc;
 
+#[path = "support/linkage.rs"]
+mod linkage;
 #[path = "support/mod.rs"]
 mod support;
 use support::block;
@@ -325,8 +327,7 @@ override red: f32 = 1.0;
 
 #[test]
 fn raster_creation_checks_native_shader_linkage() {
-    const CHILD: &str = "FLUXEL_DX12_RASTER_LINKAGE_CHILD";
-    if std::env::var_os(CHILD).is_some() {
+    linkage::check("raster_creation_checks_native_shader_linkage", || {
         let device = device();
         let mut mismatched = descriptor(&device);
         // This vertex stage outputs COLOR0. The existing fragment stage
@@ -345,49 +346,5 @@ fn raster_creation_checks_native_shader_linkage() {
             matches!(&error, Some(Error::Backend(message)) if message.starts_with("Direct3D 12:")),
             "native linkage must fail at PSO creation: {error:?}"
         );
-        return;
-    }
-
-    // Isolate the deliberately mismatched PSO and distinguish its expected
-    // native linkage diagnostic from any unrelated validation error.
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "raster_creation_checks_native_shader_linkage",
-            "--nocapture",
-        ])
-        .env(CHILD, "1")
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "linkage child failed:\n{stdout}\n{stderr}"
-    );
-    let errors: Vec<_> = stdout
-        .lines()
-        .chain(stderr.lines())
-        .filter(|line| {
-            line.contains("D3D12_MESSAGE_SEVERITY(0)") || line.contains("D3D12_MESSAGE_SEVERITY(1)")
-        })
-        .collect();
-    if std::env::var_os("FLUXEL_DX12_DEBUG").is_some() {
-        assert_eq!(errors.len(), 1, "linkage child diagnostics: {errors:?}");
-        let id = windows::Win32::Graphics::Direct3D12::D3D12_MESSAGE_ID_CREATEGRAPHICSPIPELINESTATE_SHADER_LINKAGE_SEMANTICNAME_NOT_FOUND.0;
-        assert!(
-            errors[0].contains(&format!("D3D12_MESSAGE_ID({id})")),
-            "{}",
-            errors[0]
-        );
-        println!(
-            "native linkage PSO refusal verified by expected diagnostic {id}: {}",
-            errors[0].split_once("]: ").unwrap().1
-        );
-    } else {
-        assert!(
-            errors.is_empty(),
-            "unexpected linkage child diagnostics: {errors:?}"
-        );
-    }
+    });
 }

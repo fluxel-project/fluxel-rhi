@@ -86,40 +86,60 @@ fn mesh_and_task_declarations_enforce_128_thread_limit() {
     mesh_domain
         .pipeline_support(&desc(None, mesh_128.clone()))
         .unwrap();
+    block_on(mesh_domain.create_pipeline(desc(None, mesh_128.clone()))).unwrap();
     // The DXIL artifact remains checked when the API declaration is absent.
     let mesh_native_threads = module(MESH_128, ShaderStage::Mesh, None);
     mesh_domain
-        .pipeline_support(&desc(None, mesh_native_threads))
+        .pipeline_support(&desc(None, mesh_native_threads.clone()))
         .unwrap();
+    block_on(mesh_domain.create_pipeline(desc(None, mesh_native_threads))).unwrap();
 
     for invalid in [[0, 1, 1], [129, 1, 1], [u32::MAX, 2, 1]] {
         let shader = module(MESH_128, ShaderStage::Mesh, Some(invalid));
+        let candidate = desc(None, shader);
         assert_eq!(
-            mesh_domain.pipeline_support(&desc(None, shader)),
+            mesh_domain.pipeline_support(&candidate),
             Err(Error::InvalidRange),
             "mesh declaration {invalid:?}"
+        );
+        assert_eq!(
+            block_on(mesh_domain.create_pipeline(candidate)).err(),
+            Some(Error::InvalidRange),
+            "mesh declaration creation {invalid:?}"
         );
     }
 
     let task_128 = module(TASK_128, ShaderStage::Task, Some([128, 1, 1]));
     let mesh_payload = module(MESH_PAYLOAD_128, ShaderStage::Mesh, Some([128, 1, 1]));
     mesh_domain
-        .pipeline_support(&desc(Some(stage(task_128)), mesh_payload.clone()))
+        .pipeline_support(&desc(Some(stage(task_128.clone())), mesh_payload.clone()))
+        .unwrap();
+    block_on(mesh_domain.create_pipeline(desc(Some(stage(task_128)), mesh_payload.clone())))
         .unwrap();
     let task_native_threads = module(TASK_128, ShaderStage::Task, None);
     mesh_domain
         .pipeline_support(&desc(
-            Some(stage(task_native_threads)),
+            Some(stage(task_native_threads.clone())),
             mesh_payload.clone(),
         ))
         .unwrap();
+    block_on(
+        mesh_domain.create_pipeline(desc(Some(stage(task_native_threads)), mesh_payload.clone())),
+    )
+    .unwrap();
 
     for invalid in [[0, 1, 1], [129, 1, 1], [u32::MAX, 2, 1]] {
         let task = module(TASK_128, ShaderStage::Task, Some(invalid));
+        let candidate = desc(Some(stage(task)), mesh_payload.clone());
         assert_eq!(
-            mesh_domain.pipeline_support(&desc(Some(stage(task)), mesh_payload.clone())),
+            mesh_domain.pipeline_support(&candidate),
             Err(Error::InvalidRange),
             "task declaration {invalid:?}"
+        );
+        assert_eq!(
+            block_on(mesh_domain.create_pipeline(candidate)).err(),
+            Some(Error::InvalidRange),
+            "task declaration creation {invalid:?}"
         );
     }
 }

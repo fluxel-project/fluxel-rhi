@@ -133,12 +133,15 @@ DXIL specialization and overlapping native register ranges. The creation
 path alone rejects a mistyped WGSL override and an incompatible native
 vertex/fragment signature. The positive variants create matching PSOs.
 
-**Mesh pipeline support:** Compare the ordinary descriptor query with mesh
-pipeline creation for same-device inputs, supported line and triangle output,
-invalid strip state, attachment admission, and declared mesh and task sizes.
-Cover wrong-stage entries, non-DXIL stages, native register overlap, and a
-fragment that requests the rasterizer primitive index. Native creation still
-validates the linked DXIL artifacts.
+**Verified mesh pipeline support:** `mesh_pipeline_admission_gpu` pairs
+ordinary support and creation for device provenance, strip restart, stage
+selection and overlapping native register ranges. HLSL task and mesh source
+reject at shader admission. A source-backed fragment rejects at pipeline
+admission. Native creation still checks mesh and fragment DXIL linkage.
+`mesh_limits_gpu` pairs support and creation for mesh and task workgroup
+declarations including omitted metadata. The topology, attachment and
+primitive-index fixtures cover line and triangle output, attachment admission
+and refusal of a fragment that requires the rasterizer primitive index.
 
 **Compute pipeline support:** Compare the descriptor query and creation for a
 known compute entry, missing or non-compute entries, foreign shader, layout or
