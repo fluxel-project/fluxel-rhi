@@ -926,9 +926,11 @@ label that evidence as DXGI acceptance rather than display delivery.
 Compare reported SDR reference white and derived headroom with system values.
 Verify DXGI device removal, session loss and stale-output errors arrive as
 the matching Core errors during native surface operations.
-Verify reconfiguration rejects acquired images and unretired attachment
-or resolve commands, then succeeds after their fence retires even while
-another surface has work in flight.
+`surface_retirement_gpu` verifies reconfiguration rejects acquired images
+and independently rejects two unretired generations after their caller
+leases are dropped. One window has an attachment clear, the other an MSAA
+resolve. Reconfiguration advances each generation once its own Direct fence
+retires, including while the other window's resolve is still pending.
 
 **Deferred adaptive FIFO:** DXGI flip presentation with sync interval zero
 can interrupt the prior frame and discard queued frames. Reopen once Core
