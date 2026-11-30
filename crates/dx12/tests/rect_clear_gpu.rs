@@ -104,7 +104,7 @@ fn raster_rect_clear_changes_only_selected_color_rectangle() {
                     from: empty,
                     to: render,
                 },
-                layout: Some((ImageLayout::Common, ImageLayout::ColorAttachment)),
+                layout: Some((ImageLayout::Undefined, ImageLayout::ColorAttachment)),
                 ownership: None,
             })])
             .unwrap();

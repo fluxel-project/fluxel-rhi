@@ -230,7 +230,7 @@ fn run(depth_format: TextureFormat) {
     e.transition_resources(&[barrier(
         empty,
         render,
-        (ImageLayout::Common, ImageLayout::ColorAttachment),
+        (ImageLayout::Undefined, ImageLayout::ColorAttachment),
     )])
     .unwrap();
     e.transition_resources(&[ResourceTransition::Texture(TextureBarrier {
@@ -241,17 +241,14 @@ fn run(depth_format: TextureFormat) {
             layers: 0..1,
         },
         usage: StateTransition {
-            from: TextureUses {
-                stages: StageMask::FRAGMENT,
-                accesses: AccessMask::DEPTH_WRITE,
-            },
+            from: empty,
             to: TextureUses {
                 stages: StageMask::FRAGMENT,
                 accesses: AccessMask::DEPTH_WRITE,
             },
         },
         layout: Some((
-            ImageLayout::DepthStencilAttachment,
+            ImageLayout::Undefined,
             ImageLayout::DepthStencilAttachment,
         )),
         ownership: None,

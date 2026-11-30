@@ -214,7 +214,7 @@ fn timestamps_and_triangle_statistics() {
                 accesses: AccessMask::COLOR_WRITE,
             },
         },
-        layout: Some((ImageLayout::Common, ImageLayout::ColorAttachment)),
+        layout: Some((ImageLayout::Undefined, ImageLayout::ColorAttachment)),
         ownership: None,
     })])
     .unwrap();

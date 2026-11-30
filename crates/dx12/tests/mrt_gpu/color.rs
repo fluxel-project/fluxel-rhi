@@ -333,7 +333,7 @@ fn draw_targets(gap: bool, masked: bool, blended: bool, constant: bool, dual: bo
     e.transition_resources(&[barrier(
         empty,
         render,
-        (ImageLayout::Common, ImageLayout::ColorAttachment),
+        (ImageLayout::Undefined, ImageLayout::ColorAttachment),
     )])
     .unwrap();
     let mut attachments = vec![

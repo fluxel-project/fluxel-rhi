@@ -283,7 +283,7 @@ fn run_depth(depth_format: TextureFormat) {
     e.transition_resources(&[barrier(
         empty,
         render,
-        (ImageLayout::Common, ImageLayout::ColorAttachment),
+        (ImageLayout::Undefined, ImageLayout::ColorAttachment),
     )])
     .unwrap();
     e.transition_resources(&[ResourceTransition::Texture(TextureBarrier {

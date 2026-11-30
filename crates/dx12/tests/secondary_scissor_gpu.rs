@@ -318,7 +318,7 @@ fn run(is_secondary: bool) {
     e.transition_resources(&[barrier(
         empty,
         render,
-        (ImageLayout::Common, ImageLayout::ColorAttachment),
+        (ImageLayout::Undefined, ImageLayout::ColorAttachment),
     )])
     .unwrap();
     let colors = [Some(ColorAttachment {

@@ -179,7 +179,7 @@ fn secondary_retains_all_bound_pipelines() {
     e.transition_resources(&[barrier(
         empty,
         render,
-        (ImageLayout::Common, ImageLayout::ColorAttachment),
+        (ImageLayout::Undefined, ImageLayout::ColorAttachment),
     )])
     .unwrap();
     let colors = [Some(ColorAttachment {

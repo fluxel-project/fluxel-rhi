@@ -250,11 +250,30 @@ fn mesh_mrt_blend_and_stencil_control_readback() {
             ownership: None,
         })
     };
-    e.transition_resources(&[barrier(
-        empty,
-        render,
-        (ImageLayout::Common, ImageLayout::ColorAttachment),
-    )])
+    e.transition_resources(&[
+        barrier(
+            empty,
+            render,
+            (ImageLayout::Undefined, ImageLayout::ColorAttachment),
+        ),
+        ResourceTransition::Texture(TextureBarrier {
+            target: Subresources {
+                texture: &depth,
+                aspects: TextureAspects::DEPTH | TextureAspects::STENCIL,
+                mips: 0..1,
+                layers: 0..2,
+            },
+            usage: StateTransition {
+                from: empty,
+                to: TextureUses {
+                    stages: StageMask::FRAGMENT,
+                    accesses: AccessMask::DEPTH_WRITE | AccessMask::STENCIL_WRITE,
+                },
+            },
+            layout: Some((ImageLayout::Undefined, ImageLayout::DepthStencilAttachment)),
+            ownership: None,
+        }),
+    ])
     .unwrap();
     for layer in 0..2 {
         let attachments = [

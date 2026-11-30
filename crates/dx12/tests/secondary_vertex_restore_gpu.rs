@@ -229,7 +229,7 @@ fn run(index_only: bool) {
     e.transition_resources(&[barrier(
         empty,
         render,
-        (ImageLayout::Common, ImageLayout::ColorAttachment),
+        (ImageLayout::Undefined, ImageLayout::ColorAttachment),
     )])
     .unwrap();
     let signature = SecondaryRasterDesc {

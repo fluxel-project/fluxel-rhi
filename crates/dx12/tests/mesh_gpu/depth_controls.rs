@@ -210,13 +210,31 @@ fn mesh_depth_controls_readback() {
             ownership: None,
         })
     };
-    e.transition_resources(&[barrier(
-        empty,
-        render,
-        (ImageLayout::Common, ImageLayout::ColorAttachment),
-    )])
+    e.transition_resources(&[
+        barrier(
+            empty,
+            render,
+            (ImageLayout::Undefined, ImageLayout::ColorAttachment),
+        ),
+        ResourceTransition::Texture(TextureBarrier {
+            target: Subresources {
+                texture: &depth,
+                aspects: TextureAspects::DEPTH,
+                mips: 0..1,
+                layers: 0..2,
+            },
+            usage: StateTransition {
+                from: empty,
+                to: TextureUses {
+                    stages: StageMask::FRAGMENT,
+                    accesses: AccessMask::DEPTH_WRITE,
+                },
+            },
+            layout: Some((ImageLayout::Undefined, ImageLayout::DepthStencilAttachment)),
+            ownership: None,
+        }),
+    ])
     .unwrap();
-    // Newly allocated DX12 depth resources start in DEPTH_WRITE.
     e.clear_texture(&depth, 0..1, 0..2, TextureClearValue::Depth(0.0))
         .unwrap();
     e.clear_texture(&depth, 0..1, 1..2, TextureClearValue::Depth(1.0))

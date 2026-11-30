@@ -397,7 +397,7 @@ fn mesh_multi_indirect_and_count_readback() {
                     accesses: AccessMask::COLOR_WRITE,
                 },
             },
-            layout: Some((ImageLayout::Common, ImageLayout::ColorAttachment)),
+            layout: Some((ImageLayout::Undefined, ImageLayout::ColorAttachment)),
             ownership: None,
         }),
         ResourceTransition::Texture(TextureBarrier {
@@ -417,7 +417,7 @@ fn mesh_multi_indirect_and_count_readback() {
                     accesses: AccessMask::DEPTH_WRITE,
                 },
             },
-            layout: Some((ImageLayout::Common, ImageLayout::DepthStencilAttachment)),
+            layout: Some((ImageLayout::Undefined, ImageLayout::DepthStencilAttachment)),
             ownership: None,
         }),
     ])

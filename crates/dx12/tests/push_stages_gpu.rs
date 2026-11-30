@@ -200,7 +200,7 @@ fn disjoint_vertex_fragment_push_ranges_on_bundle() {
     e.transition_resources(&[barrier(
         empty,
         render,
-        (ImageLayout::Common, ImageLayout::ColorAttachment),
+        (ImageLayout::Undefined, ImageLayout::ColorAttachment),
     )])
     .unwrap();
     let colors = [Some(ColorAttachment {
