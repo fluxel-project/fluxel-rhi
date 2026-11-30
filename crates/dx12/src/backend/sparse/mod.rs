@@ -208,6 +208,7 @@ fn validate_array_tiling_metadata(
     array_layers: u32,
     standard_mips: u32,
     layer_stride: u32,
+    packed_start: u32,
 ) -> api::Result<()> {
     let expected = usize::try_from(
         mip_levels
@@ -234,7 +235,15 @@ fn validate_array_tiling_metadata(
                         "DX12 sparse array standard mip metadata",
                     ));
                 }
-            } else if item.StartTileIndexInOverallResource != D3D12_PACKED_TILE {
+            } else if item.WidthInTiles != 0
+                || item.HeightInTiles != 0
+                || item.DepthInTiles != 0
+                // The documented sentinel identifies packed records. Some
+                // native array layouts instead repeat the first slice's
+                // packed-tail start for later-slice phantom records.
+                || (item.StartTileIndexInOverallResource != D3D12_PACKED_TILE
+                    && item.StartTileIndexInOverallResource != packed_start)
+            {
                 return Err(api::Error::Unsupported(
                     "DX12 sparse array packed mip metadata",
                 ));
@@ -498,10 +507,11 @@ impl fluxel_rhi_core::backend::SparseBackend for Dx12 {
             shape.HeightInTexels,
             shape.DepthInTexels,
         ];
-        // GetResourceTiling reports a zero shape when every mip is packed.
-        // The packed range is bound linearly and never uses a standard grid.
+        // The standard shape is meaningless when every mip is packed. Most
+        // drivers report zeroes, but native implementations can preserve a
+        // format shape even though no standard grid exists.
         let valid_shape = if standard_count == 0 {
-            tile_extent == [0; 3] && packed.StartTileIndexInOverallResource == 0
+            packed.StartTileIndexInOverallResource == 0
         } else {
             !tile_extent.contains(&0) && (is_3d || tile_extent[2] == 1)
         };
@@ -542,6 +552,7 @@ impl fluxel_rhi_core::backend::SparseBackend for Dx12 {
             desc.array_layers,
             standard_count,
             layer_stride,
+            packed.StartTileIndexInOverallResource,
         )?;
         let packed_tail = if packed_mips == 0 {
             None
