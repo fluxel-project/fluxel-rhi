@@ -33,6 +33,16 @@ fn inline_ray_query_consumes_partially_bound_acceleration_array() {
 }
 
 #[test]
+fn hlsl_inline_ray_query_consumes_fixed_acceleration_array() {
+    run_query(QueryRoute::HlslFixedArray);
+}
+
+#[test]
+fn hlsl_inline_ray_query_consumes_runtime_acceleration_array() {
+    run_query(QueryRoute::HlslRuntimeArray);
+}
+
+#[test]
 fn wgsl_inline_ray_query_consumes_fixed_acceleration_array() {
     run_query(QueryRoute::WgslFixedArray);
 }
@@ -77,6 +87,68 @@ fn runtime_tlas_array_must_be_final_layout_entry() {
         ],
     });
     assert!(matches!(result, Err(Error::InvalidState)));
+
+    let zero_capacity = device.create_bind_group_layout(&BindGroupLayoutDesc {
+        label: None,
+        entries: vec![BindGroupLayoutEntry {
+            binding: 0,
+            visibility: vec![ShaderStage::Compute],
+            ty: BindingType::AccelerationStructure,
+            count: BindingCount::RuntimeSized { max_count: 0 },
+            partially_bound: false,
+            nonuniform_indexing: true,
+        }],
+    });
+    assert!(matches!(zero_capacity, Err(Error::InvalidRange)));
+
+    if !device.capabilities().native_binding_registers {
+        return;
+    }
+    let layout = device
+        .create_bind_group_layout(&BindGroupLayoutDesc {
+            label: None,
+            entries: vec![
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: vec![ShaderStage::Compute],
+                    ty: BindingType::StorageTexture {
+                        format: TextureFormat::Rgba8Unorm,
+                        dimension: TextureViewDimension::D2,
+                        access: StorageAccess::Write,
+                    },
+                    count: BindingCount::One,
+                    partially_bound: false,
+                    nonuniform_indexing: false,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: vec![ShaderStage::Compute],
+                    ty: BindingType::AccelerationStructure,
+                    count: BindingCount::RuntimeSized { max_count: 2 },
+                    partially_bound: false,
+                    nonuniform_indexing: true,
+                },
+            ],
+        })
+        .unwrap();
+    let desc = PipelineLayoutDesc {
+        label: None,
+        groups: &[&layout],
+        push_constants: &[],
+    };
+    // Explicit mappings must cover every logical binding; otherwise a source
+    // lane cannot silently inherit a mismatched default register assignment.
+    assert!(matches!(
+        device.create_pipeline_layout_with_native_registers(
+            &desc,
+            &[NativeBindingRegister {
+                group: 0,
+                binding: 1,
+                register: 0,
+            }],
+        ),
+        Err(Error::InvalidState)
+    ));
 }
 
 fn run_query(route: QueryRoute) {
@@ -108,7 +180,11 @@ fn run_query(route: QueryRoute) {
         eprintln!("SKIP: partially bound acceleration structure arrays unavailable");
         return;
     }
-    if route == QueryRoute::RuntimeArray && !device.capabilities().native_binding_registers {
+    if matches!(
+        route,
+        QueryRoute::RuntimeArray | QueryRoute::HlslRuntimeArray
+    ) && !device.capabilities().native_binding_registers
+    {
         eprintln!("SKIP: explicit native register assignments unavailable");
         return;
     }
@@ -435,6 +511,8 @@ fn run_query(route: QueryRoute) {
         QueryRoute::Scalar => &[255, 0, 0, 255, 0, 255, 0, 255][..],
         QueryRoute::FixedArray
         | QueryRoute::RuntimeArray
+        | QueryRoute::HlslFixedArray
+        | QueryRoute::HlslRuntimeArray
         | QueryRoute::WgslFixedArray
         | QueryRoute::WgslRuntimeArray => &[255, 0, 0, 255, 0, 0, 255, 255][..],
     };

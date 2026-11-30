@@ -43,6 +43,8 @@ pub enum QueryRoute {
     FixedArray,
     RuntimeArray,
     PartiallyBoundArray,
+    HlslFixedArray,
+    HlslRuntimeArray,
     WgslFixedArray,
     WgslRuntimeArray,
 }
@@ -52,10 +54,19 @@ impl QueryRoute {
         !matches!(self, Self::Scalar)
     }
     pub fn runtime_array(self) -> bool {
-        matches!(self, Self::RuntimeArray | Self::WgslRuntimeArray)
+        matches!(
+            self,
+            Self::RuntimeArray | Self::HlslRuntimeArray | Self::WgslRuntimeArray
+        )
     }
     pub fn wgsl(self) -> bool {
         matches!(self, Self::WgslFixedArray | Self::WgslRuntimeArray)
+    }
+    pub fn hlsl(self) -> bool {
+        matches!(self, Self::HlslFixedArray | Self::HlslRuntimeArray)
+    }
+    fn requires_native_register_mapping(self) -> bool {
+        matches!(self, Self::RuntimeArray | Self::HlslRuntimeArray)
     }
 }
 
@@ -99,15 +110,19 @@ pub async fn create(
         label: None,
         entries: match route {
             QueryRoute::Scalar => vec![acceleration(0, BindingCount::One, false, false), output(1)],
-            QueryRoute::FixedArray | QueryRoute::WgslFixedArray => vec![
-                acceleration(0, BindingCount::Fixed(2), false, true),
-                output(1),
-            ],
+            QueryRoute::FixedArray | QueryRoute::HlslFixedArray | QueryRoute::WgslFixedArray => {
+                vec![
+                    acceleration(0, BindingCount::Fixed(2), false, true),
+                    output(1),
+                ]
+            }
             QueryRoute::PartiallyBoundArray => vec![
                 acceleration(0, BindingCount::Fixed(2), true, true),
                 output(1),
             ],
-            QueryRoute::RuntimeArray | QueryRoute::WgslRuntimeArray => vec![
+            QueryRoute::RuntimeArray
+            | QueryRoute::HlslRuntimeArray
+            | QueryRoute::WgslRuntimeArray => vec![
                 output(0),
                 acceleration(1, BindingCount::RuntimeSized { max_count: 2 }, false, true),
             ],
@@ -124,7 +139,7 @@ pub async fn create(
                 resource: BindingResource::TextureView(view),
             },
         ],
-        QueryRoute::FixedArray | QueryRoute::WgslFixedArray => vec![
+        QueryRoute::FixedArray | QueryRoute::HlslFixedArray | QueryRoute::WgslFixedArray => vec![
             BindGroupEntry {
                 binding: 0,
                 resource: populated(tlas, tlas2),
@@ -134,16 +149,18 @@ pub async fn create(
                 resource: BindingResource::TextureView(view),
             },
         ],
-        QueryRoute::RuntimeArray | QueryRoute::WgslRuntimeArray => vec![
-            BindGroupEntry {
-                binding: 0,
-                resource: BindingResource::TextureView(view),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: populated(tlas, tlas2),
-            },
-        ],
+        QueryRoute::RuntimeArray | QueryRoute::HlslRuntimeArray | QueryRoute::WgslRuntimeArray => {
+            vec![
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(view),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: populated(tlas, tlas2),
+                },
+            ]
+        }
         QueryRoute::PartiallyBoundArray => vec![
             BindGroupEntry {
                 binding: 0,
@@ -168,7 +185,7 @@ pub async fn create(
         groups: &[&layout],
         push_constants: &[],
     };
-    let pipeline_layout = if route == QueryRoute::RuntimeArray {
+    let pipeline_layout = if route.requires_native_register_mapping() {
         device.create_pipeline_layout_with_native_registers(
             &layout_desc,
             &[
@@ -192,6 +209,8 @@ pub async fn create(
             label: None,
             format: if route.wgsl() {
                 ShaderFormat::Wgsl
+            } else if route.hlsl() {
+                ShaderFormat::Hlsl(65)
             } else {
                 ShaderFormat::Dxil
             },
@@ -242,6 +261,16 @@ fn shader_bytes(route: QueryRoute) -> Arc<[u8]> {
     match route {
         QueryRoute::WgslFixedArray => Arc::from(WGSL_FIXED_ARRAY_QUERY),
         QueryRoute::WgslRuntimeArray => Arc::from(WGSL_RUNTIME_ARRAY_QUERY),
+        QueryRoute::HlslFixedArray => {
+            Arc::from(&include_bytes!("../assets/ray_query/array.hlsl")[..])
+        }
+        QueryRoute::HlslRuntimeArray => Arc::from(
+            [
+                b"#define RUNTIME_ARRAY\n".as_slice(),
+                include_bytes!("../assets/ray_query/array.hlsl").as_slice(),
+            ]
+            .concat(),
+        ),
         QueryRoute::RuntimeArray => {
             Arc::from(&include_bytes!("../assets/ray_query/runtime_array.dxil")[..])
         }
