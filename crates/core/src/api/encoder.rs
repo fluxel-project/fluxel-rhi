@@ -5,6 +5,7 @@
 //! replay stream beyond the backend's native recorded work.
 #![allow(missing_docs, dead_code, unused_variables, unused_imports)]
 mod transfer;
+pub use transfer::DepthResolveMode;
 
 use super::*;
 use std::{

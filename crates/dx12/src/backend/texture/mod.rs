@@ -172,7 +172,7 @@ fn supports_mip_chain(
     })
 }
 
-fn allocation_format(desc: &api::TextureDesc) -> Result<DXGI_FORMAT> {
+pub(super) fn allocation_format(desc: &api::TextureDesc) -> Result<DXGI_FORMAT> {
     if desc.view_formats.iter().any(|&view| view != desc.format) {
         format::typeless_color(desc.format).ok_or(Error::InvalidState)
     } else if is_depth(desc.format) && desc.usage.contains(api::TextureUsage::TEXTURE_BINDING) {

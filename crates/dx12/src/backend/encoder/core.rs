@@ -156,6 +156,7 @@ pub struct Dx12Encoder {
     pub(crate) shading_rate_list:
         Option<windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList5>,
     pub(crate) shading_rate_image_bound: bool,
+    pub(in crate::backend) sample_positions: Option<Box<super::super::sample_positions::State>>,
     /// Native BeginEvent/EndEvent nesting for the currently open command list.
     /// External queue boundaries close that list, so a group cannot cross one.
     pub(crate) debug_group_depth: u32,
@@ -344,6 +345,7 @@ impl Dx12Encoder {
             raster_multiview: None,
             shading_rate_list: None,
             shading_rate_image_bound: false,
+            sample_positions: None,
             debug_group_depth: 0,
             closed: false,
         })
@@ -383,6 +385,9 @@ impl Dx12Encoder {
         self.queue_boundaries.push(boundary);
         debug_assert_eq!(self.closed_segments.len(), self.queue_boundaries.len());
         super::heaps::install(&self.device, &self.list);
+        if let Some(positions) = &self.sample_positions {
+            positions.restore(&self.list)?;
+        }
         // The fresh list has no bound native state. Reinstall only the current
         // native state snapshots; this is state restoration, never command
         // replay. Core prohibits an external boundary inside an active pass.

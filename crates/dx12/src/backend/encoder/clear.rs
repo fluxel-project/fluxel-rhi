@@ -16,6 +16,9 @@ pub(crate) fn texture(
         ));
     }
     let desc = &texture.0.desc;
+    if matches!(value, api::TextureClearValue::Depth(_)) {
+        super::super::sample_positions::check_samples(encoder, Some(desc.samples))?;
+    }
     if mips.start >= mips.end
         || mips.end > desc.mip_levels
         || layers.start >= layers.end
@@ -90,13 +93,7 @@ pub(crate) fn texture(
                     bottom: height as i32,
                 };
                 super::integer_clear::record(
-                    &encoder.list,
-                    &pipeline,
-                    handle,
-                    width,
-                    height,
-                    rect,
-                    bits,
+                    encoder, &pipeline, handle, width, height, rect, bits,
                 )?;
                 if let Some(heap) = heap {
                     encoder.clear_heaps.push(heap);

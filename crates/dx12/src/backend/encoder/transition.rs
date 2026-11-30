@@ -114,7 +114,8 @@ pub(crate) fn texture_state(
         }
         api::ImageLayout::ResolveSrc => {
             if uses.stages.contains(api::StageMask::COLOR_OUTPUT)
-                && uses.accesses.contains(api::AccessMask::COLOR_READ)
+                && (uses.accesses.contains(api::AccessMask::COLOR_READ)
+                    || uses.accesses.contains(api::AccessMask::DEPTH_READ))
             {
                 Ok(D3D12_RESOURCE_STATE_RESOLVE_SOURCE)
             } else {
@@ -123,7 +124,8 @@ pub(crate) fn texture_state(
         }
         api::ImageLayout::ResolveDst => {
             if uses.stages.contains(api::StageMask::COLOR_OUTPUT)
-                && uses.accesses.contains(api::AccessMask::COLOR_WRITE)
+                && (uses.accesses.contains(api::AccessMask::COLOR_WRITE)
+                    || uses.accesses.contains(api::AccessMask::DEPTH_WRITE))
             {
                 Ok(D3D12_RESOURCE_STATE_RESOLVE_DEST)
             } else {

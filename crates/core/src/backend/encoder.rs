@@ -11,6 +11,22 @@ use std::ops::Range;
 /// Native command entry points, shared meanings with per-backend lowering.
 /// Commands never derive ResourceUse/hazards. Non-GL backends do not use GL state.
 pub trait CommandBackend: Backend {
+    fn resolve_depth_support(
+        _encoder: &Self::NativeEncoder,
+        _src: &TextureRegion<'_, Self>,
+        _dst: &TextureRegion<'_, Self>,
+        _mode: DepthResolveMode,
+    ) -> Result<()> {
+        Err(Error::Unsupported("depth resolve"))
+    }
+    fn resolve_depth(
+        _encoder: &mut Self::NativeEncoder,
+        _src: TextureRegion<'_, Self>,
+        _dst: TextureRegion<'_, Self>,
+        _mode: DepthResolveMode,
+    ) -> Result<()> {
+        Err(Error::Unsupported("depth resolve"))
+    }
     /// A failed begin leaves no newly issued GPU work. Backend-private
     /// allocation/state setup is rolled back before Err is returned.
     fn begin_encoder(device: &Self::NativeDevice, lane: LaneId) -> Result<Self::NativeEncoder>;
@@ -200,6 +216,13 @@ pub trait RasterBackend: CommandBackend {
     const DYNAMIC_DEPTH_BIAS_AVAILABLE: bool = false;
     /// Whether this backend can clear attachments inside an active raster pass.
     const RECT_ATTACHMENT_CLEAR_AVAILABLE: bool = false;
+    /// Updates native graphics-list sample positions. An error leaves recording unchanged.
+    fn set_sample_positions(
+        _encoder: &mut Self::NativeEncoder,
+        _pattern: Option<SamplePositionPattern<'_>>,
+    ) -> Result<()> {
+        Err(Error::Unsupported("programmable sample positions"))
+    }
     /// Sets a raster pass's per-draw rate. An error leaves recording unchanged.
     fn set_shading_rate(_encoder: &mut Self::NativeEncoder, _rate: ShadingRate) -> Result<()> {
         Err(Error::Unsupported("per-draw shading rate"))

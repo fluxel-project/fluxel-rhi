@@ -12,6 +12,8 @@ use std::sync::Arc;
 pub struct DeviceCapabilities {
     /// Explicit per-draw coarse pixel shading.
     pub shading_rate: Option<ShadingRateCapabilities>,
+    /// Fixed-point programmable sample locations on graphics encoders.
+    pub programmable_sample_positions: Option<super::SamplePositionTier>,
     /// Opaque sampler-feedback maps and explicit native decode.
     pub sampler_feedback: Option<SamplerFeedbackTier>,
     /// Standard WGSL immediate data may use explicit per-stage constant ranges.

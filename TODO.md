@@ -1394,12 +1394,16 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   standard geometry or tessellation stages. The Microsoft Bézier sample
   supplies a tessellation reference.
   [SimpleBezierPC12](https://github.com/microsoft/Xbox-ATG-Samples/tree/ff629a6e4876e38fe8761ead116a0e53f634ca67/PCSamples/IntroGraphics/SimpleBezierPC12)
-- **R24d, DESIGNING — programmable sample positions.** Define tier gate,
-  sample-position descriptors, pipeline/pass compatibility, and lifetime.
-  Test a repeated one-pixel pattern on tier 1 and a four-pixel pattern on
-  tier 2. Read back known edge coverage. Exercise depth resolve and full
-  depth/stencil copy with the sample pattern used to write the source.
-  The caller supplies the pattern and resource dependencies.
+- **R24d, VERIFYING — programmable sample positions.** The graphics encoder
+  executes explicit sample patterns and validates pass and PSO counts. Tier 2
+  hardware verified single-pixel and 2×2 edge coverage and full depth copy
+  followed by native MIN/MAX resolve. Add permanent tests, Tier 1 hardware
+  coverage, and combined depth/stencil plane and format coverage. Depth
+  AVERAGE is deferred. AMD Radeon 780M returned the minimum sample for
+  mixed-sample D32 pixels after native copy, even with a clean debug-layer
+  run. Reopen with a direct-vs-copied AVERAGE probe and an independent driver
+  or corrected device result. The caller supplies depth pattern provenance
+  and explicit dependencies.
   [Programmable sample positions](https://github.com/microsoft/DirectX-Specs/blob/ae2cc81d8f97df9ce8597e25d84405273f09d08c/d3d/ProgrammableSamplePositions.md)
 - **R24e, DESIGNING — predication.** Define condition-buffer format, command
   range, queue ordering, and retained ownership. Acceptance requires true and

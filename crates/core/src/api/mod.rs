@@ -41,6 +41,8 @@ mod raster_extras;
 pub use raster_extras::*;
 mod shading_rate;
 pub use shading_rate::*;
+mod sample_positions;
+pub use sample_positions::*;
 mod sampler_feedback;
 pub use sampler_feedback::*;
 mod indirect_count_profile;

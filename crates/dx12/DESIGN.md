@@ -647,6 +647,19 @@ topology at draw time. Point, line, triangle, and adjacency topologies use
 their exact input assembler modes. The stage bytecode contributes to the
 PSO cache key and the caller orders stage resource access explicitly.
 
+Programmable sample positions use the OPTIONS2 tier and graphics command
+list 1. The caller sets or resets the pattern outside a pass. An active
+pattern must agree with the sample counts of attachments and bound raster
+or mesh pipelines. The same pattern survives an explicit queue boundary
+that splits the native list. Internal integer clears and mip blit draws
+use standard positions and restore the caller's state.
+
+The caller reestablishes the pattern that produced retained depth before
+its transitions, full copies, and resolves. Standalone depth MIN/MAX
+resolve uses the supported non-integer plane format of matching sampleable
+depth attachments. The caller establishes explicit ResolveSrc/ResolveDst
+states and initializes attachments where their allocation requires it.
+
 Timestamp queries can be recorded on the graphics or compute queue, between
 encoder commands or at a chosen position in a raster or compute pass. A
 pass-local timestamp measures the position after preceding commands,

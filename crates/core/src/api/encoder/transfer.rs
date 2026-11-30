@@ -4,6 +4,13 @@
 
 use super::*;
 
+/// Reduction applied to the depth samples of each source pixel.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DepthResolveMode {
+    Min,
+    Max,
+}
+
 impl<B: CommandBackend> CommandEncoder<B> {
     pub fn copy_buffer(
         &mut self,
@@ -94,6 +101,39 @@ impl<B: CommandBackend> CommandEncoder<B> {
             self.stats.record_copy();
         }
         result
+    }
+    /// Qualifies an explicit standalone depth resolve without recording it.
+    pub fn resolve_depth_support(
+        &self,
+        src: &TextureRegion<'_, B>,
+        dst: &TextureRegion<'_, B>,
+        mode: DepthResolveMode,
+    ) -> Result<()> {
+        self.validate_texture_transfer_regions(src, dst)?;
+        if self.poisoned || self.in_pass {
+            return Err(Error::InvalidState);
+        }
+        B::resolve_depth_support(
+            self.native.as_ref().ok_or(Error::InvalidState)?,
+            src,
+            dst,
+            mode,
+        )
+    }
+
+    /// Resolves matching depth planes from multisampled to single-sampled
+    /// storage. The caller sets ResolveSrc and ResolveDst states and keeps
+    /// the pattern that wrote the source depth active during the resolve.
+    pub fn resolve_depth(
+        &mut self,
+        src: TextureRegion<'_, B>,
+        dst: TextureRegion<'_, B>,
+        mode: DepthResolveMode,
+    ) -> Result<()> {
+        self.validate_texture_transfer_regions(&src, &dst)?;
+        self.call(|encoder| B::resolve_depth(encoder, src, dst, mode))?;
+        self.stats.record_copy();
+        Ok(())
     }
     pub fn blit(
         &mut self,

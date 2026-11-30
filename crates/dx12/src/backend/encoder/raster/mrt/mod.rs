@@ -544,6 +544,7 @@ pub(super) fn begin(
     } else {
         None
     };
+    super::super::super::sample_positions::check_samples(encoder, samples)?;
     let end_timestamp = if let Some(writes) = &desc.timestamp_writes {
         // SAFETY: Core validates ownership and query metadata; the cloned native
         // set is retained by the encoder for every recorded timestamp.
@@ -573,7 +574,7 @@ pub(super) fn begin(
     for (pipeline, views, extent, bits) in integer_clears {
         for (heap, handle) in views {
             super::super::integer_clear::record(
-                &encoder.list,
+                encoder,
                 &pipeline,
                 handle,
                 extent.0 as u32,

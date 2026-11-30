@@ -172,6 +172,7 @@ impl fluxel_rhi_core::backend::SecondaryBackend for Dx12 {
         work: &Self::NativeSecondaryWork,
     ) -> Result<()> {
         let state = encoder.raster_state.as_ref().ok_or(Error::InvalidState)?;
+        super::sample_positions::check_samples(encoder, Some(work.signature.samples))?;
         for pipeline in &work.pipelines {
             if (state.depth_read_only && pipeline.0.depth_writes)
                 || (state.stencil_read_only && pipeline.0.stencil_writes)

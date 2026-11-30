@@ -80,6 +80,12 @@ impl fluxel_rhi_core::backend::RasterBackend for Dx12 {
     }
     const DYNAMIC_DEPTH_BIAS_AVAILABLE: bool = true;
     const RECT_ATTACHMENT_CLEAR_AVAILABLE: bool = true;
+    fn set_sample_positions(
+        encoder: &mut Dx12Encoder,
+        pattern: Option<api::SamplePositionPattern<'_>>,
+    ) -> Result<(), Error> {
+        super::super::sample_positions::set(encoder, pattern)
+    }
     fn set_shading_rate(encoder: &mut Dx12Encoder, rate: api::ShadingRate) -> Result<(), Error> {
         super::super::shading_rate::set(encoder, rate)
     }
@@ -114,6 +120,7 @@ impl fluxel_rhi_core::backend::RasterBackend for Dx12 {
             encoder.raster_state.as_ref().ok_or(Error::InvalidState)?,
             pipeline,
         )?;
+        super::super::sample_positions::check_samples(encoder, Some(pipeline.0.samples))?;
         if pipeline.0.color_formats != encoder.raster_formats
             || pipeline.0.depth_format != encoder.raster_depth_format
             || encoder
@@ -412,7 +419,7 @@ impl fluxel_rhi_core::backend::RasterBackend for Dx12 {
                     )?;
                     for (heap, rtv) in &target.views {
                         super::integer_clear::record(
-                            &encoder.list,
+                            encoder,
                             &pipeline,
                             *rtv,
                             target.extent.0 as u32,

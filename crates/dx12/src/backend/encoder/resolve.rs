@@ -1,4 +1,4 @@
-//! Native standalone multisample color resolves.
+//! Native standalone multisample resolves.
 //!
 //! Resource states remain entirely caller owned: source is `RESOLVE_SOURCE`
 //! and destination `RESOLVE_DEST` on entry and on return.  This module only
@@ -17,6 +17,9 @@ use windows::{
     },
     core::Interface,
 };
+
+mod depth;
+pub(super) use depth::{record as depth, support as depth_support};
 
 pub(super) fn color_format_supported(dv: &Dx12Device, format: api::TextureFormat) -> bool {
     texture::color_texel_bytes(format).is_some()

@@ -53,6 +53,7 @@ mod queue;
 mod ray;
 mod readback;
 mod resource;
+mod sample_positions;
 mod sampler;
 mod sampler_feedback;
 mod secondary;
@@ -137,6 +138,7 @@ struct Dx12DeviceState {
     pub(super) mesh_supported: bool,
     pub(super) mesh_multiview: bool,
     pub(super) shading_rate: Option<api::ShadingRateCapabilities>,
+    pub(super) programmable_sample_positions: Option<api::SamplePositionTier>,
     pub(super) sampler_feedback: Option<api::SamplerFeedbackTier>,
     pub(super) tiled_resources_tier:
         windows::Win32::Graphics::Direct3D12::D3D12_TILED_RESOURCES_TIER,

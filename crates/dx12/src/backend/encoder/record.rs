@@ -86,6 +86,22 @@ impl fluxel_rhi_core::backend::CommandBackend for Dx12 {
     ) -> Result<(), Error> {
         super::resolve::texture(encoder, src, dst)
     }
+    fn resolve_depth_support(
+        encoder: &Dx12Encoder,
+        src: &api::TextureRegion<'_, Self>,
+        dst: &api::TextureRegion<'_, Self>,
+        _: api::DepthResolveMode,
+    ) -> Result<(), Error> {
+        super::resolve::depth_support(encoder, src, dst)
+    }
+    fn resolve_depth(
+        encoder: &mut Dx12Encoder,
+        src: api::TextureRegion<'_, Self>,
+        dst: api::TextureRegion<'_, Self>,
+        mode: api::DepthResolveMode,
+    ) -> Result<(), Error> {
+        super::resolve::depth(encoder, src, dst, mode)
+    }
     fn clear_buffer(
         encoder: &mut Dx12Encoder,
         dst: &super::Dx12Buffer,

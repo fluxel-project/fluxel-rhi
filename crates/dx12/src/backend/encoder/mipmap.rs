@@ -589,8 +589,12 @@ pub(crate) fn linear_mip_blit(
             source_z,
         ];
         list.SetGraphicsRoot32BitConstants(1, 5, uv.as_ptr().cast(), 0);
-        list.DrawInstanced(3, 1, 0, 0);
     }
+    super::super::sample_positions::with_standard_positions(encoder, || {
+        // SAFETY: the fullscreen draw's root, PSO, and descriptors are bound above.
+        unsafe { list.DrawInstanced(3, 1, 0, 0) };
+        Ok(())
+    })?;
     barrier_sub(
         list,
         source,

@@ -50,6 +50,7 @@ impl fluxel_rhi_core::backend::MeshOps<Dx12> for Mesh {
         })
     }
     fn bind_pipeline(encoder: &mut Dx12Encoder, pipeline: &Dx12MeshPipeline) -> Result<()> {
+        super::super::sample_positions::check_samples(encoder, Some(pipeline.0.samples))?;
         if encoder.raster_state.as_ref().is_some_and(|state| {
             (state.depth_read_only && pipeline.0.depth_writes)
                 || (state.stencil_read_only && pipeline.0.stencil_writes)

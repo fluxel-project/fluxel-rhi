@@ -231,7 +231,7 @@ pub(crate) fn prepare(
 }
 
 pub(crate) fn record(
-    list: &ID3D12GraphicsCommandList,
+    encoder: &Dx12Encoder,
     pipeline: &IntegerClearPipeline,
     rtv: D3D12_CPU_DESCRIPTOR_HANDLE,
     width: u32,
@@ -250,23 +250,26 @@ pub(crate) fn record(
     {
         return Err(Error::InvalidRange);
     }
-    // SAFETY: caller owns the open direct list and retains pipeline and RTV through GPU completion.
-    unsafe {
-        list.OMSetRenderTargets(1, Some(&rtv), false, None);
-        list.SetGraphicsRootSignature(&pipeline.root);
-        list.SetPipelineState(&pipeline.state);
-        list.SetGraphicsRoot32BitConstants(0, 4, values.as_ptr().cast(), 0);
-        list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        list.RSSetViewports(&[D3D12_VIEWPORT {
-            TopLeftX: 0.,
-            TopLeftY: 0.,
-            Width: width as f32,
-            Height: height as f32,
-            MinDepth: 0.,
-            MaxDepth: 1.,
-        }]);
-        list.RSSetScissorRects(&[rect]);
-        list.DrawInstanced(3, 1, 0, 0);
-    }
-    Ok(())
+    super::super::sample_positions::with_standard_positions(encoder, || {
+        let list = &encoder.list;
+        // SAFETY: caller owns the open direct list and retains pipeline and RTV through GPU completion.
+        unsafe {
+            list.OMSetRenderTargets(1, Some(&rtv), false, None);
+            list.SetGraphicsRootSignature(&pipeline.root);
+            list.SetPipelineState(&pipeline.state);
+            list.SetGraphicsRoot32BitConstants(0, 4, values.as_ptr().cast(), 0);
+            list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            list.RSSetViewports(&[D3D12_VIEWPORT {
+                TopLeftX: 0.,
+                TopLeftY: 0.,
+                Width: width as f32,
+                Height: height as f32,
+                MinDepth: 0.,
+                MaxDepth: 1.,
+            }]);
+            list.RSSetScissorRects(&[rect]);
+            list.DrawInstanced(3, 1, 0, 0);
+        }
+        Ok(())
+    })
 }
