@@ -362,13 +362,15 @@ fn shared_texture_roundtrips_through_external_layout_boundaries() {
         native.CreateSharedHandle(&resource.unwrap(), None, GENERIC_ALL.0, PCWSTR::null())
     }
     .unwrap();
+    let ready_value = 1;
     let initial_fence =
-        unsafe { native.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_SHARED) }.unwrap();
+        unsafe { native.CreateFence::<ID3D12Fence>(ready_value, D3D12_FENCE_FLAG_SHARED) }
+            .unwrap();
     let initial_fence_handle =
         unsafe { native.CreateSharedHandle(&initial_fence, None, GENERIC_ALL.0, PCWSTR::null()) }
             .unwrap();
     let texture_desc = TextureDesc {
-        label: None,
+        label: Some("shared texture import descriptor".into()),
         dimension: TextureDimension::D2,
         extent: [2, 2, 1],
         array_layers: 1,
@@ -403,10 +405,23 @@ fn shared_texture_roundtrips_through_external_layout_boundaries() {
     }
     .unwrap();
     let shared = external.texture(&texture).unwrap();
+    let retained = shared
+        .descriptor()
+        .expect("Core texture retains import descriptor");
+    assert_eq!(retained.label, texture_desc.label);
+    assert_eq!(retained.dimension, texture_desc.dimension);
+    assert_eq!(retained.extent, texture_desc.extent);
+    assert_eq!(retained.array_layers, texture_desc.array_layers);
+    assert_eq!(retained.format, texture_desc.format);
+    assert_eq!(retained.mip_levels, texture_desc.mip_levels);
+    assert_eq!(retained.samples, texture_desc.samples);
+    assert_eq!(retained.usage, texture_desc.usage);
+    assert_eq!(retained.view_formats, texture_desc.view_formats);
+    println!("Core texture retained the full shared import descriptor");
     let initial = unsafe {
         external.import_sync(Dx12ExternalHandle::Fence {
             handle: owned(initial_fence_handle),
-            value: 0,
+            value: ready_value,
         })
     }
     .unwrap();

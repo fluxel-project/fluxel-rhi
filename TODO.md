@@ -1171,13 +1171,16 @@ mapped-view query and creation agree on invalid ranges, incompatible formats,
 missing sampled usage, and depth aspects. Core verifies that a disabled
 capability or a foreign texture stops both operations before SPI dispatch.
 
-Verify a fully initialized device buffer through an encoder upload and a
-covering readback. Reject a mismatched encoder, missing copy usage, or data
-that does not cover the whole buffer before allocating it.
-Verify complete staged texture initialization across multiple mips, including
-all array layers and a volume with shrinking depth. Check that malformed
-input cannot yield a submittable partially initialized texture. Verify that
-an imported texture retains its descriptor when exposed as a Core texture.
+Staged buffer creation reads back the full data through its covering
+submission. Core rejects a foreign encoder, missing copy usage, or an invalid
+data length before allocation. Staged texture creation reads back all three
+mips of an array and a volume with shrinking depth, using padded caller
+layouts. A combined depth-stencil texture preserves both aspects at each mip.
+Missing mip entries leave the encoder usable. A truncated final mip prevents
+finishing the encoder, so partially recorded initialization cannot submit.
+The shared texture roundtrip verifies that the Core texture preserves the
+complete descriptor supplied at import.
+
 **Verified first-use metadata:** `placed_texture_handoff_gpu` records a
 barrier-only compute producer, a paired ownership transfer through
 `Common`, and a GPU wait. Graphics activates the placed target and explicitly

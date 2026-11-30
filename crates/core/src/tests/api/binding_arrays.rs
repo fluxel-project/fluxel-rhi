@@ -116,6 +116,8 @@ mod array_instances;
 mod component_mapping;
 #[path = "binding_arrays/resource_capabilities.rs"]
 mod resource_capabilities;
+#[path = "binding_arrays/staged_initialization.rs"]
+mod staged_initialization;
 #[path = "binding_arrays/storage_views.rs"]
 mod storage_views;
 #[path = "binding_arrays/texture_atomic.rs"]
