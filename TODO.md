@@ -154,22 +154,17 @@ non-DXIL stages, local constants above the root budget, unsupported cache,
 recursion and attribute limits, and native register overlap. Creation still
 verifies DXIL export and root signature linkage.
 
-**Pipeline admission after device removal:** On an isolated removed DX12
-device, check that valid raster, mesh, compute and ray descriptors return
-`DeviceLost` both through support and creation. Also cover attachment and
-vertex format support. The active-device check precedes feature probes or
-artifact creation and runs once per pipeline admission.
+**Verified pipeline admission after device removal:** `device_removal_gpu`
+accepts raster, compute, mesh and ray descriptors on the healthy Radeon 780M.
+The same support and creation calls return `DeviceLost` after native removal,
+as do attachment and vertex format support.
 
-**Descriptor admission after device removal:** On an isolated removed DX12
-device, verify texture view and sampler support and creation return
-`DeviceLost`, including explicit usage, sampled mapping and a 3D slice view.
-Verify bind-group creation rejects before reserving descriptor slots. Use
-previously created resources and populated descriptor pages to exercise the
-reuse path that does not need to allocate a new native heap.
-Check that ordinary buffer and texture creation distinguish device removal
-from unsupported descriptors before entering native allocation. Verify
-bind-group and pipeline layout support and creation on the same removed
-device, including an empty layout that otherwise requires no format probes.
+**Verified descriptor admission after device removal:** The same fixture checks
+ordinary buffer and texture creation, texture view support and creation
+(implicit, explicit usage, sampled component mapping and 3D slice), samplers,
+bind-group layouts and an empty pipeline layout. Bind-group creation uses
+existing resources with populated descriptor heaps and returns `DeviceLost`.
+DX12 checks device health before reserving or writing descriptor slots.
 
 **Counted indirect draw support:** Compare the query with DX12 recording
 for indexed and non-indexed argument strides and checked offsets, including

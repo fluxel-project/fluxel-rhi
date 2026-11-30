@@ -1,4 +1,4 @@
-//! Isolated native device removal with an outstanding queue completion.
+//! Isolated native device removal with an outstanding completion and live descriptors.
 #![cfg(all(windows, feature = "hardware-tests"))]
 
 use fluxel_rhi_core::api::*;
@@ -20,6 +20,16 @@ mod native_queue_gate;
 #[path = "support/mod.rs"]
 mod support;
 use support::block;
+
+#[path = "device_removal_gpu/descriptors.rs"]
+mod descriptors;
+#[path = "device_removal_gpu/pipelines.rs"]
+mod pipelines;
+
+#[track_caller]
+fn assert_lost<T>(result: Result<T>, operation: &str) {
+    assert_eq!(result.err(), Some(Error::DeviceLost), "{operation}");
+}
 
 struct Notify(mpsc::Sender<()>);
 
@@ -77,6 +87,8 @@ fn native_removal_wakes_pending_completion_and_rejects_new_work() {
             .cast::<ID3D12Device5>()
             .unwrap()
     };
+    let pipelines = pipelines::Pipelines::prepare(&device);
+    let descriptors = descriptors::prepare(&device);
 
     let fresh = packet(
         &device,
@@ -143,4 +155,6 @@ fn native_removal_wakes_pending_completion_and_rejects_new_work() {
             work: RetryableSubmit::Fresh(_)
         }
     ));
+    pipelines.assert_removed(&device);
+    descriptors.assert_removed(&device);
 }

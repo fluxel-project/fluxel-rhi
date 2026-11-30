@@ -1,0 +1,243 @@
+//! Descriptor admission after an isolated native device removal.
+
+use super::*;
+
+macro_rules! assert_device_lost {
+    ($result:expr) => {
+        assert_lost($result, stringify!($result))
+    };
+}
+
+pub(super) struct DescriptorState {
+    buffer_desc: BufferDesc,
+    texture_allocation_desc: TextureDesc,
+    texture: Texture<Dx12>,
+    texture_desc: TextureViewDesc,
+    sampled_view: TextureView<Dx12>,
+    sampled_mapping: TextureComponentMapping,
+    texture_3d: Texture<Dx12>,
+    sampler: Sampler<Dx12>,
+    sampler_desc: SamplerDesc,
+    bind_layout: BindGroupLayout<Dx12>,
+    _group: BindGroup<Dx12>,
+}
+
+pub(super) fn prepare(device: &Device<Dx12>) -> DescriptorState {
+    let buffer_desc = BufferDesc {
+        label: None,
+        size: 256,
+        usage: BufferUsage::COPY_DST,
+        memory: MemoryClass::Device,
+    };
+    device.create_buffer(&buffer_desc).unwrap();
+    let texture_allocation_desc = TextureDesc {
+        label: None,
+        dimension: TextureDimension::D2,
+        extent: [4, 4, 1],
+        array_layers: 1,
+        format: TextureFormat::Rgba8Unorm,
+        mip_levels: 1,
+        samples: 1,
+        usage: TextureUsage::TEXTURE_BINDING | TextureUsage::RENDER_ATTACHMENT,
+        view_formats: vec![],
+    };
+    let texture = device.create_texture(&texture_allocation_desc).unwrap();
+    let texture_desc = TextureViewDesc {
+        format: TextureFormat::Rgba8Unorm,
+        dimension: TextureViewDimension::D2,
+        aspects: TextureAspects::COLOR,
+        mips: 0..1,
+        layers: 0..1,
+    };
+    device
+        .texture_view_support(&texture, &texture_desc)
+        .unwrap();
+    let _texture_view = device.create_view(&texture, &texture_desc).unwrap();
+    device
+        .texture_view_usage_support(&texture, &texture_desc, TextureUsage::TEXTURE_BINDING)
+        .unwrap();
+    let _explicit_view = device
+        .create_texture_view_with_usage(&texture, &texture_desc, TextureUsage::TEXTURE_BINDING)
+        .unwrap();
+    let sampled_mapping = TextureComponentMapping([
+        TextureComponent::Blue,
+        TextureComponent::Green,
+        TextureComponent::Red,
+        TextureComponent::Alpha,
+    ]);
+    device
+        .sampled_texture_view_support(&texture, &texture_desc, sampled_mapping)
+        .unwrap();
+    let sampled_view = device
+        .create_sampled_texture_view(&texture, &texture_desc, sampled_mapping)
+        .unwrap();
+    let texture_3d = device
+        .create_texture(&TextureDesc {
+            label: None,
+            dimension: TextureDimension::D3,
+            extent: [4, 4, 2],
+            array_layers: 1,
+            format: TextureFormat::Rgba8Unorm,
+            mip_levels: 1,
+            samples: 1,
+            usage: TextureUsage::RENDER_ATTACHMENT,
+            view_formats: vec![],
+        })
+        .unwrap();
+    device
+        .texture_3d_attachment_slice_support(&texture_3d, TextureFormat::Rgba8Unorm, 0, 1)
+        .unwrap();
+    let _slice = device
+        .create_texture_3d_attachment_slice(&texture_3d, TextureFormat::Rgba8Unorm, 0, 1)
+        .unwrap();
+    let sampler_desc = SamplerDesc {
+        label: None,
+        address: [AddressMode::ClampToEdge; 3],
+        mag_filter: FilterMode::Nearest,
+        min_filter: FilterMode::Nearest,
+        mip_filter: FilterMode::Nearest,
+        lod: 0.0..1.0,
+        anisotropy: 1,
+        compare: None,
+        border: None,
+    };
+    device.sampler_support(&sampler_desc).unwrap();
+    let sampler = device.create_sampler(&sampler_desc).unwrap();
+    let bind_layout_desc = bind_layout_desc();
+    device.bind_group_layout_support(&bind_layout_desc).unwrap();
+    let bind_layout = device.create_bind_group_layout(&bind_layout_desc).unwrap();
+    let entries = bind_entries(&sampled_view, &sampler);
+    let group = device
+        .create_bind_group(&BindGroupDesc {
+            label: None,
+            layout: &bind_layout,
+            entries: &entries,
+        })
+        .unwrap();
+    let empty = PipelineLayoutDesc {
+        label: None,
+        groups: &[],
+        push_constants: &[],
+    };
+    device.pipeline_layout_support(&empty).unwrap();
+    let _pipeline_layout = device.create_pipeline_layout(&empty).unwrap();
+    DescriptorState {
+        buffer_desc,
+        texture_allocation_desc,
+        texture,
+        texture_desc,
+        sampled_view,
+        sampled_mapping,
+        texture_3d,
+        sampler,
+        sampler_desc,
+        bind_layout,
+        _group: group,
+    }
+}
+
+impl DescriptorState {
+    pub(super) fn assert_removed(&self, device: &Device<Dx12>) {
+        assert_device_lost!(device.create_buffer(&self.buffer_desc));
+        assert_device_lost!(device.create_texture(&self.texture_allocation_desc));
+        assert_device_lost!(device.texture_view_support(&self.texture, &self.texture_desc));
+        assert_device_lost!(device.create_view(&self.texture, &self.texture_desc));
+        assert_device_lost!(device.texture_view_usage_support(
+            &self.texture,
+            &self.texture_desc,
+            TextureUsage::TEXTURE_BINDING,
+        ));
+        assert_device_lost!(device.create_texture_view_with_usage(
+            &self.texture,
+            &self.texture_desc,
+            TextureUsage::TEXTURE_BINDING,
+        ));
+        assert_device_lost!(device.sampled_texture_view_support(
+            &self.texture,
+            &self.texture_desc,
+            self.sampled_mapping,
+        ));
+        assert_device_lost!(device.create_sampled_texture_view(
+            &self.texture,
+            &self.texture_desc,
+            self.sampled_mapping,
+        ));
+        assert_device_lost!(device.texture_3d_attachment_slice_support(
+            &self.texture_3d,
+            TextureFormat::Rgba8Unorm,
+            0,
+            1,
+        ));
+        assert_device_lost!(device.create_texture_3d_attachment_slice(
+            &self.texture_3d,
+            TextureFormat::Rgba8Unorm,
+            0,
+            1,
+        ));
+        assert_device_lost!(device.sampler_support(&self.sampler_desc));
+        assert_device_lost!(device.create_sampler(&self.sampler_desc));
+        let layout_desc = bind_layout_desc();
+        assert_device_lost!(device.bind_group_layout_support(&layout_desc));
+        assert_device_lost!(device.create_bind_group_layout(&layout_desc));
+        let entries = bind_entries(&self.sampled_view, &self.sampler);
+        assert_device_lost!(device.create_bind_group(&BindGroupDesc {
+            label: None,
+            layout: &self.bind_layout,
+            entries: &entries,
+        }));
+        let empty = PipelineLayoutDesc {
+            label: None,
+            groups: &[],
+            push_constants: &[],
+        };
+        assert_device_lost!(device.pipeline_layout_support(&empty));
+        assert_device_lost!(device.create_pipeline_layout(&empty));
+    }
+}
+
+fn bind_layout_desc() -> BindGroupLayoutDesc {
+    BindGroupLayoutDesc {
+        label: None,
+        entries: vec![
+            BindGroupLayoutEntry {
+                binding: 0,
+                visibility: vec![ShaderStage::Compute],
+                ty: BindingType::SampledTexture {
+                    sample: TextureSampleType::Float,
+                    dimension: TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: BindingCount::One,
+                partially_bound: false,
+                nonuniform_indexing: false,
+            },
+            BindGroupLayoutEntry {
+                binding: 1,
+                visibility: vec![ShaderStage::Compute],
+                ty: BindingType::Sampler {
+                    filtering: false,
+                    comparison: false,
+                },
+                count: BindingCount::One,
+                partially_bound: false,
+                nonuniform_indexing: false,
+            },
+        ],
+    }
+}
+
+fn bind_entries<'a>(
+    texture: &'a TextureView<Dx12>,
+    sampler: &'a Sampler<Dx12>,
+) -> [BindGroupEntry<'a, Dx12>; 2] {
+    [
+        BindGroupEntry {
+            binding: 0,
+            resource: BindingResource::TextureView(texture),
+        },
+        BindGroupEntry {
+            binding: 1,
+            resource: BindingResource::Sampler(sampler),
+        },
+    ]
+}
