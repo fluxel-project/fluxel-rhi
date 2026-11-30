@@ -169,7 +169,7 @@ impl<B: Backend> ComputeDomain<'_, B> {
 pub struct ComputePass<'a, B: CommandBackend> {
     pub(crate) encoder: &'a mut CommandEncoder<B>,
     max_workgroups: [u32; 3],
-    active: bool,
+    pub(crate) active: bool,
     debug_group_depth_at_begin: u32,
     debug_label_active: bool,
 }

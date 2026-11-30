@@ -29,6 +29,8 @@ mod synchronization;
 pub use synchronization::*;
 mod pass;
 pub use pass::*;
+mod predication;
+pub use predication::*;
 mod encoder;
 pub use encoder::*;
 mod compute;

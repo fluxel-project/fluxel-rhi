@@ -74,6 +74,9 @@ impl fluxel_rhi_core::backend::ReadbackBackend for Dx12 {
                 completion: None,
             });
         }
+        if encoder.predication_active {
+            return Err(Error::InvalidState);
+        }
         if !src.usage.contains(api::BufferUsage::COPY_SRC) {
             return Err(Error::Unsupported("DX12 device readback requires COPY_SRC"));
         }

@@ -48,6 +48,7 @@ mod mapping;
 mod memory;
 mod mesh;
 mod pipeline;
+mod predication;
 mod query;
 mod queue;
 mod ray;
@@ -139,6 +140,7 @@ struct Dx12DeviceState {
     pub(super) mesh_multiview: bool,
     pub(super) shading_rate: Option<api::ShadingRateCapabilities>,
     pub(super) programmable_sample_positions: Option<api::SamplePositionTier>,
+    pub(super) predication: bool,
     pub(super) sampler_feedback: Option<api::SamplerFeedbackTier>,
     pub(super) tiled_resources_tier:
         windows::Win32::Graphics::Direct3D12::D3D12_TILED_RESOURCES_TIER,

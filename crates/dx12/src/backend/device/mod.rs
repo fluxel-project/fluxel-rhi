@@ -333,6 +333,7 @@ impl Dx12 {
             let mesh_multiview = false;
             let shading_rate = super::shading_rate::probe(&native);
             let programmable_sample_positions = super::sample_positions::probe(&native);
+            let predication = super::predication::probe(&native);
             let sampler_feedback = super::sampler_feedback::probe(&native, shader_model);
             let lane = LaneId { device, ordinal: 0 };
             let compute_lane = LaneId { device, ordinal: 1 };
@@ -583,6 +584,7 @@ impl Dx12 {
                 mesh_multiview,
                 shading_rate,
                 programmable_sample_positions,
+                predication,
                 sampler_feedback,
                 shader_view_index,
                 ..Default::default()
@@ -649,6 +651,7 @@ impl Dx12 {
                     mesh_multiview,
                     shading_rate,
                     programmable_sample_positions,
+                    predication,
                     sampler_feedback,
                     tiled_resources_tier,
                     residency_device,

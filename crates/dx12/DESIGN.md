@@ -660,6 +660,20 @@ resolve uses the supported non-integer plane format of matching sampleable
 depth attachments. The caller establishes explicit ResolveSrc/ResolveDst
 states and initializes attachments where their allocation requires it.
 
+Predication snapshots an aligned 64-bit word as the GPU executes
+`SetPredication`. The buffer uses the same read state as indirect arguments.
+The caller produces the word, supplies its dependency and replaces or
+clears the predicate explicitly. Both graphics and compute encoders
+retain the buffer. The backend respects an explicit unsupported feature
+result. On runtimes that return E_NOTIMPL for the capability selector, it
+uses the legacy graphics and compute command-list contract.
+
+Conditional native operations include draws, dispatches, transfers, and
+eligible clears and resolves. State changes, barriers, and query commands
+retain their normal execution semantics. Clear predication before a native
+queue boundary, staged device readback, index snapshot, or GPU TLAS input
+pack. Rebinding across a native list split would capture a new value.
+
 Timestamp queries can be recorded on the graphics or compute queue, between
 encoder commands or at a chosen position in a raster or compute pass. A
 pass-local timestamp measures the position after preceding commands,

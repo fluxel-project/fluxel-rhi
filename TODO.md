@@ -1405,9 +1405,12 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   or corrected device result. The caller supplies depth pattern provenance
   and explicit dependencies.
   [Programmable sample positions](https://github.com/microsoft/DirectX-Specs/blob/ae2cc81d8f97df9ce8597e25d84405273f09d08c/d3d/ProgrammableSamplePositions.md)
-- **R24e, DESIGNING — predication.** Define condition-buffer format, command
-  range, queue ordering, and retained ownership. Acceptance requires true and
-  false GPU cases with distinct output.
+- **R24e, VERIFYING — predication.** Native predicate commands validate and
+  retain a caller-produced aligned 64-bit indirect buffer word. GPU readback
+  verified both comparisons and reset, a snapshot after modifying the
+  source, and distinct raster, dispatch and copy outcomes. Add permanent
+  cases for query producers, bundle inheritance, shared indirect/predicate
+  buffers, unsupported devices, and explicit queue boundary rejection.
 - **R25, VERIFYING — native interop.** Scoped native recording and explicit
   shared allocation use static backend boundaries. Distinct Core devices
   in one process verified wrong-device rejection and in-flight retention.

@@ -157,6 +157,7 @@ pub struct Dx12Encoder {
         Option<windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList5>,
     pub(crate) shading_rate_image_bound: bool,
     pub(in crate::backend) sample_positions: Option<Box<super::super::sample_positions::State>>,
+    pub(in crate::backend) predication_active: bool,
     /// Native BeginEvent/EndEvent nesting for the currently open command list.
     /// External queue boundaries close that list, so a group cannot cross one.
     pub(crate) debug_group_depth: u32,
@@ -346,6 +347,7 @@ impl Dx12Encoder {
             shading_rate_list: None,
             shading_rate_image_bound: false,
             sample_positions: None,
+            predication_active: false,
             debug_group_depth: 0,
             closed: false,
         })
@@ -358,6 +360,7 @@ impl Dx12Encoder {
     /// records no CPU command stream and never derives a dependency.
     pub(crate) fn split_queue_boundary(&mut self, boundary: QueueBoundary) -> Result<(), Error> {
         if self.closed
+            || self.predication_active
             || self.active_occlusion.is_some()
             || self.active_statistics.is_some()
             || self.debug_group_depth != 0

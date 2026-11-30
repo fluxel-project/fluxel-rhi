@@ -140,6 +140,9 @@ impl fluxel_rhi_core::backend::RayOps<Dx12> for Ray {
         source: &Dx12Buffer,
         range: std::ops::Range<u64>,
     ) -> Result<Self::NativeIndexSnapshot> {
+        if encoder.predication_active {
+            return Err(Error::InvalidState);
+        }
         super::index_snapshot::record(encoder, source, range)
     }
     fn gpu_tlas_pack_cost(
@@ -166,6 +169,9 @@ impl fluxel_rhi_core::backend::RayOps<Dx12> for Ray {
         encoder: &mut Dx12Encoder,
         desc: &api::GpuTlasPackDesc<'_, Dx12>,
     ) -> Result<Self::NativePackedTlas> {
+        if encoder.predication_active {
+            return Err(Error::InvalidState);
+        }
         super::gpu_tlas::pack(encoder, desc)
     }
     fn update_acceleration(
