@@ -752,6 +752,16 @@ distinct values in sample order. Sample interpolation returns four distinct
 locations matching the HLSL explicit-sample reference; center interpolation
 returns the pixel center in every sample.
 
+### DX12 multisample coverage
+
+**Verified:** `sample_frequency_gpu` reads the exact fixed-function mask,
+the WGSL `sample_mask` output, and their intersection on a 4× RGBA8 target.
+Alpha-to-coverage covers none at alpha zero, all at alpha one, and a
+device-selected subset at alpha one-half while preserving the written alpha.
+The fixed-function mask still limits full alpha coverage. Support queries and
+creation agree on rejecting a mask wider than 32 bits and single-sample
+alpha-to-coverage.
+
 ### DX12 secondary dynamic depth bias
 
 **Status:** Secondary work records dynamic depth bias on OPTIONS16 devices

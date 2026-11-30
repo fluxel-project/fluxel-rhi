@@ -1,10 +1,12 @@
-//! WGSL sample index and sample interpolation read back independently at 4× MSAA.
+//! DX12 4× MSAA per-sample shading and coverage readback.
 #![cfg(all(windows, feature = "hardware-tests"))]
 
 use fluxel_rhi_core::api::*;
 use fluxel_rhi_dx12::{Dx12, Dx12Instance};
 use std::sync::Arc;
 
+#[path = "sample_frequency_gpu/coverage.rs"]
+mod coverage;
 #[path = "sample_frequency_gpu/readback.rs"]
 mod readback;
 #[path = "support/mod.rs"]
@@ -13,6 +15,20 @@ use support::block;
 
 const SIZE: u32 = 4;
 const FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
+const FULL_COVERAGE: MultisampleState = MultisampleState {
+    count: 4,
+    mask: u32::MAX as u64,
+    alpha_to_coverage_enabled: false,
+};
+
+struct Case {
+    label: &'static str,
+    format: ShaderFormat,
+    source: &'static [u8],
+    vertex: &'static str,
+    fragment: &'static str,
+    multisample: MultisampleState,
+}
 const WGSL: &[u8] = br#"
 fn position(index: u32) -> vec4<f32> {
     let vertices = array<vec2<f32>, 3>(vec2<f32>(-1, 1), vec2<f32>(3, 1), vec2<f32>(-1, -3));
@@ -83,88 +99,29 @@ float4 ps_main(Vertex input, uint index : SV_SampleIndex) : SV_Target0 {
 
 #[test]
 fn wgsl_sample_index_and_interpolation_select_independent_sample_frequency_paths() {
-    let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
-    let desc = TextureDesc {
-        label: None,
-        dimension: TextureDimension::D2,
-        extent: [SIZE, SIZE, 1],
-        array_layers: 1,
-        format: FORMAT,
-        mip_levels: 1,
-        samples: 4,
-        usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING,
-        view_formats: vec![],
+    let wgsl = |label, vertex, fragment| Case {
+        label,
+        format: ShaderFormat::Wgsl,
+        source: WGSL,
+        vertex,
+        fragment,
+        multisample: FULL_COVERAGE,
     };
-    if let Support::Unsupported(reason) = device.texture_support(&desc) {
-        eprintln!("SKIP: 4× RGBA8 render-and-sample route unavailable: {reason}");
+    let Some([index, center, interpolated, native]) = capture([
+        wgsl("sample index", "vs_index", "fs_index"),
+        wgsl("center interpolation", "vs_center", "fs_center"),
+        wgsl("sample interpolation", "vs_sample", "fs_sample"),
+        Case {
+            label: "native explicit sample location",
+            format: ShaderFormat::Hlsl(60),
+            source: NATIVE_REFERENCE,
+            vertex: "vs_main",
+            fragment: "ps_main",
+            multisample: FULL_COVERAGE,
+        },
+    ]) else {
         return;
-    }
-    let lane = device
-        .lanes()
-        .iter()
-        .find(|lane| lane.class == LaneClass::Graphics)
-        .unwrap()
-        .id;
-    let mut encoder = device.encoder(lane).unwrap();
-    let cases = [
-        (
-            "sample index",
-            ShaderFormat::Wgsl,
-            WGSL,
-            "vs_index",
-            "fs_index",
-        ),
-        (
-            "center interpolation",
-            ShaderFormat::Wgsl,
-            WGSL,
-            "vs_center",
-            "fs_center",
-        ),
-        (
-            "sample interpolation",
-            ShaderFormat::Wgsl,
-            WGSL,
-            "vs_sample",
-            "fs_sample",
-        ),
-        (
-            "native explicit sample location",
-            ShaderFormat::Hlsl(60),
-            NATIVE_REFERENCE,
-            "vs_main",
-            "ps_main",
-        ),
-    ];
-    let tickets = cases.map(|(label, format, source, vs, fs)| {
-        let pipeline = pipeline(&device, format, source, vs, fs);
-        let texture = device.create_texture(&desc).unwrap();
-        let view = device
-            .create_view(
-                &texture,
-                &TextureViewDesc {
-                    format: FORMAT,
-                    dimension: TextureViewDimension::D2,
-                    aspects: TextureAspects::COLOR,
-                    mips: 0..1,
-                    layers: 0..1,
-                },
-            )
-            .unwrap();
-        draw(&mut encoder, &texture, &view, &pipeline);
-        (label, readback::record(&device, &mut encoder, &view))
-    });
-    let point = submit(&device, lane, encoder.finish().unwrap());
-    block(device.wait_completion(&point)).unwrap();
-    let [index, center, interpolated, native] = tickets.map(|(label, ticket)| {
-        // SAFETY: this completion covers all draws, compute reads, and readbacks in the packet.
-        let bytes = unsafe { block(device.read_after(ticket, &point)).unwrap().bytes };
-        let pixels = std::array::from_fn::<[u8; 4], 4, _>(|sample| {
-            bytes[sample * 4..sample * 4 + 4].try_into().unwrap()
-        });
-        println!("{label}: {pixels:?}");
-        pixels
-    });
+    };
     assert_eq!(
         index,
         [
@@ -185,18 +142,69 @@ fn wgsl_sample_index_and_interpolation_select_independent_sample_frequency_paths
     }
 }
 
-fn pipeline(
-    device: &Device<Dx12>,
-    format: ShaderFormat,
-    source: &[u8],
-    vs: &str,
-    fs: &str,
-) -> RasterPipeline<Dx12> {
+fn capture<const N: usize>(cases: [Case; N]) -> Option<[[[u8; 4]; 4]; N]> {
+    let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    let desc = TextureDesc {
+        label: None,
+        dimension: TextureDimension::D2,
+        extent: [SIZE, SIZE, 1],
+        array_layers: 1,
+        format: FORMAT,
+        mip_levels: 1,
+        samples: 4,
+        usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING,
+        view_formats: vec![],
+    };
+    if let Support::Unsupported(reason) = device.texture_support(&desc) {
+        eprintln!("SKIP: 4× RGBA8 render-and-sample route unavailable: {reason}");
+        return None;
+    }
+    let lane = device
+        .lanes()
+        .iter()
+        .find(|lane| lane.class == LaneClass::Graphics)
+        .unwrap()
+        .id;
+    let mut encoder = device.encoder(lane).unwrap();
+    let tickets = cases.map(|case| {
+        let pipeline = block(device.raster_pipeline(pipeline_desc(&device, &case)))
+            .unwrap_or_else(|error| panic!("pipeline {}: {error:?}", case.label));
+        let texture = device.create_texture(&desc).unwrap();
+        let view = device
+            .create_view(
+                &texture,
+                &TextureViewDesc {
+                    format: FORMAT,
+                    dimension: TextureViewDimension::D2,
+                    aspects: TextureAspects::COLOR,
+                    mips: 0..1,
+                    layers: 0..1,
+                },
+            )
+            .unwrap();
+        draw(&mut encoder, &texture, &view, &pipeline);
+        (case.label, readback::record(&device, &mut encoder, &view))
+    });
+    let point = submit(&device, lane, encoder.finish().unwrap());
+    block(device.wait_completion(&point)).unwrap();
+    Some(tickets.map(|(label, ticket)| {
+        // SAFETY: this completion covers all draws, compute reads, and readbacks in the packet.
+        let bytes = unsafe { block(device.read_after(ticket, &point)).unwrap().bytes };
+        let pixels = std::array::from_fn::<[u8; 4], 4, _>(|sample| {
+            bytes[sample * 4..sample * 4 + 4].try_into().unwrap()
+        });
+        println!("{label}: {pixels:?}");
+        pixels
+    }))
+}
+
+fn pipeline_desc(device: &Device<Dx12>, case: &Case) -> RasterPipelineDesc<Dx12> {
+    let (vs, fs) = (case.vertex, case.fragment);
     let shader = block(
         device.shader(ShaderDesc {
             label: None,
-            format,
-            bytes: Arc::from(source),
+            format: case.format,
+            bytes: Arc::from(case.source),
             entries: [(vs, ShaderStage::Vertex), (fs, ShaderStage::Fragment)]
                 .into_iter()
                 .map(|(name, stage)| ShaderEntryPoint {
@@ -216,7 +224,7 @@ fn pipeline(
             push_constants: &[],
         })
         .unwrap();
-    block(device.raster_pipeline(RasterPipelineDesc {
+    RasterPipelineDesc {
         label: None,
         layout,
         vertex: PipelineStage {
@@ -245,15 +253,10 @@ fn pipeline(
             conservative: false,
         },
         depth_stencil: None,
-        multisample: MultisampleState {
-            count: 4,
-            mask: u64::from(u32::MAX),
-            alpha_to_coverage_enabled: false,
-        },
+        multisample: case.multisample,
         multiview: None,
         cache: None,
-    }))
-    .unwrap_or_else(|error| panic!("pipeline {vs}/{fs}: {error:?}"))
+    }
 }
 
 fn draw(
