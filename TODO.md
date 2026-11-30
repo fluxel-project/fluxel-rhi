@@ -295,12 +295,14 @@ each complete source subresource with `clear_texture` first. Fix full-area
 load-clear lowering and verify first use on a fresh allocation with the
 debug layer, including distinct array slices and partial-area preservation.
 
+**Texture copy evidence:** `copy_texture_admission_gpu` compares support and
+recording on fresh encoders for missing usage, invalid format, aspect, sample
+count, extent, BC block alignment, same-resource overlap and partial depth or
+MSAA copies. Existing BC edge, array mip, volume slice, depth/stencil plane,
+and MSAA full-copy readbacks check support before recording the same regions.
+
 **Remaining acceptance.**
-Compare `CommandEncoder::copy_texture_support` with recording for matching
-regions and invalid format, usage, aspect and sample-count pairs. Exercise
-BC edge blocks, array and volume slice selection, depth and MSAA full-copy
-requirements, and same-resource overlap. Qualify buffer copies and their
-footprint rules separately.
+Qualify buffer copies and their footprint rules separately.
 Compare allocation, sampled view creation and bind-group admission for the
 native depth and stencil SRV formats. Include single-sample and multisample
 D16, D24S8, D32 and D32S8, cube depth views, and a combined attachment view.

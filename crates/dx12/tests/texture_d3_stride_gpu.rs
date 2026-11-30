@@ -131,6 +131,7 @@ fn d3_padded_upload_readback() {
         ImageLayout::CopyDst,
     )])
     .unwrap();
+    e.copy_texture_support(&region(), &copy_region()).unwrap();
     e.copy_texture(region(), copy_region()).unwrap();
     e.transition_resources(&[copy_barrier(
         write,
@@ -367,6 +368,7 @@ fn d3_padded_buffer_copy_readback() {
         ImageLayout::CopyDst,
     )])
     .unwrap();
+    e.copy_texture_support(&region(), &copy_region()).unwrap();
     e.copy_texture(region(), copy_region()).unwrap();
     e.transition_resources(&[copy_barrier(
         write,

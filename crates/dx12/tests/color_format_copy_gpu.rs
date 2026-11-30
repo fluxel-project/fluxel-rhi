@@ -167,6 +167,7 @@ fn color_formats_array_mip_copy_readback() {
             ImageLayout::CopyDst,
         )])
         .unwrap();
+        e.copy_texture_support(&region(), &target()).unwrap();
         e.copy_texture(region(), target()).unwrap();
         e.transition_resources(&[target_barrier(
             write,

@@ -243,6 +243,7 @@ fn bc_non_aligned_top_level() {
             extent: [7, 5, 1],
             aspect: TextureAspects::COLOR,
         };
+        e.copy_texture_support(&region(), &copied_region()).unwrap();
         e.copy_texture(region(), copied_region()).unwrap();
         e.transition_resources(&[ResourceTransition::Texture(TextureBarrier {
             target: Subresources {

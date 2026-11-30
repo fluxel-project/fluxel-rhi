@@ -139,23 +139,20 @@ fn multisample_texture_copy_readback() {
         ),
     ])
     .unwrap();
-    e.copy_texture(
-        TextureRegion {
-            texture: &tex,
-            mip: 0,
-            origin: [0, 0, 0],
-            extent: [8, 8, 1],
-            aspect: TextureAspects::COLOR,
-        },
-        TextureRegion {
-            texture: &target,
-            mip: 0,
-            origin: [0, 0, 0],
-            extent: [8, 8, 1],
-            aspect: TextureAspects::COLOR,
-        },
-    )
-    .unwrap();
+    let source_region = TextureRegion {
+        texture: &tex,
+        mip: 0,
+        origin: [0, 0, 0],
+        extent: [8, 8, 1],
+        aspect: TextureAspects::COLOR,
+    };
+    let target_region = TextureRegion {
+        texture: &target,
+        ..source_region
+    };
+    e.copy_texture_support(&source_region, &target_region)
+        .unwrap();
+    e.copy_texture(source_region, target_region).unwrap();
     let view = d
         .create_view(
             &target,
