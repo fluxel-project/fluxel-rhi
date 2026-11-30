@@ -364,13 +364,16 @@ fn generated_dxil_executes_with_raw_views_on_dx12() {
             .begin(&mut rejected_encoder)
             .unwrap();
         rejected.set_pipeline(&pipeline).unwrap();
-        rejected.set_bind_group(0, &group, &[]).unwrap();
-        rejected.set_pipeline(&pipeline).unwrap();
-        assert!(rejected.dispatch([1, 1, 1]).is_err());
+        assert!(matches!(
+            rejected.dispatch([1, 1, 1]),
+            Err(Error::InvalidState)
+        ));
     }
     let mut pass = device.compute().unwrap().begin(&mut encoder).unwrap();
     pass.set_pipeline(&pipeline).unwrap();
     pass.set_bind_group(0, &group, &[]).unwrap();
+    // Rebinding the same root signature preserves the native arguments.
+    pass.set_pipeline(&pipeline).unwrap();
     pass.dispatch([1, 1, 1]).unwrap();
     pass.finish().unwrap();
     encoder
