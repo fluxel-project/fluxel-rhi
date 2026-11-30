@@ -1300,9 +1300,11 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   and requires the snapshot from the initial build for every refit. The graph
   supplies source state and ordering. Ordinary mutable indexed input remains
   available for builds. Reopen mutable-input refit only with an independently
-  provable immutability contract. Acceptance covers both index widths, source
-  overwrite, different-snapshot rejection, same-packet and cross-queue ordering,
-  owner lifetime, traversal readback, and the measured copy cost.
+  provable immutability contract. `index_snapshot_refit_gpu` verifies both index
+  widths in one ordered packet by overwriting the source indices, moving the
+  captured triangle, and reading back the new hit. Remaining acceptance covers
+  different-snapshot rejection, cross-queue ordering, owner lifetime, and the
+  measured copy cost.
 - **R19, VERIFYING — GPU-generated TLAS instances.** Core exposes the logical
   record layout, explicit pack, and its dispatch and byte costs. DX12 retains
   the typed BLAS table and uses a zero traversal mask for invalid records,
