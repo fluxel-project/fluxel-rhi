@@ -469,13 +469,15 @@ DXC failure reports preserve location, severity, and the raw report for
 direct HLSL and generated HLSL. Successful raster and compute pipelines
 retain DXC compilation diagnostics per stage and entry.
 
-**Acceptance:** Exercise an invalid WGSL source with multiple diagnostic
-labels and verify UTF-8 spans and the original rendered report.
-Compile failing HLSL and verify location, severity, and fallback for
-unlocated diagnostics. Verify generated-source diagnostics are identified
-as HLSL positions rather than mapped to the input WGSL.
-Create a valid raster or compute pipeline that emits a DXC warning and
-verify the warning remains queryable, including when using a PSO cache.
+**Evidence:** The shader compiler unit tests verify two diagnostic labels
+with exact UTF-8 WGSL byte ranges, the original rendered report, direct
+HLSL error severity and location, and primary error fallback for unlocated
+DXC text. The generated HLSL compile boundary retains DXC positions
+without assigning WGSL byte ranges. `shader_diagnostics_gpu` also verifies
+the generated-source tag through the public WaveSize rewrite path. A
+successful compute pipeline retains the same warning when created without
+a cache, with a newly populated cache, and with a serialized and restored
+cache. The restored pipeline executes and reads back the expected result.
 
 ### Core pipeline layout inspection
 

@@ -57,6 +57,10 @@ mod compiler_tests;
 #[path = "../../tests/shader_naga/contracts.rs"]
 mod contract_tests;
 
+#[cfg(test)]
+#[path = "../../tests/shader_naga/diagnostics.rs"]
+mod diagnostics_tests;
+
 #[cfg(all(test, feature = "hardware-tests"))]
 #[path = "../../tests/shader_naga/hardware.rs"]
 mod hardware_tests;
