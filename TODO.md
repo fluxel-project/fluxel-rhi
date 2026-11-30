@@ -1100,9 +1100,12 @@ barrier-only compute producer, a paired ownership transfer through
 transitions it from `Undefined` before its first blit. Radeon 780M readback
 matches every pixel with clean native validation. Omitting the explicit
 initialization produced D3D12 message 1422 despite matching pixels.
-On an isolated DX12 device, verify native removal wakes a pending completion
-with `DeviceLost`. Check that new encoders, idle waits, and submissions reject
-the removed device before allocating command objects or issuing queue work.
+**Verified native device removal:** `device_removal_gpu` gates a real graphics
+submission, observes a pending completion, and forces removal on its private
+device. The waiting task is woken with `DeviceLost`, status reports failure, and
+encoder creation, idle waiting and fresh submission reject the removed device.
+The rejected submission returns the original packet. Encoder, idle and
+submission admission check device health before allocating or issuing work.
 Inject a terminal signal failure after a sparse-only handoff and verify
 that dropping public device and resource handles preserves quarantined
 texture and heap owners.
