@@ -864,15 +864,17 @@ alpha-to-coverage.
 
 ### DX12 secondary dynamic depth bias
 
-**Status:** Secondary work records dynamic depth bias on OPTIONS16 devices
-through the list9 entry point. Internal bundle splits restore the last value
-after rebinding the pipeline. Explicit pipeline binds apply the declared initial
-value, and secondary execution restores the primary pipeline's own bias.
+**Verified:** `dynamic_depth_bias_gpu` uses a depth-equal triangle to check
+that negative secondary bias survives viewport and scissor splits and that
+an explicit pipeline bind restores initial bias. Readback confirms primary
+dynamic raster bias and mesh state after bundle execution. The fixture
+checks static and unbound pipeline rejection, nonfinite values, and clamp
+admission. The adapter probe compares capability reporting with OPTIONS16
+and command list 9 availability.
 
-**Acceptance:** Read back draws before and after viewport and scissor splits,
-then after a pipeline rebind. Verify primary restoration with a dynamic raster
-pipeline and when executing a bundle after binding a mesh pipeline. Cover
-capability rejection, static pipelines, nonfinite values, and clamp admission.
+**Remaining device evidence:** Run the structured secondary rejection case
+on an adapter without dynamic depth bias support. DX12 derives both bias
+and clamp admission from the same OPTIONS16 bit.
 
 ### DX12 per-face stencil references
 

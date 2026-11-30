@@ -1,4 +1,4 @@
-//! Direct RHI proof for D3D12 dynamic depth bias.
+//! Primary and secondary RHI readback for D3D12 dynamic depth bias.
 #![cfg(all(windows, feature = "hardware-tests"))]
 
 use fluxel_rhi_core::api::*;
@@ -114,8 +114,29 @@ fn triangle_pipeline_desc(
 
 #[test]
 fn dynamic_depth_bias_changes_draw_and_rebind_restores_initial_bias() {
+    check_dynamic_depth_bias(false);
+}
+
+#[test]
+fn secondary_depth_bias_survives_splits_and_primary_state_is_restored() {
+    check_dynamic_depth_bias(true);
+}
+
+fn check_dynamic_depth_bias(secondary: bool) {
     let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    let signature = SecondaryRasterDesc {
+        color_formats: vec![Some(TextureFormat::Rgba8Unorm)],
+        depth_stencil_format: Some(TextureFormat::Depth32Float),
+        samples: 1,
+        multiview_mask: None,
+    };
     if !device.capabilities().dynamic_depth_bias {
+        let domain = device.secondary().unwrap();
+        let mut encoder = domain.begin(&signature).unwrap();
+        assert_eq!(
+            encoder.set_depth_bias(DynamicDepthBias::default()),
+            Err(Error::Unsupported("dynamic depth bias"))
+        );
         eprintln!("SKIP: adapter has no D3D12 dynamic depth bias support");
         return;
     }
@@ -130,6 +151,11 @@ fn dynamic_depth_bias_changes_draw_and_rebind_restores_initial_bias() {
         device.raster_pipeline_with_dynamic_depth_bias(triangle_pipeline_desc(&device), initial),
     )
     .unwrap();
+    let mesh_pipeline = if secondary {
+        device.mesh().map(|mesh| (mesh, mesh_pipeline(&device)))
+    } else {
+        None
+    };
     let color = device
         .create_texture(&TextureDesc {
             label: None,
@@ -257,9 +283,28 @@ fn dynamic_depth_bias_changes_draw_and_rebind_restores_initial_bias() {
     let colors = [Some(ColorAttachment {
         view: AttachmentView::Texture(&color_view),
         resolve_target: None,
-        load: LoadOp::Clear(ClearColor::Float([0.0, 0.0, 0.0, 1.0])),
+        load: LoadOp::Clear(ClearColor::Float([0.0; 4])),
         store: StoreOp::Store,
     })];
+    let viewport = Viewport {
+        x: 0.0,
+        y: 0.0,
+        width: 16.0,
+        height: 16.0,
+        min_depth: 0.0,
+        max_depth: 1.0,
+    };
+    let stripe = |x| Rect {
+        x,
+        y: 0,
+        width: 1,
+        height: 16,
+    };
+    let negative = DynamicDepthBias {
+        constant: -1,
+        slope_scale: 0.0,
+        clamp: 0.0,
+    };
     let mut pass = encoder
         .begin_raster(&RasterPassDesc {
             label: Some("dynamic depth bias"),
@@ -280,54 +325,81 @@ fn dynamic_depth_bias_changes_draw_and_rebind_restores_initial_bias() {
             multiview_mask: None,
             timestamp_writes: None,
             occlusion_query_set: None,
-            secondary_inheritance: None,
+            secondary_inheritance: secondary.then(|| signature.clone()),
         })
         .unwrap();
-    pass.viewport(Viewport {
-        x: 0.0,
-        y: 0.0,
-        width: 16.0,
-        height: 16.0,
-        min_depth: 0.0,
-        max_depth: 1.0,
-    })
-    .unwrap();
+    pass.viewport(viewport).unwrap();
     pass.set_pipeline(&pipeline).unwrap();
     pass.set_vertex_buffer(0, &vertex, 0..72).unwrap();
-    // Initial zero bias fails LESS against the clear value at x=6.
-    pass.scissor(Rect {
-        x: 5,
-        y: 0,
-        width: 2,
-        height: 16,
-    })
-    .unwrap();
-    pass.draw(0..3, 0..1).unwrap();
-    // Negative integral bias makes the coincident primitive pass at x=8.
-    pass.set_depth_bias(DynamicDepthBias {
-        constant: -1,
-        slope_scale: 0.0,
-        clamp: 0.0,
-    })
-    .unwrap();
-    pass.scissor(Rect {
-        x: 7,
-        y: 0,
-        width: 2,
-        height: 16,
-    })
-    .unwrap();
-    pass.draw(0..3, 0..1).unwrap();
-    // Rebinding must reinstall the pipeline's zero initial bias at x=10.
-    pass.set_pipeline(&pipeline).unwrap();
-    pass.scissor(Rect {
-        x: 9,
-        y: 0,
-        width: 2,
-        height: 16,
-    })
-    .unwrap();
-    pass.draw(0..3, 0..1).unwrap();
+    if secondary {
+        let domain = device.secondary().unwrap();
+        let mut bundle = domain.begin(&signature).unwrap();
+        assert_eq!(bundle.set_depth_bias(negative), Err(Error::InvalidState));
+        let static_pipeline =
+            block(device.raster_pipeline(triangle_pipeline_desc(&device))).unwrap();
+        bundle.set_pipeline(&static_pipeline).unwrap();
+        assert_eq!(bundle.set_depth_bias(negative), Err(Error::InvalidState));
+        bundle.set_pipeline(&pipeline).unwrap();
+        assert_eq!(
+            bundle.set_depth_bias(DynamicDepthBias {
+                slope_scale: f32::NAN,
+                ..negative
+            }),
+            Err(Error::InvalidRange)
+        );
+        bundle.set_vertex_buffer(0, &vertex, 0..72).unwrap();
+        bundle
+            .viewport(Viewport {
+                width: 14.0,
+                ..viewport
+            })
+            .unwrap();
+        bundle.scissor(stripe(6)).unwrap();
+        let clamped = DynamicDepthBias {
+            clamp: -1.0,
+            ..negative
+        };
+        if device.capabilities().dynamic_depth_bias_clamp {
+            bundle.set_depth_bias(clamped).unwrap();
+        } else {
+            assert_eq!(
+                bundle.set_depth_bias(clamped),
+                Err(Error::Unsupported("dynamic depth bias clamp"))
+            );
+            bundle.set_depth_bias(negative).unwrap();
+        }
+        bundle.draw(0..3, 0..1).unwrap();
+        bundle.viewport(viewport).unwrap();
+        bundle.scissor(stripe(7)).unwrap();
+        bundle.draw(0..3, 0..1).unwrap();
+        bundle.scissor(stripe(8)).unwrap();
+        bundle.draw(0..3, 0..1).unwrap();
+        bundle.set_pipeline(&pipeline).unwrap();
+        bundle.scissor(stripe(10)).unwrap();
+        bundle.draw(0..3, 0..1).unwrap();
+        let bundle = domain.finish(bundle).unwrap();
+
+        pass.set_depth_bias(negative).unwrap();
+        pass.scissor(stripe(9)).unwrap();
+        domain.execute(&mut pass, &bundle).unwrap();
+        pass.draw(0..3, 0..1).unwrap();
+        if let Some((mesh, pipeline)) = &mesh_pipeline {
+            mesh.bind_pipeline(&mut pass, pipeline).unwrap();
+            pass.scissor(stripe(5)).unwrap();
+            domain.execute(&mut pass, &bundle).unwrap();
+            mesh.dispatch(&mut pass, [1, 1, 1]).unwrap();
+        }
+    } else {
+        // The triangle and depth clear coincide. Only the negative bias passes LESS.
+        pass.scissor(stripe(6)).unwrap();
+        pass.draw(0..3, 0..1).unwrap();
+        pass.set_depth_bias(negative).unwrap();
+        pass.scissor(stripe(8)).unwrap();
+        pass.draw(0..3, 0..1).unwrap();
+        pass.set_pipeline(&pipeline).unwrap();
+        pass.scissor(stripe(10)).unwrap();
+        pass.draw(0..3, 0..1).unwrap();
+    }
     pass.finish().unwrap();
     encoder
         .transition_resources(&[ResourceTransition::Texture(TextureBarrier {
@@ -397,11 +469,63 @@ fn dynamic_depth_bias_changes_draw_and_rebind_restores_initial_bias() {
     block(device.wait_completion(&point)).unwrap();
     let bytes = unsafe { block(device.read_after(ticket, &point)).unwrap().bytes };
     let pixel = |x: usize| &bytes[8 * 256 + x * 4..8 * 256 + x * 4 + 4];
-    assert_eq!(pixel(6), &[0, 0, 0, 255], "zero initial bias must fail");
+    if secondary {
+        assert!(pixel(6)[0] > 100, "bundle's initial draw must apply bias");
+        assert!(
+            pixel(7)[0] > 100,
+            "viewport split must preserve bundle bias"
+        );
+        assert!(
+            pixel(9)[0] > 100,
+            "bundle must restore the primary bias and scissor"
+        );
+        if mesh_pipeline.is_some() {
+            assert!(
+                pixel(5)[0] > 100,
+                "bundle must restore the primary mesh pipeline and scissor"
+            );
+            println!("mesh state restored after secondary execution");
+        } else {
+            eprintln!("SKIP: mesh restoration requires mesh shader support");
+        }
+    } else {
+        assert_eq!(pixel(6), &[0; 4], "zero initial bias must fail");
+    }
     assert!(pixel(8)[0] > 100, "negative dynamic bias must pass");
-    assert_eq!(
-        pixel(10),
-        &[0, 0, 0, 255],
-        "pipeline rebind must restore zero bias"
-    );
+    assert_eq!(pixel(10), &[0; 4], "pipeline rebind must restore zero bias");
+}
+
+fn mesh_pipeline(device: &Device<fluxel_rhi_dx12::Dx12>) -> MeshPipeline<fluxel_rhi_dx12::Dx12> {
+    let shader = |bytes: &'static [u8], stage| PipelineStage {
+        module: block(device.shader(ShaderDesc {
+            label: None,
+            format: ShaderFormat::Dxil,
+            bytes: Arc::from(bytes),
+            entries: vec![ShaderEntryPoint {
+                name: "main".into(),
+                stage,
+                workgroup_size: None,
+            }],
+            required_features: vec![],
+        }))
+        .unwrap(),
+        entry: "main".into(),
+        constants: vec![],
+    };
+    let desc = triangle_pipeline_desc(device);
+    block(device.mesh().unwrap().create_pipeline(MeshPipelineDesc {
+        layout: desc.layout,
+        task: None,
+        mesh: shader(include_bytes!("assets/mesh/mesh.dxil"), ShaderStage::Mesh),
+        fragment: Some(shader(
+            include_bytes!("assets/mesh/pixel.dxil"),
+            ShaderStage::Fragment,
+        )),
+        primitive: desc.primitive,
+        targets: desc.color_targets,
+        depth_stencil: desc.depth_stencil,
+        multisample: desc.multisample,
+        cache: None,
+    }))
+    .unwrap()
 }
