@@ -4,8 +4,12 @@ use fluxel_rhi_core::api::*;
 use fluxel_rhi_dx12::Dx12Instance;
 use std::sync::Arc;
 
+#[path = "ray_query_gpu/mod.rs"]
+mod fixture;
 #[path = "support/mod.rs"]
 mod support;
+
+use fixture::QueryRoute;
 use support::block as block_on;
 
 #[test]
@@ -28,18 +32,51 @@ fn inline_ray_query_consumes_partially_bound_acceleration_array() {
     run_query(QueryRoute::PartiallyBoundArray);
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum QueryRoute {
-    Scalar,
-    FixedArray,
-    RuntimeArray,
-    PartiallyBoundArray,
+#[test]
+fn wgsl_inline_ray_query_consumes_fixed_acceleration_array() {
+    run_query(QueryRoute::WgslFixedArray);
 }
 
-impl QueryRoute {
-    fn array(self) -> bool {
-        !matches!(self, Self::Scalar)
+#[test]
+fn wgsl_inline_ray_query_consumes_runtime_acceleration_array() {
+    run_query(QueryRoute::WgslRuntimeArray);
+}
+
+#[test]
+fn runtime_tlas_array_must_be_final_layout_entry() {
+    let device = block_on(Dx12Instance::new().unwrap().open_default()).unwrap();
+    if !device
+        .capabilities()
+        .runtime_sized_acceleration_structure_binding_arrays
+    {
+        return;
     }
+    let result = device.create_bind_group_layout(&BindGroupLayoutDesc {
+        label: None,
+        entries: vec![
+            BindGroupLayoutEntry {
+                binding: 0,
+                visibility: vec![ShaderStage::Compute],
+                ty: BindingType::AccelerationStructure,
+                count: BindingCount::RuntimeSized { max_count: 2 },
+                partially_bound: false,
+                nonuniform_indexing: true,
+            },
+            BindGroupLayoutEntry {
+                binding: 1,
+                visibility: vec![ShaderStage::Compute],
+                ty: BindingType::StorageTexture {
+                    format: TextureFormat::Rgba8Unorm,
+                    dimension: TextureViewDimension::D2,
+                    access: StorageAccess::Write,
+                },
+                count: BindingCount::One,
+                partially_bound: false,
+                nonuniform_indexing: false,
+            },
+        ],
+    });
+    assert!(matches!(result, Err(Error::InvalidState)));
 }
 
 fn run_query(route: QueryRoute) {
@@ -55,7 +92,7 @@ fn run_query(route: QueryRoute) {
         eprintln!("SKIP: acceleration structure descriptor arrays unavailable");
         return;
     }
-    if route == QueryRoute::RuntimeArray
+    if route.runtime_array()
         && !device
             .capabilities()
             .runtime_sized_acceleration_structure_binding_arrays
@@ -169,170 +206,7 @@ fn run_query(route: QueryRoute) {
             },
         )
         .unwrap();
-    let acceleration_entry =
-        |binding, count, partially_bound, nonuniform_indexing| BindGroupLayoutEntry {
-            binding,
-            visibility: vec![ShaderStage::Compute],
-            ty: BindingType::AccelerationStructure,
-            count,
-            partially_bound,
-            nonuniform_indexing,
-        };
-    let output_entry = |binding| BindGroupLayoutEntry {
-        binding,
-        visibility: vec![ShaderStage::Compute],
-        ty: BindingType::StorageTexture {
-            format: TextureFormat::Rgba8Unorm,
-            dimension: TextureViewDimension::D2,
-            access: StorageAccess::Write,
-        },
-        count: BindingCount::One,
-        partially_bound: false,
-        nonuniform_indexing: false,
-    };
-    // Core requires a runtime-sized array to be the final layout entry.  The
-    // DXIL fixture keeps its native t0/u1 declarations, so this route maps the
-    // logical output/array bindings back to those explicit registers below.
-    let layout = device
-        .create_bind_group_layout(&BindGroupLayoutDesc {
-            label: None,
-            entries: match route {
-                QueryRoute::Scalar => vec![
-                    acceleration_entry(0, BindingCount::One, false, false),
-                    output_entry(1),
-                ],
-                QueryRoute::FixedArray => vec![
-                    acceleration_entry(0, BindingCount::Fixed(2), false, true),
-                    output_entry(1),
-                ],
-                QueryRoute::PartiallyBoundArray => vec![
-                    acceleration_entry(0, BindingCount::Fixed(2), true, true),
-                    output_entry(1),
-                ],
-                QueryRoute::RuntimeArray => vec![
-                    output_entry(0),
-                    acceleration_entry(1, BindingCount::RuntimeSized { max_count: 2 }, false, true),
-                ],
-            },
-        })
-        .unwrap();
-    let group_entries = match route {
-        QueryRoute::Scalar => vec![
-            BindGroupEntry {
-                binding: 0,
-                resource: BindingResource::Acceleration(&tlas),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: BindingResource::TextureView(&view),
-            },
-        ],
-        QueryRoute::FixedArray => vec![
-            BindGroupEntry {
-                binding: 0,
-                resource: BindingResource::Array(vec![
-                    Some(BindingResource::Acceleration(&tlas)),
-                    Some(BindingResource::Acceleration(&tlas2)),
-                ]),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: BindingResource::TextureView(&view),
-            },
-        ],
-        QueryRoute::RuntimeArray => vec![
-            BindGroupEntry {
-                binding: 0,
-                resource: BindingResource::TextureView(&view),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: BindingResource::Array(vec![
-                    Some(BindingResource::Acceleration(&tlas)),
-                    Some(BindingResource::Acceleration(&tlas2)),
-                ]),
-            },
-        ],
-        QueryRoute::PartiallyBoundArray => vec![
-            BindGroupEntry {
-                binding: 0,
-                resource: BindingResource::Array(vec![
-                    Some(BindingResource::Acceleration(&tlas)),
-                    None,
-                ]),
-            },
-            BindGroupEntry {
-                binding: 1,
-                resource: BindingResource::TextureView(&view),
-            },
-        ],
-    };
-    let group = device
-        .create_bind_group(&BindGroupDesc {
-            label: None,
-            layout: &layout,
-            entries: &group_entries,
-        })
-        .unwrap();
-    let pipeline_layout_desc = PipelineLayoutDesc {
-        label: None,
-        groups: &[&layout],
-        push_constants: &[],
-    };
-    let pipeline_layout = if route == QueryRoute::RuntimeArray {
-        device
-            .create_pipeline_layout_with_native_registers(
-                &pipeline_layout_desc,
-                &[
-                    NativeBindingRegister {
-                        group: 0,
-                        binding: 0,
-                        register: 1,
-                    },
-                    NativeBindingRegister {
-                        group: 0,
-                        binding: 1,
-                        register: 0,
-                    },
-                ],
-            )
-            .unwrap()
-    } else {
-        device
-            .create_pipeline_layout(&pipeline_layout_desc)
-            .unwrap()
-    };
-    let shader = block_on(device.shader(ShaderDesc {
-        label: None,
-        format: ShaderFormat::Dxil,
-        bytes: match route {
-            QueryRoute::RuntimeArray => {
-                Arc::from(&include_bytes!("assets/ray_query/runtime_array.dxil")[..])
-            }
-            QueryRoute::Scalar => Arc::from(&include_bytes!("assets/ray_query/query.dxil")[..]),
-            _ => Arc::from(&include_bytes!("assets/ray_query/array.dxil")[..]),
-        },
-        entries: vec![ShaderEntryPoint {
-            name: "main".into(),
-            stage: ShaderStage::Compute,
-            workgroup_size: Some([2, 1, 1]),
-        }],
-        required_features: vec![SHADER_FEATURE_RAY_QUERY.into()],
-    }))
-    .unwrap();
-    let compute = device.compute().unwrap();
-    let pipeline = block_on(compute.create_pipeline(ComputePipelineDesc {
-        label: None,
-        layout: pipeline_layout.clone(),
-        compute: PipelineStage {
-            module: shader.clone(),
-            entry: "main".into(),
-            constants: vec![],
-        },
-        cache: None,
-        required_subgroup_size: None,
-    }))
-    .unwrap();
+    let bindings = block_on(fixture::create(&device, route, &tlas, &tlas2, &view)).unwrap();
     let readback = device
         .create_buffer(&BufferDesc {
             label: None,
@@ -465,9 +339,10 @@ fn run_query(route: QueryRoute) {
             ownership: None,
         })])
         .unwrap();
+    let compute = device.compute().unwrap();
     let mut pass = compute.begin(&mut encoder).unwrap();
-    pass.set_pipeline(&pipeline).unwrap();
-    pass.set_bind_group(0, &group, &[]).unwrap();
+    pass.set_pipeline(&bindings.pipeline).unwrap();
+    pass.set_bind_group(0, &bindings.group, &[]).unwrap();
     pass.dispatch([1, 1, 1]).unwrap();
     pass.finish().unwrap();
     encoder
@@ -509,11 +384,7 @@ fn run_query(route: QueryRoute) {
     if route.array() {
         // The recorded work and bind group must retain both distinct TLAS
         // values plus the BLAS/build inputs after caller handles are released.
-        drop(group);
-        drop(pipeline);
-        drop(shader);
-        drop(pipeline_layout);
-        drop(layout);
+        drop(bindings);
         drop(view);
         drop(texture);
         drop(tlas);
@@ -562,7 +433,10 @@ fn run_query(route: QueryRoute) {
         // descriptor, not a stale descriptor from the populated fixed route.
         QueryRoute::PartiallyBoundArray => &[255, 0, 0, 255, 0, 255, 0, 255][..],
         QueryRoute::Scalar => &[255, 0, 0, 255, 0, 255, 0, 255][..],
-        QueryRoute::FixedArray | QueryRoute::RuntimeArray => &[255, 0, 0, 255, 0, 0, 255, 255][..],
+        QueryRoute::FixedArray
+        | QueryRoute::RuntimeArray
+        | QueryRoute::WgslFixedArray
+        | QueryRoute::WgslRuntimeArray => &[255, 0, 0, 255, 0, 0, 255, 255][..],
     };
     assert_eq!(&bytes[..8], expected);
 }
