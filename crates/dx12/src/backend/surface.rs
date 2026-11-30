@@ -48,6 +48,9 @@ mod metadata;
 mod output;
 mod present;
 mod sdr_white;
+#[cfg(test)]
+#[path = "../tests/backend/surface/submit_test_hook.rs"]
+pub(super) mod submit_test_hook;
 
 pub(crate) struct SurfaceState {
     device: Dx12Device,

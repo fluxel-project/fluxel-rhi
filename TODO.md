@@ -1689,15 +1689,19 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   properties and exact GPU readback. A default heap remains unmappable on UMA.
 - **N02, VERIFIED — safe completion-bound mapping.** See the
   [verified DX12 completion and readback scope](#dx12-upload-completion-and-texture-transfer-verification).
-- **N03, VERIFYING — retryable DX12 partial submission.** DX12 returns the
-  unissued suffix when a step fails its clean boundary check for a stale
-  present lease or unavailable lane fence values. Check emergency completion
-  on every accepted lane with `CompletionRequest::None`, rejection of missing,
-  wrong-lane, and pending frontier points, and suffix-only resume with
-  cross-lane dependencies on the completed prefix. Check that uncertain native
-  wait, execute, signal and present handoffs never produce a retryable suffix.
-  Verify one-shot external waits remain unconsumed when the step stops before
-  handoff and are returned in the multi-queue diagnostic tail.
+- **N03, VERIFIED — retryable DX12 partial submission.** The Radeon 780M
+  accepts Direct and Compute prefixes with `CompletionRequest::None` and
+  returns exact emergency checkpoints and readbacks for both lanes. Missing,
+  wrong-native-lane, and pending checkpoint evidence rejects. Two executions
+  of one plan resume only the Compute suffix and read the bytes written by
+  their respective completed Direct prefixes. Clean fence exhaustion and a
+  lease becoming stale after Core validation preserve the owning suffix.
+  One-shot waits for untouched steps retain the original fence and value in
+  the multi-queue diagnostic tail, and an independent Compute step can finish
+  while the untouched wait's Direct producer is blocked. Faults injected after
+  native cross-lane wait, one-shot wait, segmented command-list handoff,
+  Compute signal, and Present yield `Indeterminate` without retryable work.
+  See [the scoped verification recipe](documents/verification.md#compiled-execution-plans).
 - **N04, DEFERRED — DX12 mesh multiview layer routing.** On AMD Radeon 780M
   with driver `32.0.31056.16`, a DXIL mesh dispatch with mask `0b1010`
   overwrote layer zero with view three's output. The failure reproduced

@@ -19,6 +19,15 @@ pub use failure::{Dx12SubmissionFailure, Dx12SubmissionOperation};
 use owners::{
     SignaledOwners, register_retirements, retain_failed_handoff, retain_sparse, retain_submitted,
 };
+
+#[cfg(all(test, feature = "hardware-tests"))]
+#[path = "../../../tests/backend/encoder/submit/handshake_hooks.rs"]
+mod handshake_hooks;
+#[cfg(all(test, feature = "hardware-tests"))]
+use handshake_hooks::{
+    PostNativeHandoff, inject_post_native_handoff, inject_pre_admission, post_native_handoff,
+    pre_admission,
+};
 impl fluxel_rhi_core::backend::CompletionBackend for Dx12 {
     type WaitFuture<'a>
         = super::fence_wait::Dx12FenceFuture
@@ -185,12 +194,16 @@ fn execute_segmented(queue: &ID3D12CommandQueue, work: &Dx12RecordedWork) -> Res
                 // SAFETY: the external fence is retained by the recorded work
                 // and this wait appears exactly at its explicit Core boundary.
                 unsafe { queue.Wait(fence, *value) }.map_err(native_error)?;
+                #[cfg(all(test, feature = "hardware-tests"))]
+                post_native_handoff(PostNativeHandoff::SegmentedBoundary)?;
             }
             QueueBoundary::Signal { fence, value } => {
                 // SAFETY: this shared fence is retained by the recorded work
                 // and receives the exact value created for this release.
                 unsafe { queue.Signal(fence, *value) }.map_err(native_error)?;
                 crate::diagnostics::record(crate::diagnostics::Operation::QueueSignal, 1);
+                #[cfg(all(test, feature = "hardware-tests"))]
+                post_native_handoff(PostNativeHandoff::SegmentedBoundary)?;
             }
         }
     }
@@ -356,13 +369,18 @@ unsafe fn submit_packet(
         ($ordinal:expr) => {{
             #[cfg(test)]
             {
-                if super::retirement::fail_late_direct_signal($ordinal) {
+                let result = if super::retirement::fail_late_direct_signal($ordinal) {
                     Err(Error::Backend(
                         "injected late direct Queue::Signal failure".into(),
                     ))
                 } else {
                     super::super::queue::signal(device, $ordinal)
-                }
+                };
+                #[cfg(feature = "hardware-tests")]
+                let result = result.and_then(|value| {
+                    post_native_handoff(PostNativeHandoff::QueueSignal).map(|()| value)
+                });
+                result
             }
             #[cfg(not(test))]
             {
@@ -376,6 +394,8 @@ unsafe fn submit_packet(
         let id = step.step;
         let desc = &plan.steps()[id.index as usize];
         let lane = desc.lane;
+        #[cfg(all(test, feature = "hardware-tests"))]
+        pre_admission(&step);
         // The lease can become stale after Core validates the packet. Check
         // before any native wait or token consumption for this step, so the
         // full step and remaining tail can still be returned to the caller.
@@ -412,12 +432,20 @@ unsafe fn submit_packet(
                     QueueWait,
                     Some(id),
                     lane,
-                    super::super::queue::wait(
-                        device,
-                        lane.ordinal,
-                        super::super::queue::fence(device, producer_lane).expect("validated lane"),
-                        value
-                    )
+                    {
+                        let result = super::super::queue::wait(
+                            device,
+                            lane.ordinal,
+                            super::super::queue::fence(device, producer_lane)
+                                .expect("validated lane"),
+                            value,
+                        );
+                        #[cfg(all(test, feature = "hardware-tests"))]
+                        let result = result.and_then(|()| {
+                            post_native_handoff(PostNativeHandoff::QueueWait)
+                        });
+                        result
+                    }
                 );
             }
         }
@@ -433,7 +461,19 @@ unsafe fn submit_packet(
                     QueueWait,
                     Some(id),
                     lane,
-                    super::super::queue::wait(device, lane.ordinal, &signal.fence, signal.value)
+                    {
+                        let result = super::super::queue::wait(
+                            device,
+                            lane.ordinal,
+                            &signal.fence,
+                            signal.value,
+                        );
+                        #[cfg(all(test, feature = "hardware-tests"))]
+                        let result = result.and_then(|()| {
+                            post_native_handoff(PostNativeHandoff::QueueWait)
+                        });
+                        result
+                    }
                 );
             }
         }
@@ -518,6 +558,13 @@ unsafe fn submit_packet(
             StepPayload::Present(mut binding) => {
                 // SAFETY: exclusive current image lease is handed to DXGI once.
                 handoff!(Present, Some(id), lane, unsafe { binding.try_handoff() });
+                #[cfg(all(test, feature = "hardware-tests"))]
+                handoff!(
+                    Present,
+                    Some(id),
+                    lane,
+                    post_native_handoff(PostNativeHandoff::Present)
+                );
                 presents.push(PresentReceipt {
                     step: Some(id),
                     accepted: true,

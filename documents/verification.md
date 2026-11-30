@@ -158,6 +158,19 @@ A separate child-process test injects a late QueueSignal failure after an
 earlier signal and verifies that the finite fence retires its owners while
 unsignaled compute and sparse mapping owners remain quarantined.
 
+Run the DX12 partial-submission suite on both native queues and a Win32
+Surface with the debug layer enabled.
+
+```powershell
+$env:FLUXEL_DX12_DEBUG = '1'
+cargo test -p fluxel-rhi-dx12 --features hardware-tests --lib backend::encoder::submit:: -- --nocapture --test-threads=1
+```
+
+The suite gates private queues to check pending frontiers and an untouched
+one-shot wait. It reads back both accepted lanes and the resumed Compute
+suffix. The failure fixtures inject errors at the native handoff boundary to
+verify uncertainty, checkpoint retention, and quarantine.
+
 Failure-boundary tests cover exact None/Partial/Unknown slot cases, clean
 presentation rejection/retry, and image/value/checkpoint/uncertainty Drop
 ordering through failure drain. The ignored GPU fixtures were explicitly

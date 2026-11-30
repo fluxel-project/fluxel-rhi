@@ -133,6 +133,14 @@ fn validate_frontier(device: &Dx12Device, tail: &api::DeferredTail<Dx12>) -> Res
     Ok(())
 }
 
+#[cfg(all(test, feature = "hardware-tests"))]
+pub(super) fn validate_frontier_for_test(
+    device: &Dx12Device,
+    tail: &api::DeferredTail<Dx12>,
+) -> Result<(), Error> {
+    validate_frontier(device, tail)
+}
+
 fn ordinary_outcome(
     outcome: api::MultiQueueSubmitOutcome<Dx12>,
     resumed: Option<(u32, Vec<api::Checkpoint<Dx12>>)>,
