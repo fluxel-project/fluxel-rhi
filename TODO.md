@@ -328,16 +328,20 @@ Run the existing bind-group refusal and load case on an adapter that exposes
 one of these single-sample formats with shader load but without linear filtering.
 
 **Storage binding evidence:** `storage_texture_admission_gpu` compares
-native typed-UAV load/store bits, `storage_texture_binding_support`,
-single-entry layout creation, and bind-group creation across D2 and D2Array.
+native dimension and typed-UAV load/store bits,
+`storage_texture_binding_support`, layout creation, and bind-group creation
+across D1, D2, D2Array, and D3. The D1 and D3 matrix also checks texture
+allocation and explicit storage-view query and creation. HLSL and WGSL
+read, write, and read-modify-write selected R32Uint texels in D1 and D3.
 The hardware matrix includes BGRA8, rejects cube storage views, and checks
 that RGBA8 and BGRA8 allocations admit linear storage and sRGB sampled views.
 An HLSL BGRA8 UAV store reads back the expected physical BGRA byte order.
 R32Uint atomic layouts require compute-only visibility. Shader route checks
 distinguish WGSL add and native HLSL exchange/compare-exchange.
 The unit fixture verifies native store-only and load-only bits separately.
-For actual store-only admission, rerun on a DX12 adapter with one of the
-selected formats reporting typed store without typed load.
+Actual store-only execution still requires an adapter exposing typed store
+without typed load for a tested format. Verify allocation and GPU store,
+and refusal of read and read-write layouts, on that adapter.
 
 **Color resolve evidence:** `resolve_gpu` checks query/recording parity for
 full and partial resolves, format, source and target usage and sample counts,
@@ -1201,12 +1205,8 @@ proves that the quarantined device, texture and heap owners all remain alive.
 floating-point and integer colors in slice 2 of mip 1, then reads back the
 entire mip to check the other slices were preserved. Standalone resolve
 support and execution, and raster-pass resolve, reject a volume destination.
-Compare storage layout admission with actual typed UAV view creation for
-matching formats and dimensions, and verify missing view roles fail before
-descriptor copies.
-Use the exact format query to cover typed load, store and read-write layouts.
-On a device with store-only formats, verify that the allocation and write
-path succeed and that a read or read-write layout is refused.
+Typed UAV admission and the remaining store-only device condition are
+recorded under [DX12 texture format admission](#dx12-texture-format-admission).
 Run direct color copies in both directions using texel-aligned offset and
 pitch on a device that reports the feature. Check block alignment, array and
 volume image strides, the exact final row, and rejection on the legacy path.

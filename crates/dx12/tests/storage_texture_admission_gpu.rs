@@ -11,6 +11,8 @@ use windows::{
 
 #[path = "storage_texture_admission_gpu/bgra.rs"]
 mod bgra;
+#[path = "storage_texture_admission_gpu/dimensions.rs"]
+mod dimensions;
 #[path = "storage_texture_admission_gpu/mip_roles.rs"]
 mod mip_roles;
 #[path = "storage_texture_admission_gpu/srgb.rs"]
@@ -49,6 +51,94 @@ fn typed_uav_support_matches_layout_and_bind_group_creation() {
         eprintln!(
             "SKIP: no selected format has typed store without typed load on the default adapter"
         );
+    }
+}
+
+#[test]
+fn typed_uav_d1_d3_admission_matches_native_dimension_bits() {
+    let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    let native = native_device(&device);
+    for (dimension, native_dimension) in [
+        (TextureViewDimension::D1, D3D12_FORMAT_SUPPORT1_TEXTURE1D),
+        (TextureViewDimension::D3, D3D12_FORMAT_SUPPORT1_TEXTURE3D),
+    ] {
+        for &(format, dxgi) in FORMATS {
+            let (load, store) = typed_access_for_dimension(&native, dxgi, native_dimension);
+            println!("{format:?} {dimension:?}: native typed UAV load={load}, store={store}");
+            check_dimension_format(&device, format, dimension, load, store);
+        }
+    }
+}
+
+fn check_dimension_format(
+    device: &Device<Dx12>,
+    format: TextureFormat,
+    dimension: TextureViewDimension,
+    load: bool,
+    store: bool,
+) {
+    let desc = dimension_texture_desc(format, dimension);
+    let support = device.texture_support(&desc);
+    let created = device.create_texture(&desc);
+    assert_eq!(
+        matches!(support, Support::Supported(_)),
+        created.is_ok(),
+        "{format:?} {dimension:?} allocation query/create parity"
+    );
+    let expected_allocation = load || store;
+    assert_eq!(
+        created.is_ok(),
+        expected_allocation,
+        "{format:?} {dimension:?} typed UAV allocation"
+    );
+    let view = match created {
+        Ok(texture) => {
+            let view_desc = view_desc(format, dimension, 0..1);
+            let view_query = device.texture_view_usage_support(
+                &texture,
+                &view_desc,
+                TextureUsage::STORAGE_BINDING,
+            );
+            let view = device.create_texture_view_with_usage(
+                &texture,
+                &view_desc,
+                TextureUsage::STORAGE_BINDING,
+            );
+            assert_eq!(
+                view_query,
+                view.as_ref().map(|_| ()).map_err(Clone::clone),
+                "{format:?} {dimension:?} storage view query/create parity"
+            );
+            Some(view.expect("typed UAV allocation must create its matching view"))
+        }
+        Err(_) => None,
+    };
+    for (access, expected) in [
+        (StorageAccess::Read, load),
+        (StorageAccess::Write, store),
+        (StorageAccess::ReadWrite, load && store),
+    ] {
+        let layout = check_layout(device, format, dimension, access, &[ShaderStage::Compute]);
+        assert_eq!(
+            layout.is_some(),
+            expected,
+            "{format:?} {dimension:?} {access:?}"
+        );
+        if let Some(layout) = layout {
+            let view = view
+                .as_ref()
+                .expect("an admitted storage layout requires an admitted typed UAV view");
+            device
+                .create_bind_group(&BindGroupDesc {
+                    label: None,
+                    layout: &layout,
+                    entries: &[BindGroupEntry {
+                        binding: 0,
+                        resource: BindingResource::TextureView(&view),
+                    }],
+                })
+                .unwrap();
+        }
     }
 }
 
@@ -344,6 +434,28 @@ fn texture_desc(format: TextureFormat, array_layers: u32) -> TextureDesc {
     }
 }
 
+fn dimension_texture_desc(format: TextureFormat, dimension: TextureViewDimension) -> TextureDesc {
+    TextureDesc {
+        label: None,
+        dimension: if dimension == TextureViewDimension::D1 {
+            TextureDimension::D1
+        } else {
+            TextureDimension::D3
+        },
+        extent: if dimension == TextureViewDimension::D1 {
+            [4, 1, 1]
+        } else {
+            [4, 4, 4]
+        },
+        array_layers: 1,
+        format,
+        mip_levels: 1,
+        samples: 1,
+        usage: TextureUsage::STORAGE_BINDING,
+        view_formats: vec![],
+    }
+}
+
 fn view_desc(
     format: TextureFormat,
     dimension: TextureViewDimension,
@@ -370,6 +482,14 @@ fn native_device(device: &Device<Dx12>) -> ID3D12Device {
 }
 
 fn typed_access(device: &ID3D12Device, format: DXGI_FORMAT) -> (bool, bool) {
+    typed_access_for_dimension(device, format, D3D12_FORMAT_SUPPORT1_TEXTURE2D)
+}
+
+fn typed_access_for_dimension(
+    device: &ID3D12Device,
+    format: DXGI_FORMAT,
+    dimension: D3D12_FORMAT_SUPPORT1,
+) -> (bool, bool) {
     let mut facts = D3D12_FEATURE_DATA_FORMAT_SUPPORT {
         Format: format,
         ..Default::default()
@@ -384,7 +504,7 @@ fn typed_access(device: &ID3D12Device, format: DXGI_FORMAT) -> (bool, bool) {
     };
     if result.is_err()
         || !facts.Support1.contains(
-            D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW,
+            dimension | D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW,
         )
     {
         return (false, false);
