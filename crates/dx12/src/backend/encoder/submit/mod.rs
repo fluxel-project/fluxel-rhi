@@ -352,6 +352,24 @@ unsafe fn submit_packet(
             }
         };
     }
+    macro_rules! queue_signal {
+        ($ordinal:expr) => {{
+            #[cfg(test)]
+            {
+                if super::retirement::fail_late_direct_signal($ordinal) {
+                    Err(Error::Backend(
+                        "injected late direct Queue::Signal failure".into(),
+                    ))
+                } else {
+                    super::super::queue::signal(device, $ordinal)
+                }
+            }
+            #[cfg(not(test))]
+            {
+                super::super::queue::signal(device, $ordinal)
+            }
+        }};
+    }
     let mut steps = steps.into_iter();
     let mut stopped = None;
     while let Some(step) = steps.next() {
@@ -510,12 +528,7 @@ unsafe fn submit_packet(
         frontiers[lane.ordinal as usize] = Some((lane, id));
         lane_dirty[lane.ordinal as usize] = true;
         let value = if needs_signal[id.index as usize] {
-            let value = handoff!(
-                QueueSignal,
-                Some(id),
-                lane,
-                super::super::queue::signal(device, lane.ordinal)
-            );
+            let value = handoff!(QueueSignal, Some(id), lane, queue_signal!(lane.ordinal));
             let fence = super::super::queue::fence(device, lane.ordinal).expect("validated lane");
             seal_pending(
                 &issued,
@@ -556,12 +569,7 @@ unsafe fn submit_packet(
             // Do not add a direct<-compute wait here: cross-lane visibility is
             // already represented by the plan dependency processed above.
             let fence_value = if lane_dirty[lane.ordinal as usize] {
-                handoff!(
-                    QueueSignal,
-                    Some(id),
-                    lane,
-                    super::super::queue::signal(device, lane.ordinal)
-                )
+                handoff!(QueueSignal, Some(id), lane, queue_signal!(lane.ordinal))
             } else {
                 lane_values[lane.ordinal as usize]
                     .expect("accepted lane has a previously signaled frontier")
@@ -583,12 +591,7 @@ unsafe fn submit_packet(
         for ordinal in 0..2 {
             if lane_dirty[ordinal] {
                 let (lane, step) = frontiers[ordinal].expect("dirty lane has an issued step");
-                let value = handoff!(
-                    QueueSignal,
-                    None,
-                    lane,
-                    super::super::queue::signal(device, lane.ordinal)
-                );
+                let value = handoff!(QueueSignal, None, lane, queue_signal!(lane.ordinal));
                 seal_pending(
                     &issued,
                     &mut pending_receipts[ordinal],

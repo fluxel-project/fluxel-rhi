@@ -1,0 +1,246 @@
+//! Isolated late-handoff retirement quarantine regression.
+
+use super::*;
+use std::{env, process::Command};
+
+const CHILD_ENV: &str = "FLUXEL_DX12_LATE_HANDOFF_CHILD";
+const CHILD_VERIFIED: i32 = 42;
+const CHILD_SKIPPED: i32 = 43;
+
+#[test]
+fn late_handoff_keeps_later_normal_and_sparse_owners_quarantined() {
+    if env::var_os(CHILD_ENV).is_some() {
+        std::process::exit(if late_handoff_child() {
+            CHILD_VERIFIED
+        } else {
+            CHILD_SKIPPED
+        });
+    }
+    let (_, module) = module_path!().split_once("::").expect("test module path");
+    let child_test =
+        format!("{module}::late_handoff_keeps_later_normal_and_sparse_owners_quarantined");
+    let mut child = Command::new(env::current_exe().expect("current test executable"))
+        .args(["--exact", &child_test, "--nocapture", "--test-threads=1"])
+        .env(CHILD_ENV, "1")
+        .spawn()
+        .expect("start isolated late-handoff child");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("poll isolated late-handoff child") {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            child
+                .kill()
+                .expect("terminate timed-out late-handoff child");
+            child.wait().expect("reap timed-out late-handoff child");
+            panic!("late-handoff child exceeded its 20-second bound");
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    match status.code() {
+        Some(CHILD_VERIFIED) => eprintln!("Verified late-handoff owner isolation in child"),
+        Some(CHILD_SKIPPED) => eprintln!("SKIP: late-handoff sparse fixture was unavailable"),
+        _ => panic!("late-handoff child did not verify the case: {status}"),
+    }
+}
+
+fn late_handoff_child() -> bool {
+    use crate::backend::encoder::submit::Dx12SubmissionOperation;
+
+    let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    let Some(sparse) = device.sparse() else {
+        eprintln!("SKIP: DX12 sparse resources are unsupported");
+        return false;
+    };
+    let direct = device
+        .lanes()
+        .iter()
+        .find(|lane| lane.class == LaneClass::Graphics)
+        .unwrap()
+        .id;
+    let compute = device
+        .lanes()
+        .iter()
+        .find(|lane| lane.class == LaneClass::Compute)
+        .unwrap()
+        .id;
+    let texture = match sparse.texture(&TextureDesc {
+        label: None,
+        dimension: TextureDimension::D2,
+        extent: [256, 256, 1],
+        array_layers: 1,
+        format: TextureFormat::Rgba8Unorm,
+        mip_levels: 1,
+        samples: 1,
+        usage: TextureUsage::COPY_DST,
+        view_formats: vec![],
+    }) {
+        Ok(texture) => texture,
+        Err(Error::Unsupported(reason)) => {
+            eprintln!("SKIP: sparse Rgba8 mapping unavailable: {reason}");
+            return false;
+        }
+        Err(error) => panic!("create sparse texture: {error:?}"),
+    };
+    let tiling = sparse.tiling(&texture).expect("sparse tiling");
+    let Some(&grid) = tiling.standard_mip_grids.first() else {
+        eprintln!("SKIP: sparse Rgba8 fixture has no standard tile grid");
+        return false;
+    };
+    let tile_count = u64::from(grid[0]) * u64::from(grid[1]) * u64::from(grid[2]);
+    let allocation = sparse
+        .allocation(tile_count * tiling.tile_bytes)
+        .expect("sparse allocation");
+    let sparse_bind = SparseBind {
+        resource: texture.clone(),
+        tiles: vec![SparseTile {
+            aspect: None,
+            mip: 0,
+            layer: 0,
+            origin: [0, 0, 0],
+            count: grid,
+        }],
+        allocation: Some(allocation),
+        allocation_offset: 0,
+    };
+    let mut gate = hold_native_queue(&device, false);
+    let make_buffer = || {
+        device
+            .create_buffer(&BufferDesc {
+                label: None,
+                size: 4,
+                usage: BufferUsage::COPY_DST,
+                memory: MemoryClass::Device,
+            })
+            .unwrap()
+    };
+    let direct_buffer = make_buffer();
+    let compute_buffer = make_buffer();
+    let direct_weak = Arc::downgrade(&unsafe { direct_buffer.native_ref() }.mapped);
+    let compute_weak = Arc::downgrade(&unsafe { compute_buffer.native_ref() }.mapped);
+    let mut direct_encoder = device.encoder(direct).unwrap();
+    direct_encoder
+        .write_buffer(&direct_buffer, 0, &[1; 4])
+        .unwrap();
+    let mut compute_encoder = device.encoder(compute).unwrap();
+    compute_encoder
+        .write_buffer(&compute_buffer, 0, &[2; 4])
+        .unwrap();
+    let id = PlanId {
+        device: device.id(),
+        ordinal: 99_946,
+    };
+    let direct_step = StepId { plan: id, index: 0 };
+    let plan = unsafe {
+        SubmissionPlan::from_compiled(
+            id,
+            Arc::from([
+                StepDesc {
+                    lane: direct,
+                    kind: StepKind::Commands,
+                    waits: vec![],
+                },
+                StepDesc {
+                    lane: compute,
+                    kind: StepKind::Commands,
+                    waits: vec![StepWait {
+                        previous: direct_step,
+                        destination: AccessScope {
+                            stages: StageMask::COPY,
+                            accesses: AccessMask::COPY_WRITE,
+                        },
+                    }],
+                },
+                StepDesc {
+                    lane: direct,
+                    kind: StepKind::SparseBind,
+                    waits: vec![],
+                },
+            ]),
+        )
+    };
+    // Step 1 forces the first direct signal. Step 2 maps sparse tiles after
+    // that proof; the injected second direct signal then crosses the late
+    // handoff boundary with no completion fact for either later owner.
+    super::super::inject_late_direct_signal_failure_after(2);
+    let outcome = unsafe {
+        device.queue().submit(SubmitPacket {
+            plan: plan.clone(),
+            steps: vec![
+                BoundStep {
+                    step: plan.step(0),
+                    payload: StepPayload::Commands(vec![direct_encoder.finish().unwrap()]),
+                },
+                BoundStep {
+                    step: plan.step(1),
+                    payload: StepPayload::Commands(vec![compute_encoder.finish().unwrap()]),
+                },
+                BoundStep {
+                    step: plan.step(2),
+                    payload: StepPayload::SparseBind(vec![sparse_bind]),
+                },
+            ],
+            completion: CompletionRequest::None,
+        })
+    };
+    let SubmitOutcome::Indeterminate { error, uncertain } = outcome else {
+        panic!("late handoff must be indeterminate");
+    };
+    assert!(matches!(error, Error::Backend(message) if message.contains("late direct")));
+    assert_eq!(
+        uncertain.native.operation,
+        Dx12SubmissionOperation::QueueSignal
+    );
+    assert_eq!(uncertain.native.lane, direct);
+    assert_eq!(
+        uncertain.native.issued_steps,
+        vec![plan.step(0), plan.step(1), plan.step(2)]
+    );
+    assert_eq!(uncertain.native.checkpoints.len(), 1);
+    assert_eq!(
+        uncertain.native.checkpoints[0].covers.lane_frontiers,
+        vec![(direct, plan.step(0))]
+    );
+    drop(direct_buffer);
+    drop(compute_buffer);
+    drop(texture);
+    drop(sparse);
+
+    let native = unsafe { device.native_ref() };
+    assert_eq!(native.0.in_flight.lock().unwrap().len(), 1);
+    assert_eq!(native.0.multi_queue.in_flight.lock().unwrap().len(), 1);
+    assert_eq!(native.0.sparse_in_flight.lock().unwrap().len(), 1);
+    assert_eq!(native.0.in_flight.lock().unwrap()[0].0, 1);
+    assert_eq!(
+        native.0.multi_queue.in_flight.lock().unwrap()[0].0,
+        u64::MAX
+    );
+    assert_eq!(native.0.sparse_in_flight.lock().unwrap()[0].0, u64::MAX);
+    assert_eq!(native.0.abandoned_fence_events.lock().unwrap().len(), 1);
+    assert!(direct_weak.upgrade().is_some());
+    assert!(compute_weak.upgrade().is_some());
+
+    gate.release();
+    drop(gate);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while direct_weak.upgrade().is_some() {
+        assert!(
+            Instant::now() < deadline,
+            "covered direct owner did not retire at its valid fence"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(compute_weak.upgrade().is_some());
+    assert!(native.0.in_flight.lock().unwrap().is_empty());
+    assert_eq!(
+        native.0.multi_queue.in_flight.lock().unwrap()[0].0,
+        u64::MAX
+    );
+    assert_eq!(native.0.sparse_in_flight.lock().unwrap()[0].0, u64::MAX);
+    assert_eq!(native.0.abandoned_fence_events.lock().unwrap().len(), 1);
+    // The child deliberately exits with the two `u64::MAX` quarantines live.
+    // This is the production isolation contract; the parent subprocess test
+    // bounds those owners to this executable without inventing a cleanup API.
+    true
+}

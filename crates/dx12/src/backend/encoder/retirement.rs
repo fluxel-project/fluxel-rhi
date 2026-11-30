@@ -34,6 +34,16 @@ use test_support::inject_failure;
 #[cfg(test)]
 use test_support::{FailureStage, fail_here};
 
+#[cfg(test)]
+pub(super) fn fail_late_direct_signal(ordinal: u32) -> bool {
+    test_support::fail_direct_signal(ordinal)
+}
+
+#[cfg(all(test, feature = "hardware-tests"))]
+pub(super) fn inject_late_direct_signal_failure_after(signals: u8) {
+    test_support::inject_direct_signal_failure_after(signals)
+}
+
 struct RetirementContext {
     device: Dx12Device,
     event: Option<HANDLE>,

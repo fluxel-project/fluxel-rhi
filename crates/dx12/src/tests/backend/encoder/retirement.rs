@@ -13,6 +13,8 @@ use windows::Win32::Graphics::Direct3D12::{D3D12_FENCE_FLAG_NONE, ID3D12Fence};
 mod support;
 use support::block;
 
+mod retirement_late_handoff;
+
 /// Releases the private native gate even while an assertion unwinds, so a
 /// failed retention assertion cannot strand either queue in this process.
 struct GateRelease {
