@@ -225,6 +225,9 @@ those advanced examples; this does not change the WGSL baseline for 01–15.
     on one DX12 device, resolves both draws, and verifies that their edge
     coverage differs in readback. Run with
     `cargo run -p fluxel-rhi --features examples,dx12 --example 25_sample_positions`.
+26. **26 variable rate shading** — Renders fine and coarse shading rates
+    with one WGSL shader, then reads back a 2×2 block from each draw. Run with
+    `cargo run -p fluxel-rhi --features examples,dx12 --example 26_variable_rate_shading`.
 
 Follow the public coordinate contract in [the workspace architecture
 document](../DESIGN.md#shared-design-rules) when interpreting a vertical flip

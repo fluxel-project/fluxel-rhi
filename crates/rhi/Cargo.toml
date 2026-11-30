@@ -187,3 +187,8 @@ required-features = ["examples", "dx12"]
 name = "25_sample_positions"
 path = "examples/25_sample_positions/main.rs"
 required-features = ["examples", "dx12"]
+
+[[example]]
+name = "26_variable_rate_shading"
+path = "examples/26_variable_rate_shading/main.rs"
+required-features = ["examples", "dx12"]
