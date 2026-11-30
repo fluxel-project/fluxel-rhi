@@ -312,12 +312,16 @@ distinct D32 cube face markers pass native sampling readback. To exercise
 native support-bit refusals, rerun on an adapter missing a queried dimension,
 typed load, DSV or sample-quality capability.
 
+**BC view evidence:** `bc_view_formats_gpu` creates declared BC1, BC2, BC3
+and BC7 linear/sRGB pairs in both directions. WGSL loads the same uploaded
+block through both views and verifies sRGB decoding of RGB and unchanged
+alpha. The fixture rejects undeclared alternates and different-family
+formats. It compares typed and paired allocations at a 7×5 base extent
+with native OPTIONS8. Radeon 780M accepts both color spaces at that extent.
+Rerun on an adapter without unaligned BC allocation support to exercise
+the hardware-gated rejection.
+
 **Remaining acceptance.**
-For BC1, BC2, BC3 and BC7, create each linear/sRGB pair in both directions
-with the alternate declared. Sample the same compressed blocks through
-both views and verify the expected transfer-function difference. Check
-rejection of undeclared or different-family views and the unaligned base
-extent gate independently of the color-space choice.
 For RGBA8 and BGRA8 linear/sRGB pairs, compare the reported view formats
 with default view creation for storage-only and mixed sampled/storage
 usage. Check that explicit UAV requests qualify only the linear variant
