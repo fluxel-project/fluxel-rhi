@@ -753,8 +753,13 @@ output chosen by the shader author.
 For forced early depth and stencil tests, WGSL fragment entries lower
 `@early_depth_test(force)` to HLSL `[earlydepthstencil]`. HLSL and DXIL
 callers declare the requirement for their native attribute or shader flag.
-WGSL conservative depth modes require distinct depth-output semantics and
-are currently rejected at shader creation.
+Failed tests suppress fragment storage writes. A passing test updates writable
+depth and stencil before the fragment executes, so a later discard can
+suppress color output while leaving those updates intact.
+Native HLSL and DXIL can express conservative depth with
+`SV_DepthGreaterEqual` or `SV_DepthLessEqual` and a compatible position
+interpolation mode. WGSL conservative depth modes are rejected at shader
+creation.
 
 Native fragment barycentrics require shader model 6.1 and a successful
 `D3D12_OPTIONS3.BarycentricsSupported` query. The declared requirement is

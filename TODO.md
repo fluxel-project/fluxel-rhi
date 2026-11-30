@@ -648,11 +648,20 @@ its producer and consumer contract before reopening the design.
 and the corresponding native HLSL attribute and DXIL flag. Native
 HLSL/DXIL also preserve the declared conservative-depth output semantics.
 
-**Acceptance:** Verify that depth and stencil rejection suppresses fragment
-storage writes. Cover depth and stencil updates when the fragment later
-discards, and reject nonfragment requirement declarations. For native
-conservative depth, check depth output, permitted position interpolation,
-and storage and discard effects separately from forced testing.
+**Verified:** On Radeon 780M, forced WGSL, HLSL, and DXIL suppress fragment
+storage writes when depth or stencil rejects. Passing fragments update
+depth and stencil before discarding and leave the color at its clear value.
+Core rejects a nonfragment requirement declaration and WGSL compilation
+rejects the forced attribute without the declared feature.
+
+Native HLSL and DXIL read back both conservative depth outputs from
+centroid-interpolated `SV_Position` and the ordinary raster depth control.
+The conservative discard case preserves cleared depth and color while
+retaining its preceding storage write. DXC rejects incompatible position
+interpolation.
+
+**Deferred:** Compatibility WGSL conservative modes fail at shader creation.
+Reopen a portable route under the standard and frontend conditions in R15.
 
 ### DX12 WGSL inline constants
 
@@ -1381,7 +1390,7 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   operation, including offsets, native count clamping, and any batch splits.
   See the [WGSL builtin definitions](https://www.w3.org/TR/WGSL/#builtin-values)
   and the [D3D12 indirect specification](https://microsoft.github.io/DirectX-Specs/d3d/IndirectDrawing.html#incrementing-constant).
-- **R15, VERIFYING — conservative depth.** Expose only modes whose early-depth,
+- **R15, VERIFIED NATIVE / DEFERRED PORTABLE — conservative depth.** Expose only modes whose early-depth,
   discard, depth-write, and side-effect observations are preserved. Force and
   Allow modes remain separate. Keep the compatibility WGSL Allow modes
   unavailable on DX12. The WGSL standard does not define these attributes,
