@@ -442,6 +442,9 @@ or invalid ranges are rejected before descriptor writes.
 shader model 6.3 or later, or precompiled DXIL libraries. HLSL is compiled as
 a DXIL library during pipeline creation. Each selected export must match the
 declared stage in the linked artifact.
+`dxr_tlas_array_gpu` verifies HLSL and stripped-DXIL ray generation, miss and
+closest-hit exports from the same library in a real pipeline. The remaining
+library acceptance below covers the other dispatch and shader-table shapes.
 
 **Deferred:** Per-stage specialization is unavailable for immutable DXIL;
 the HLSL library compiles as a unit and the existing descriptor offers no
@@ -482,8 +485,14 @@ slots through nonuniform DXIL, WGSL, and HLSL source selection on a Radeon
 caller-held TLAS and BLAS handles before submission. Layout creation rejects
 nonfinal runtime bindings, zero capacity, and incomplete native mappings.
 
-**Remaining acceptance:** Verify resources or shaders that exceed the
-declared capacity and qualify the DXR library route separately.
+**DXR library verification:** `dxr_tlas_array_gpu` dispatches the HLSL source
+and precompiled DXIL without optional reflection. The selected ray generation
+export traces distinct TLAS slots, an interior null descriptor, and the null
+tail of a shorter runtime binding. Fixed arrays use default native registers;
+runtime arrays use explicit registers. The fixture rejects the wrong export
+register, a fixed span beyond layout capacity, an unbounded span on a fixed
+layout, and oversized bind-group arrays. DXIL support and creation report the
+same errors, and HLSL creation reports those errors after linking.
 
 ### DX12 holes in texture descriptor arrays
 
