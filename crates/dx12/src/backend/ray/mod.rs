@@ -31,6 +31,10 @@ mod trace;
 #[path = "../../tests/backend/ray/retention_gpu.rs"]
 mod retention_gpu;
 
+#[cfg(all(test, feature = "hardware-tests"))]
+#[path = "../../tests/backend/ray/trace_retention_gpu.rs"]
+mod trace_retention_gpu;
+
 use super::{Dx12, Dx12Acceleration, Dx12Device};
 use fluxel_rhi_core::api::{self, Error, Result};
 use std::collections::HashSet;

@@ -5,6 +5,8 @@ use fluxel_rhi_core::api::*;
 use fluxel_rhi_dx12::{Dx12, Dx12Instance};
 use std::sync::Arc;
 
+#[path = "ray_shader_table_gpu/dispatch.rs"]
+mod dispatch_validation;
 #[path = "ray_shader_table_gpu/local.rs"]
 mod local;
 #[path = "dxr_tlas_array_gpu/scene.rs"]
@@ -57,13 +59,20 @@ fn zero_stride_optional_records_and_nested_traces_produce_library_results() {
     drop(scenes);
     let point = submit(&device, lane, work);
     block(device.wait_completion(&point)).unwrap();
-    for (format, dispatch, ticket) in tickets.into_iter().flatten() {
+    for (format, dispatch, (empty, ticket)) in tickets.into_iter().flatten() {
+        // SAFETY: the same checkpoint covers the sentinel copy before the nonempty dispatch.
+        let sentinel = unsafe { block(device.read_after(empty, &point)).unwrap().bytes };
+        assert_eq!(
+            sentinel.as_slice(),
+            dispatch_validation::SENTINEL,
+            "{format:?} {dispatch:?}: empty dispatch modified the sentinel",
+        );
         // SAFETY: the checkpoint covers all dispatches and copies on the only command list.
         let bytes = unsafe { block(device.read_after(ticket, &point)).unwrap().bytes };
         let actual = std::array::from_fn::<u32, 3, _>(|i| {
             u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap())
         });
-        println!("{format:?} {dispatch:?}: {actual:?}");
+        println!("{format:?} {dispatch:?}: empty-grid sentinel intact, normal output {actual:?}");
         assert_eq!(
             actual,
             match dispatch {
@@ -327,7 +336,7 @@ fn record(
     scene: &AccelerationStructure<Dx12>,
     format: ShaderFormat,
     dispatch: Dispatch,
-) -> ReadbackTicket<Dx12> {
+) -> (ReadbackTicket<Dx12>, ReadbackTicket<Dx12>) {
     let ray = device.ray().unwrap();
     let source = if matches!(format, ShaderFormat::Dxil) {
         LIBRARY
@@ -337,12 +346,14 @@ fn record(
     let library = shader(device, format, source, exports(dispatch)).unwrap();
     let desc = pipeline_desc(device, group_layout, dispatch, library);
     ray.pipeline_support(&desc).unwrap();
+    let validation_pipeline = matches!((format, dispatch), (ShaderFormat::Dxil, Dispatch::Nested))
+        .then(|| block(ray.create_pipeline(desc.clone())).unwrap());
     let pipeline = block(ray.create_pipeline(desc))
         .unwrap_or_else(|e| panic!("{format:?} {dispatch:?}: {e:?}"));
     let output = buffer(
         device,
         RESULT_BYTES,
-        BufferUsage::STORAGE | BufferUsage::COPY_SRC,
+        BufferUsage::STORAGE | BufferUsage::COPY_SRC | BufferUsage::COPY_DST,
     );
     let group = device
         .create_bind_group(&BindGroupDesc {
@@ -365,30 +376,45 @@ fn record(
         })
         .unwrap();
     let table = shader_table(device, encoder, &pipeline, dispatch);
-    assert_table_refusals(device, lane, &pipeline, &table);
+    if let Some(other_pipeline) = validation_pipeline {
+        dispatch_validation::assert_refusals(device, lane, &pipeline, &other_pipeline, &table);
+    }
     let write = BufferUses {
         stages: StageMask::RAY,
         accesses: AccessMask::SHADER_WRITE,
     };
+    let copy = BufferUses {
+        stages: StageMask::COPY,
+        accesses: AccessMask::COPY_READ,
+    };
+    encoder
+        .write_buffer(&output, 0, &dispatch_validation::SENTINEL)
+        .unwrap();
     encoder
         .transition_resources(&[barrier(&output, RESULT_BYTES, NO_BUFFER_ACCESS, write)])
         .unwrap();
     ray.set_pipeline(encoder, &pipeline).unwrap();
     ray.set_bind_group(encoder, 0, &group, &[]).unwrap();
+    for dims in [[0, 1, 1], [1, 0, 1], [1, 1, 0]] {
+        ray.trace_support(&pipeline, &table, dims).unwrap();
+        ray.trace(encoder, &pipeline, &table, dims).unwrap();
+    }
+    encoder
+        .transition_resources(&[barrier(&output, RESULT_BYTES, write, copy)])
+        .unwrap();
+    let empty = encoder.readback_buffer(&output, 0..RESULT_BYTES).unwrap();
+    encoder
+        .transition_resources(&[barrier(&output, RESULT_BYTES, copy, write)])
+        .unwrap();
     ray.trace_support(&pipeline, &table, DIMS).unwrap();
     ray.trace(encoder, &pipeline, &table, DIMS).unwrap();
     encoder
-        .transition_resources(&[barrier(
-            &output,
-            RESULT_BYTES,
-            write,
-            BufferUses {
-                stages: StageMask::COPY,
-                accesses: AccessMask::COPY_READ,
-            },
-        )])
+        .transition_resources(&[barrier(&output, RESULT_BYTES, write, copy)])
         .unwrap();
-    encoder.readback_buffer(&output, 0..RESULT_BYTES).unwrap()
+    (
+        empty,
+        encoder.readback_buffer(&output, 0..RESULT_BYTES).unwrap(),
+    )
 }
 
 fn shader_table(
@@ -446,37 +472,6 @@ fn shader_table(
             hit: Some(region(section * 2, id, 0)),
             callable: None,
         },
-    }
-}
-
-fn assert_table_refusals(
-    device: &Device<Dx12>,
-    lane: LaneId,
-    pipeline: &RayPipeline<Dx12>,
-    table: &ShaderTable<Dx12>,
-) {
-    let ray = device.ray().unwrap();
-    let reject = |table: &ShaderTable<Dx12>| {
-        let support = ray.trace_support(pipeline, table, DIMS);
-        assert_eq!(support, Err(Error::InvalidRange));
-        let mut probe = device.encoder(lane).unwrap();
-        ray.set_pipeline(&mut probe, pipeline).unwrap();
-        assert_eq!(ray.trace(&mut probe, pipeline, table, DIMS), support);
-    };
-    let mut zero_raygen = table.clone();
-    zero_raygen.raygen.stride = 0;
-    reject(&zero_raygen);
-    for section in 0..3 {
-        let mut short = table.clone();
-        let region = match section {
-            0 => &mut short.miss,
-            1 => &mut short.hit,
-            _ => &mut short.callable,
-        };
-        if let Some(region) = region {
-            region.size -= 1;
-            reject(&short);
-        }
     }
 }
 

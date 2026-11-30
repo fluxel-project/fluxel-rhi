@@ -160,13 +160,15 @@ bundle draws from a nonzero boundary-ending view. The shared native-size
 validator is tested at each format's greatest aligned 32-bit byte length
 and rejects a 4 GiB view without allocating it.
 
-**Ray dispatch support:** Match the DX12 support query with trace recording
-for valid shader tables and for missing SHADER_TABLE usage, misaligned
-sections, excessive stride, out-of-bounds ranges, and excessive dimensions.
-Verify raygen requires one record and a failed optional section leaves the
-encoder free of new buffer owners. Record and read back a supported dispatch.
-DX12 allows a zero dispatch axis and launches no threads. Verify the table
-and bound-pipeline rules still apply and that the output sentinel survives.
+**Verified ray dispatch support:** `ray_shader_table_gpu` compares the DX12
+query and recording for shader-table usage, alignment, stride, bounds, a
+single raygen record, and grid limits. The query accepts the published
+thread ceiling, and recording rejects an oversized or overflowing grid.
+An empty grid still requires a valid table and the exact bound pipeline.
+Each zero axis preserves the GPU output sentinel, and subsequent callable
+and nested traces read back their expected HLSL and DXIL results. The native
+retention fixture verifies that rejecting an optional section leaves the
+encoder's existing buffer owners intact.
 
 **Ray pipeline support:** Compare the descriptor query with DXR state-object
 creation for declared exports and general, triangle, and procedural hit groups.
