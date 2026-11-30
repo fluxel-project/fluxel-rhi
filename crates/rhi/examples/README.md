@@ -228,6 +228,9 @@ those advanced examples; this does not change the WGSL baseline for 01–15.
 26. **26 variable rate shading** — Renders fine and coarse shading rates
     with one WGSL shader, then reads back a 2×2 block from each draw. Run with
     `cargo run -p fluxel-rhi --features examples,dx12 --example 26_variable_rate_shading`.
+27. **27 sampler feedback** — Writes DX12 min-mip feedback from HLSL and
+    decodes one written and one untouched texel for readback. Run with
+    `cargo run -p fluxel-rhi --features examples,dx12 --example 27_sampler_feedback`.
 
 Follow the public coordinate contract in [the workspace architecture
 document](../DESIGN.md#shared-design-rules) when interpreting a vertical flip
