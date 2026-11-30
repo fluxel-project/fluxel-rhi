@@ -215,6 +215,13 @@ those advanced examples; this does not change the WGSL baseline for 01–15.
     DX12 and Vulkan compute and graphics queues with a GPU wait.
     `FLUXEL_NBODY_READBACK` saves the first frame as an RGB PPM.
 
+### DX12-only headless examples
+
+24. **24 predication** — Makes two copies conditional on 64-bit GPU buffer
+    words, then clears predication and verifies which copy reached the
+    readback buffer. Run with
+    `cargo run -p fluxel-rhi --features examples,dx12 --example 24_predication`.
+
 Follow the public coordinate contract in [the workspace architecture
 document](../DESIGN.md#shared-design-rules) when interpreting a vertical flip
 or front-face difference. A backend must adapt its native viewport and winding

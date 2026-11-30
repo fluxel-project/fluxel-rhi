@@ -177,3 +177,8 @@ required-features = ["examples"]
 name = "23_multi_queue"
 path = "examples/23_multi_queue/main.rs"
 required-features = ["examples"]
+
+[[example]]
+name = "24_predication"
+path = "examples/24_predication/main.rs"
+required-features = ["examples", "dx12"]

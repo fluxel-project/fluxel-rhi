@@ -108,7 +108,12 @@ def main():
     if remaining:
         parser.error("demos mode takes no command")
     cargo = (ROOT / "crates/rhi/Cargo.toml").read_text(encoding="utf-8")
-    names = re.findall(r'^name\s*=\s*"(\d\d_[^"]+)"\s*$', cargo, re.MULTILINE)
+    # Demos mode validates the shared Vulkan baseline. Backend-specific
+    # examples after that baseline have their own execution contracts.
+    names = [
+        name for name in re.findall(r'^name\s*=\s*"(\d\d_[^"]+)"\s*$', cargo, re.MULTILINE)
+        if 1 <= int(name[:2]) <= 23
+    ]
     if len(names) != 23 or [int(n[:2]) for n in names] != list(range(1, 24)):
         raise ValueError("Expected examples 01 through 23 in crates/rhi/Cargo.toml")
     failures = 0
