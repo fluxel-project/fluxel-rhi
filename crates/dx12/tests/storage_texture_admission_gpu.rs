@@ -11,6 +11,8 @@ use windows::{
 
 #[path = "storage_texture_admission_gpu/bgra.rs"]
 mod bgra;
+#[path = "storage_texture_admission_gpu/mip_roles.rs"]
+mod mip_roles;
 #[path = "storage_texture_admission_gpu/srgb.rs"]
 mod srgb;
 #[path = "support/mod.rs"]

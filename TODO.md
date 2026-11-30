@@ -416,6 +416,11 @@ view or attachment-only single-plane view is refused before descriptor
 allocation. Explicit sampled and attachment roles have independent
 query and creation coverage. `depth_sample_gpu` and
 `stencil_plane_sample_gpu` read back actual samples.
+`depth_stencil_roles_gpu` uses a combined attachment clear and separately
+samples both planes of the same D24S8 or D32S8 texture. The color fixture
+`explicit_sampled_chain_observes_single_mip_storage_and_attachment_writes`
+uses explicit RTV, one-mip UAVs and a full-chain SRV on one R32Uint texture,
+reads the three mip widths and values on the GPU, and rejects swapped roles.
 `cube_sample_gpu` reads all six distinct faces of a nonaligned single cube
 through WGSL, HLSL source, and DXIL. Its HLSL array route reads two distinguishable
 cubes from both aligned and nonaligned starts. Both dimensions reject incomplete
@@ -1105,10 +1110,6 @@ submission admission check device health before allocating or issuing work.
 an injected terminal signal failure reports the issued mapping without a
 checkpoint. The isolated Radeon 780M fixture drops the public handles and
 proves that the quarantined device, texture and heap owners all remain alive.
-Verify explicit sampled, storage and attachment usage against actual
-descriptor binding and attachment admission. Cover a sampled mip chain
-paired with single-mip storage views, and separate sampled depth/stencil
-aspects paired with a full attachment view.
 Verify a nonzero 3D attachment slice at a nonzero mip through drawing,
 float clears and integer clears. Read back adjacent slices to check
 isolation. Reject volume resolve destinations. Reopen 2D MSAA resolve to
