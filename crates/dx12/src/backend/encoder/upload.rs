@@ -296,3 +296,7 @@ impl Drop for UploadArena {
 #[cfg(test)]
 #[path = "../../tests/backend/encoder/upload.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "hardware-tests"))]
+#[path = "../../tests/backend/encoder/direct_staging_gpu.rs"]
+mod direct_staging_tests;

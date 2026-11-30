@@ -1138,20 +1138,23 @@ when to wait.
 **Status:** Direct staging writes, bounded completion waits, sampled color
 component mapping, and descriptor-specific sample count reporting are wired.
 The implementation has passed a Windows MSVC workspace development build.
-Focused contract and GPU evidence are pending the implementation-stage report.
 Readback tickets consume explicit submission and completion evidence. They do
 not establish a global per-resource hazard tracker, insert implicit waits, or
 make ordinary default-heap buffers directly mappable.
 
-**Acceptance:** Read back a direct staging write and verify canceled writes
-leave destination bytes and later command recording intact. Verify that a
-direct texture staging writer can fill an array or volume using the reported
-image and row strides, and that cancellation preserves the texture and later
-recording. Cover mixed buffer and texture writes using a nonzero aligned
-upload-page offset, and reject depth uploads on the compute lane. Verify that a
-pending completion times out and remains positive completion evidence only
-after the native fence reaches it. Read back identity, rearranged, and constant
-sampled components, and reject sampled-only views as storage or attachments.
+Direct staging writers have native GPU readback coverage. A canceled buffer
+writer preserves the entire destination. The same encoder subsequently commits
+a partial write from zeroed staging and preserves the surrounding bytes.
+Array and volume writers use reported row and image strides. Readback before
+and after a later patch verifies cancellation and continued recording. A mixed
+buffer and texture write shares a native page at offsets zero and 512
+respectively and reads back both payloads. Compute-lane depth upload fails
+before the writer runs.
+
+Verify that a pending completion times out and becomes positive completion
+evidence only after the native fence reaches it. Read back identity,
+rearranged, and constant sampled components, and reject sampled-only views as
+storage or attachments.
 Verify that a pending or failed completion prevents readback mapping, and
 that a DX12 readback ticket and a direct read lease cannot map the same
 buffer concurrently.
