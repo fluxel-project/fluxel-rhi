@@ -745,12 +745,12 @@ wrap, and reject the reserved invalid value before counter arithmetic.
 
 ### DX12 WGSL sample-frequency shading
 
-**Status:** WGSL validation admits fragment sample index and sample
-interpolation. HLSL uses native sample-frequency semantics.
-
-**Acceptance:** Read distinct per-sample fragment results from a
-multisampled target and verify interpolation at sample positions.
-Cover the sample index and interpolation triggers separately.
+**Verified:** `sample_frequency_gpu` exercises the WGSL sample-index and
+sample-interpolation triggers independently on a 4× RGBA8 target. A compute
+shader reads all four samples without resolving. The sample-index path writes
+distinct values in sample order. Sample interpolation returns four distinct
+locations matching the HLSL explicit-sample reference; center interpolation
+returns the pixel center in every sample.
 
 ### DX12 secondary dynamic depth bias
 
