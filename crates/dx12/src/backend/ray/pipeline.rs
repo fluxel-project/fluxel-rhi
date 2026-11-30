@@ -236,7 +236,7 @@ pub(crate) fn create_pipeline(
                     let text = std::str::from_utf8(&source.bytes)
                         .map_err(|_| Error::Shader("HLSL is not UTF-8".into()))?;
                     let artifact = shader_naga::compile_ray_library(text, model, native_16bit)?;
-                    shader_naga::validate_compiled_native_arithmetic_dxil(device, &artifact)?;
+                    shader_naga::validate_compiled_native_dxil(device, &artifact)?;
                     entry.insert(Arc::from(artifact))
                 }
             };

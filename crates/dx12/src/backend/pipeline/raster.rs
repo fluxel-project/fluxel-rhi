@@ -454,10 +454,7 @@ fn stage(
                 api::ShaderDiagnosticSource::Hlsl,
                 super::super::shader_naga::requires_native_16bit(source),
             )?;
-            super::super::shader_naga::validate_compiled_native_arithmetic_dxil(
-                device,
-                &compiled.bytes,
-            )?;
+            super::super::shader_naga::validate_compiled_native_dxil(device, &compiled.bytes)?;
             super::super::shader_naga::validate_dxil_visibility(&compiled.bytes, need, layout)?;
             Ok((
                 compiled.bytes,

@@ -10,6 +10,7 @@ const PART_HEADER_SIZE: usize = 8;
 // keep their DXIL wire values local rather than enable unrelated bindings.
 pub(super) const DXIL_REQUIRES_DOUBLES: u32 = 0x1;
 pub(super) const DXIL_REQUIRES_11_1_DOUBLE_EXTENSIONS: u32 = 0x20;
+const DXIL_REQUIRES_BARYCENTRICS: u32 = 0x20000;
 // DXC's DXIL ResourceKind values shared by PSV0 and RDAT.
 pub(super) const FEEDBACK_TEXTURE_2D: u32 = 17;
 pub(super) const FEEDBACK_TEXTURE_2D_ARRAY: u32 = 18;
@@ -97,6 +98,35 @@ pub(in crate::backend) fn validate_sampler_feedback_model(
     let (program, _) = parts(bytes, *b"PSV0")?;
     if !(65..=maximum_model).contains(&shader_model(word(program, 0)?)) {
         return Err(Error::Unsupported("DX12 sampler feedback shader model"));
+    }
+    Ok(())
+}
+
+/// Enforces the runtime feature recorded by DXC even without a caller declaration.
+pub(in crate::backend) fn validate_barycentric_dxil(
+    bytes: &[u8],
+    maximum_model: u16,
+    supported: bool,
+) -> Result<()> {
+    let Ok((program, Some(flags))) = parts(bytes, *b"SFI0") else {
+        // Ordinary native artifacts keep their existing validation path.
+        return Ok(());
+    };
+    if flags.len() < 8 || word(flags, 0)? & DXIL_REQUIRES_BARYCENTRICS == 0 {
+        return Ok(());
+    }
+    if !supported {
+        return Err(Error::Unsupported("DX12 native fragment barycentrics"));
+    }
+    let version = word(program, 0)?;
+    if !(61..=maximum_model).contains(&shader_model(version)) {
+        return Err(Error::Unsupported("DX12 barycentric DXIL shader model"));
+    }
+    use windows::Win32::Graphics::Direct3D12::D3D12_SHVER_PIXEL_SHADER;
+    if version >> 16 != D3D12_SHVER_PIXEL_SHADER.0 as u32 {
+        return Err(Error::Unsupported(
+            "DX12 barycentric DXIL requires a pixel program",
+        ));
     }
     Ok(())
 }

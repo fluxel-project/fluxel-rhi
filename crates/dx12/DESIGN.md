@@ -764,7 +764,10 @@ creation.
 Native fragment barycentrics require shader model 6.1 and a successful
 `D3D12_OPTIONS3.BarycentricsSupported` query. The declared requirement is
 admitted for HLSL profiles at least 6.1 and for direct DXIL. The WGSL route
-has no barycentric builtin.
+has no barycentric builtin. Direct DXIL admission checks the SFI0 feature
+flag even without a declaration. A compiled HLSL artifact that requires
+the feature is rejected before native pipeline creation on an incapable
+device.
 
 Vertex and fragment WGSL shaders can declare `view-index` on a device
 with view instancing and Shader Model 6.1. The HLSL interface takes an

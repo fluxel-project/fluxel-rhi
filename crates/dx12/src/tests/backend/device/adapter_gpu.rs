@@ -13,8 +13,9 @@ use windows::Win32::{
     Foundation::LUID,
     Graphics::{
         Direct3D12::{
-            D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_FEATURE_D3D12_OPTIONS14,
-            D3D12_FEATURE_D3D12_OPTIONS16, D3D12_FEATURE_DATA_D3D12_OPTIONS14,
+            D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_FEATURE_D3D12_OPTIONS3,
+            D3D12_FEATURE_D3D12_OPTIONS14, D3D12_FEATURE_D3D12_OPTIONS16,
+            D3D12_FEATURE_DATA_D3D12_OPTIONS3, D3D12_FEATURE_DATA_D3D12_OPTIONS14,
             D3D12_FEATURE_DATA_D3D12_OPTIONS16, ID3D12CommandAllocator, ID3D12GraphicsCommandList,
             ID3D12GraphicsCommandList8, ID3D12GraphicsCommandList9,
         },
@@ -171,6 +172,20 @@ fn dynamic_raster_capabilities_match_native_options_and_command_lists() -> Resul
             .as_bool();
     assert_eq!(caps.stencil_reference_per_face, options14);
     assert_eq!(caps.stencil_masks_per_face, options14);
+    let mut raster = D3D12_FEATURE_DATA_D3D12_OPTIONS3::default();
+    // SAFETY: the live device receives the exact writable OPTIONS3 structure.
+    let options3 = unsafe {
+        device.0.native.CheckFeatureSupport(
+            D3D12_FEATURE_D3D12_OPTIONS3,
+            (&mut raster as *mut _) as *mut _,
+            std::mem::size_of_val(&raster) as u32,
+        )
+    }
+    .is_ok();
+    let barycentrics =
+        options3 && raster.BarycentricsSupported.as_bool() && device.0.shader_model >= 61;
+    assert_eq!(caps.shader_barycentrics, barycentrics);
+    println!("OPTIONS3 + Shader Model 6.1 barycentrics: {barycentrics}");
     if options14 || options16 {
         // SAFETY: the returned allocator/list belong to this live device and
         // are used only to validate the interface required by lowering.

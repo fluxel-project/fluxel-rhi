@@ -40,7 +40,7 @@ pub(in crate::backend) fn reflect(
             // Inference must not create a layout from an artifact the opened
             // adapter could never execute. This mirrors direct PSO admission
             // without making reflection a resource-management policy.
-            super::validate_compiled_native_arithmetic_dxil(device, &compiled.bytes)?;
+            super::validate_compiled_native_dxil(device, &compiled.bytes)?;
             return super::native_layout_reflection::reflect(
                 &compiled.bytes,
                 stage,

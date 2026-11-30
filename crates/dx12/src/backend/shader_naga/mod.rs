@@ -24,8 +24,9 @@ use dxil_container::{
     validate_native_f64_dxil, validate_native_int64_dxil,
 };
 pub(super) use dxil_container::{
-    NativeArithmeticRequirements, validate_atomic_dxil, validate_dual_source_outputs,
-    validate_native_arithmetic_dxil, validate_sampler_feedback_model, validate_typed_int64_atomics,
+    NativeArithmeticRequirements, validate_atomic_dxil, validate_barycentric_dxil,
+    validate_dual_source_outputs, validate_native_arithmetic_dxil, validate_sampler_feedback_model,
+    validate_typed_int64_atomics,
 };
 pub(super) use dxil_library::validate_export as validate_dxil_library_export;
 pub(super) use dxil_mesh::validate as validate_mesh_metadata;
@@ -58,13 +59,15 @@ pub(super) fn requires_native_16bit(desc: &api::ShaderDesc) -> bool {
 /// Qualify a just-compiled direct-HLSL artifact before native use.
 ///
 /// Direct shader creation already bounded the requested HLSL profile by the
-/// device. Native arithmetic may be present even when the caller did not
-/// declare it, so SFI0 is always checked when any corresponding adapter fact
-/// is absent.
-pub(in crate::backend) fn validate_compiled_native_arithmetic_dxil(
+/// device. Check SFI0 for operations that may be present without a declaration
+/// when the corresponding adapter capability is absent.
+pub(in crate::backend) fn validate_compiled_native_dxil(
     device: &Dx12Device,
     bytes: &[u8],
 ) -> Result<()> {
+    if !device.0.barycentrics_supported {
+        validate_barycentric_dxil(bytes, device.0.shader_model, false)?;
+    }
     if device.0.shader_int64 && device.0.shader_f64 {
         return Ok(());
     }
@@ -108,6 +111,10 @@ mod dxil_native_int64_tests;
 #[cfg(test)]
 #[path = "../../tests/shader_naga/dxil_native_f64.rs"]
 mod dxil_native_f64_tests;
+
+#[cfg(test)]
+#[path = "../../tests/shader_naga/dxil_barycentrics.rs"]
+mod dxil_barycentrics_tests;
 
 #[cfg(all(test, feature = "hardware-tests"))]
 #[path = "../../tests/shader_naga/hardware.rs"]

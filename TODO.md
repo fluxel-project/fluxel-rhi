@@ -919,14 +919,17 @@ where supported. Check PSO rejection for excess view-dependent output.
 
 ### DX12 native fragment barycentrics
 
-**Status:** The device capability and HLSL and DXIL shader routes admit
-native barycentrics. The device must expose shader model 6.1 and report
-native barycentric support. WGSL remains unavailable until the frontend and
-lowering support a specified fragment barycentric builtin.
+**Verified:** `barycentrics_gpu` checks all three perspective and affine
+weights against an analytic reference at three pixels with unequal clip W.
+It covers HLSL and DXIL raster pipelines and a DXIL mesh pipeline. Shader
+route and creation tests reject HLSL below 6.1, non-fragment declarations,
+and WGSL. The adapter probe compares the reported capability with OPTIONS3
+and Shader Model 6.1. Tests also verify that the DXIL SFI0 requirement
+cannot bypass device capability or profile checks when undeclared.
 
-**Acceptance:** Compare perspective and linear barycentric weights from
-ordinary and mesh triangles with readback. Verify HLSL profile, fragment
-stage, source dialect and device capability rejection.
+**Remaining device evidence:** Run the HLSL and DXIL rejection case on an
+adapter without barycentrics. Reopen WGSL after a standardized builtin
+has an implemented frontend and lowering.
 
 ### DX12 acceleration structure refit
 

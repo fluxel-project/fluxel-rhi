@@ -583,6 +583,15 @@ impl fluxel_rhi_core::backend::ShaderBackend for Dx12 {
         }
         match desc.format {
             api::ShaderFormat::Dxil => {
+                if shader_naga::validate_barycentric_dxil(
+                    &desc.bytes,
+                    device.0.shader_model,
+                    device.0.barycentrics_supported,
+                )
+                .is_err()
+                {
+                    return api::ShaderRoute::Unsupported;
+                }
                 if matches!(
                     shader_naga::validate_native_arithmetic_dxil(
                         &desc.bytes,
@@ -648,6 +657,7 @@ impl fluxel_rhi_core::backend::ShaderBackend for Dx12 {
     ) -> Self::DirectFuture<'a> {
         let desc = desc.clone();
         let maximum_shader_model = device.0.shader_model;
+        let barycentrics_supported = device.0.barycentrics_supported;
         let hlsl_supported = match desc.format {
             api::ShaderFormat::Hlsl(model) => direct_hlsl_entries_supported(device, &desc, model),
             _ => false,
@@ -694,6 +704,11 @@ impl fluxel_rhi_core::backend::ShaderBackend for Dx12 {
                 Err(Error::Shader("empty DXIL artifact".into()))
             }
             api::ShaderFormat::Dxil => {
+                shader_naga::validate_barycentric_dxil(
+                    &desc.bytes,
+                    maximum_shader_model,
+                    barycentrics_supported,
+                )?;
                 shader_naga::validate_native_arithmetic_dxil(
                     &desc.bytes,
                     maximum_shader_model,
