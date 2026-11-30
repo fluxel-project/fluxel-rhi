@@ -1,10 +1,12 @@
-//! GPU readback coverage for standalone partial multisample resolve.
+//! GPU readback and admission for standalone multisample resolve.
 #![cfg(all(windows, feature = "hardware-tests"))]
 
 use fluxel_rhi_core::api::*;
-use fluxel_rhi_dx12::Dx12Instance;
+use fluxel_rhi_dx12::{Dx12, Dx12Instance};
 use std::sync::Arc;
 
+#[path = "resolve_gpu/admission.rs"]
+mod admission;
 #[path = "support/mod.rs"]
 mod support;
 use support::block;
@@ -31,6 +33,15 @@ fn barrier<'a>(
 
 #[test]
 fn partial_array_resolve_preserves_offsets_and_layers() {
+    resolve_array(true);
+}
+
+#[test]
+fn full_array_resolve_writes_all_layers() {
+    resolve_array(false);
+}
+
+fn resolve_array(partial: bool) {
     let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
     let lane = device
         .lanes()
@@ -121,14 +132,73 @@ fn partial_array_resolve_preserves_offsets_and_layers() {
             ImageLayout::ColorAttachment,
         )])
         .unwrap();
+    // Initialize each complete MSAA subresource before issuing a rect clear.
     encoder
         .clear_texture(
             &source,
             0..1,
             0..2,
-            TextureClearValue::Color(ClearColor::Float([1.0, 0.0, 0.0, 1.0])),
+            TextureClearValue::Color(ClearColor::Float([0.0; 4])),
         )
         .unwrap();
+    // Distinct source markers prove both the source offset and layer mapping.
+    for (layer, marker) in [[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]]
+        .into_iter()
+        .enumerate()
+    {
+        let layer = layer as u32;
+        let view = device
+            .create_view(
+                &source,
+                &TextureViewDesc {
+                    format: TextureFormat::Rgba8Unorm,
+                    dimension: TextureViewDimension::D2Array,
+                    aspects: TextureAspects::COLOR,
+                    mips: 0..1,
+                    layers: layer..layer + 1,
+                },
+            )
+            .unwrap();
+        let colors = [Some(ColorAttachment {
+            view: AttachmentView::Texture(&view),
+            resolve_target: None,
+            load: LoadOp::Load,
+            store: StoreOp::Store,
+        })];
+        let mut pass = encoder
+            .begin_raster(&RasterPassDesc {
+                label: None,
+                colors: &colors,
+                depth_stencil: None,
+                render_area: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 8,
+                    height: 8,
+                },
+                multiview_mask: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                secondary_inheritance: None,
+            })
+            .unwrap();
+        pass.clear_rect(
+            Rect {
+                x: 3,
+                y: 2,
+                width: 2,
+                height: 1,
+            },
+            &[ColorAttachmentClear {
+                attachment: 0,
+                value: ClearColor::Float(marker),
+            }],
+            None,
+            None,
+        )
+        .unwrap();
+        pass.finish().unwrap();
+    }
     encoder
         .transition_resources(&[
             barrier(
@@ -147,24 +217,25 @@ fn partial_array_resolve_preserves_offsets_and_layers() {
             ),
         ])
         .unwrap();
+    let extent = if partial { [4, 3, 2] } else { [8, 8, 2] };
+    let source_region = TextureRegion {
+        texture: &source,
+        mip: 0,
+        origin: if partial { [2, 1, 0] } else { [0, 0, 0] },
+        extent,
+        aspect: TextureAspects::COLOR,
+    };
+    let target_region = TextureRegion {
+        texture: &target,
+        mip: 0,
+        origin: if partial { [1, 2, 0] } else { [0, 0, 0] },
+        extent,
+        aspect: TextureAspects::COLOR,
+    };
     encoder
-        .resolve(
-            TextureRegion {
-                texture: &source,
-                mip: 0,
-                origin: [2, 1, 0],
-                extent: [4, 3, 2],
-                aspect: TextureAspects::COLOR,
-            },
-            TextureRegion {
-                texture: &target,
-                mip: 0,
-                origin: [1, 2, 0],
-                extent: [4, 3, 2],
-                aspect: TextureAspects::COLOR,
-            },
-        )
+        .resolve_support(&source_region, &target_region)
         .unwrap();
+    encoder.resolve(source_region, target_region).unwrap();
     encoder
         .transition_resources(&[barrier(
             &target,
@@ -224,20 +295,26 @@ fn partial_array_resolve_preserves_offsets_and_layers() {
     };
     block(device.wait_completion(&point)).unwrap();
     let bytes = unsafe { block(device.read_after(ticket, &point)).unwrap().bytes };
-    for layer in 0..2_usize {
+    let marker_origin = if partial { [2, 3] } else { [3, 2] };
+    for (layer, color) in [[255, 0, 0, 255], [0, 0, 255, 255]].iter().enumerate() {
         for row in 0..8_usize {
             for pixel in 0..8_usize {
                 let start = layer * 2048 + row * 256 + pixel * 4;
-                let resolved = (1..5).contains(&pixel) && (2..5).contains(&row);
+                let resolved = !partial || ((1..5).contains(&pixel) && (2..5).contains(&row));
                 assert_eq!(
                     &bytes[start..start + 4],
-                    if resolved {
-                        &[255, 0, 0, 255]
-                    } else {
+                    if !resolved {
                         &[0x5a; 4]
+                    } else if row == marker_origin[1]
+                        && (marker_origin[0]..marker_origin[0] + 2).contains(&pixel)
+                    {
+                        color
+                    } else {
+                        &[0; 4]
                     }
                 );
             }
         }
     }
+    println!("{extent:?} resolve recorded and verified in both array layers");
 }

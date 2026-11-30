@@ -280,12 +280,22 @@ The unit fixture verifies native store-only and load-only bits separately.
 For actual store-only admission, rerun on a DX12 adapter with one of the
 selected formats reporting typed store without typed load.
 
+**Color resolve evidence:** `resolve_gpu` checks query/recording parity for
+full and partial resolves, format, source and target usage and sample counts,
+aspect, lane, extent, mip and array layer. Distinct markers prove source and
+target offsets and array layer identity. The Radeon 780M admits a 4× RGBA8Uint
+render target without the native resolve bit. Standalone resolve and pass
+creation with an RGBA8Uint resolve target reject that format.
+
+**Open: first-use raster load clears.** A full-area load clear on a fresh
+DX12 MSAA array attachment can lower to `ClearRenderTargetView` with a
+rectangle. A subsequent rect clear triggers D3D12 initialization error 1422
+even though the resolve readback matches. The resolve fixture initializes
+each complete source subresource with `clear_texture` first. Fix full-area
+load-clear lowering and verify first use on a fresh allocation with the
+debug layer, including distinct array slices and partial-area preservation.
+
 **Remaining acceptance.**
-Compare `CommandEncoder::resolve_support` with actual DX12 recording for the
-same source and destination regions. Cover incompatible formats, usage,
-sample count, aspects, lane, extent and subresource, plus full and partial
-color resolves. Check a multisampled attachment whose format lacks the
-native resolve bit and verify rejection before pass commands are recorded.
 Compare `CommandEncoder::copy_texture_support` with recording for matching
 regions and invalid format, usage, aspect and sample-count pairs. Exercise
 BC edge blocks, array and volume slice selection, depth and MSAA full-copy
