@@ -298,16 +298,14 @@ fn d3_padded_buffer_copy_readback() {
         }),
     ])
     .unwrap();
-    e.buffer_to_texture(
-        &source,
-        TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: 256,
-            rows_per_image: 5,
-        },
-        region(),
-    )
-    .unwrap();
+    let layout = TexelCopyBufferLayout {
+        offset: 0,
+        bytes_per_row: 256,
+        rows_per_image: 5,
+    };
+    e.buffer_to_texture_support(&source, layout, &region())
+        .unwrap();
+    e.buffer_to_texture(&source, layout, region()).unwrap();
     e.transition_resources(&[ResourceTransition::Texture(TextureBarrier {
         target: Subresources {
             texture: &tex,
@@ -377,16 +375,9 @@ fn d3_padded_buffer_copy_readback() {
         ImageLayout::CopySrc,
     )])
     .unwrap();
-    e.texture_to_buffer(
-        copy_region(),
-        &dst,
-        TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: 256,
-            rows_per_image: 5,
-        },
-    )
-    .unwrap();
+    e.texture_to_buffer_support(&copy_region(), &dst, layout)
+        .unwrap();
+    e.texture_to_buffer(copy_region(), &dst, layout).unwrap();
     let ticket = e.readback_buffer(&dst, 0..2560).unwrap();
     let plan = unsafe {
         SubmissionPlan::from_compiled(

@@ -129,6 +129,51 @@ fn texture_desc(label: &str) -> TextureDesc {
 }
 
 #[test]
+fn color_footprint_uses_the_selected_alignment_rules() {
+    use fluxel_rhi_core::api::TextureFormat::Rgba8Unorm;
+
+    let extent = [8, 3, 3];
+    let packed = TexelCopyBufferLayout {
+        offset: 4,
+        bytes_per_row: 40,
+        rows_per_image: 5,
+    };
+    let footprint =
+        super::color_copy_footprint(Rgba8Unorm, TextureDimension::D2, packed, extent, true)
+            .unwrap();
+    assert_eq!(footprint.placed.Offset, 4);
+    assert_eq!(footprint.placed.Footprint.RowPitch, 40);
+    assert_eq!(footprint.array_layer_height, 5);
+    assert_eq!(footprint.byte_end, 516);
+
+    let strict = TexelCopyBufferLayout {
+        offset: 512,
+        bytes_per_row: 256,
+        ..packed
+    };
+    for invalid in [
+        TexelCopyBufferLayout {
+            offset: packed.offset,
+            ..strict
+        },
+        TexelCopyBufferLayout {
+            bytes_per_row: packed.bytes_per_row,
+            ..strict
+        },
+    ] {
+        assert_eq!(
+            super::color_copy_footprint(Rgba8Unorm, TextureDimension::D2, invalid, extent, false)
+                .err(),
+            Some(Error::InvalidRange)
+        );
+    }
+    let footprint =
+        super::color_copy_footprint(Rgba8Unorm, TextureDimension::D2, strict, extent, false)
+            .unwrap();
+    assert_eq!(footprint.byte_end, 3616);
+}
+
+#[test]
 fn generic_copies_round_trip_real_gpu_bytes() {
     let (device, lane) = device_and_lane();
     let source = device

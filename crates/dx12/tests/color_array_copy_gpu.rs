@@ -1,24 +1,77 @@
 //! Upload color texture arrays and read back packed texel rows.
 #![cfg(all(windows, feature = "hardware-tests"))]
 use fluxel_rhi_core::api::*;
-use fluxel_rhi_dx12::Dx12Instance;
+use fluxel_rhi_dx12::{Dx12, Dx12Instance};
 use std::sync::Arc;
 #[path = "support/mod.rs"]
 mod support;
 use support::block;
 #[test]
 fn color_array_buffer_roundtrip() {
-    check(TextureDimension::D2, 3, 99530);
+    let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    check(&device, TextureDimension::D2, 3, 99530, false);
 }
 #[test]
 fn d1_array_buffer_roundtrip() {
-    check(TextureDimension::D1, 1, 99531);
+    let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    check(&device, TextureDimension::D1, 1, 99531, false);
 }
 
-fn check(dimension: TextureDimension, rows: usize, ordinal: u64) {
+#[test]
+fn packed_color_pitch_matches_adapter_support() {
+    let dx12 = Dx12Instance::new().unwrap();
+    let hardware = block(dx12.open_default()).unwrap();
+    check(&hardware, TextureDimension::D2, 3, 99532, true);
+
+    let instance = dx12.instance().unwrap();
+    if let Ok(adapter) = instance.request_adapter(AdapterPreference::Software) {
+        let request = DeviceRequest {
+            adapter: adapter.id,
+            required_features: vec![],
+        };
+        if let Ok(software) = block(instance.open(request)) {
+            let restricted = !software.capabilities().texel_aligned_color_copies;
+            println!(
+                "{}: restricted placement and pitch {restricted}",
+                adapter.name
+            );
+            if software.capabilities().texel_aligned_color_copies
+                != hardware.capabilities().texel_aligned_color_copies
+            {
+                check(&software, TextureDimension::D2, 3, 99533, true);
+            }
+        }
+    }
+}
+
+fn check(
+    d: &Device<Dx12>,
+    dimension: TextureDimension,
+    rows: usize,
+    ordinal: u64,
+    try_packed: bool,
+) {
     let format = TextureFormat::Rgba8Unorm;
     let aspect = TextureAspects::COLOR;
-    let d = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    let texel_aligned = d.capabilities().texel_aligned_color_copies;
+    let packed = TexelCopyBufferLayout {
+        offset: 4,
+        bytes_per_row: 40,
+        rows_per_image: 5,
+    };
+    let layout = if try_packed && texel_aligned {
+        packed
+    } else {
+        TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: 256,
+            rows_per_image: 3,
+        }
+    };
+    let pitch = layout.bytes_per_row as usize;
+    let band = pitch * layout.rows_per_image as usize;
+    let base = layout.offset as usize;
+    let buffer_size = base + band * 3;
     let lane = d
         .lanes()
         .iter()
@@ -42,28 +95,23 @@ fn check(dimension: TextureDimension, rows: usize, ordinal: u64) {
     let upload = d
         .create_buffer(&BufferDesc {
             label: None,
-            size: 2304,
+            size: buffer_size as u64,
             usage: BufferUsage::COPY_SRC | BufferUsage::COPY_DST,
             memory: MemoryClass::Device,
         })
         .unwrap();
-    let mut data = vec![0u8; 2304];
-    for y in 0..rows {
-        for x in 0..8 {
-            if aspect == TextureAspects::STENCIL {
-                data[y * 256 + x] = (x + y * 8 + 1) as u8;
-            } else {
-                let p = y * 256 + x * 4;
-                data[p..p + 4].copy_from_slice(&(((x + y * 8) as f32 / 64.0).to_le_bytes()));
-            }
-        }
-    }
-    let (first, rest) = data.split_at_mut(768);
-    rest[..768].copy_from_slice(first);
-    rest[768..].copy_from_slice(first);
+    let mut data = vec![0u8; buffer_size];
     for layer in 0..3 {
         for row in 0..rows {
-            data[layer * 768 + row * 256] ^= layer as u8 * 31;
+            for column in 0..8 {
+                let offset = base + layer * band + row * pitch + column * 4;
+                data[offset..offset + 4].copy_from_slice(&[
+                    layer as u8,
+                    row as u8,
+                    column as u8,
+                    255,
+                ]);
+            }
         }
     }
     e.write_buffer(&upload, 0, &data).unwrap();
@@ -71,12 +119,12 @@ fn check(dimension: TextureDimension, rows: usize, ordinal: u64) {
         ResourceTransition::Buffer(BufferBarrier {
             target: BufferSlice {
                 buffer: &upload,
-                range: 0..2304,
+                range: 0..buffer_size as u64,
             },
             usage: StateTransition {
                 from: BufferUses {
-                    stages: StageMask::COPY,
-                    accesses: AccessMask::COPY_WRITE,
+                    stages: StageMask::EMPTY,
+                    accesses: AccessMask::EMPTY,
                 },
                 to: BufferUses {
                     stages: StageMask::COPY,
@@ -107,26 +155,26 @@ fn check(dimension: TextureDimension, rows: usize, ordinal: u64) {
         }),
     ])
     .unwrap();
-    e.buffer_to_texture(
-        &upload,
-        TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: 256,
-            rows_per_image: 3,
-        },
-        TextureRegion {
-            texture: &tex,
-            mip: 0,
-            origin: [0, 0, 0],
-            extent: [8, rows as u32, 3],
-            aspect,
-        },
-    )
-    .unwrap();
+    let region = || TextureRegion {
+        texture: &tex,
+        mip: 0,
+        origin: [0, 0, 0],
+        extent: [8, rows as u32, 3],
+        aspect,
+    };
+    if try_packed && !texel_aligned {
+        assert_eq!(
+            e.buffer_to_texture_support(&upload, packed, &region()),
+            Err(Error::InvalidRange)
+        );
+    }
+    e.buffer_to_texture_support(&upload, layout, &region())
+        .unwrap();
+    e.buffer_to_texture(&upload, layout, region()).unwrap();
     let output = d
         .create_buffer(&BufferDesc {
             label: None,
-            size: 2304,
+            size: buffer_size as u64,
             usage: BufferUsage::COPY_DST | BufferUsage::MAP_READ,
             memory: MemoryClass::Readback,
         })
@@ -152,23 +200,16 @@ fn check(dimension: TextureDimension, rows: usize, ordinal: u64) {
         ownership: None,
     })])
     .unwrap();
-    e.texture_to_buffer(
-        TextureRegion {
-            texture: &tex,
-            mip: 0,
-            origin: [0, 0, 0],
-            extent: [8, rows as u32, 3],
-            aspect,
-        },
-        &output,
-        TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: 256,
-            rows_per_image: 3,
-        },
-    )
-    .unwrap();
-    let sample_ticket = e.readback_buffer(&output, 0..2304).unwrap();
+    if try_packed && !texel_aligned {
+        assert_eq!(
+            e.texture_to_buffer_support(&region(), &output, packed),
+            Err(Error::InvalidRange)
+        );
+    }
+    e.texture_to_buffer_support(&region(), &output, layout)
+        .unwrap();
+    e.texture_to_buffer(region(), &output, layout).unwrap();
+    let sample_ticket = e.readback_buffer(&output, 0..buffer_size as u64).unwrap();
     let plan = unsafe {
         SubmissionPlan::from_compiled(
             PlanId {
@@ -199,19 +240,20 @@ fn check(dimension: TextureDimension, rows: usize, ordinal: u64) {
     };
     block(d.wait_completion(&point)).unwrap();
     let sample = unsafe { block(d.read_after(sample_ticket, &point)).unwrap().bytes };
-    let row_bytes = if aspect == TextureAspects::STENCIL {
-        8
-    } else {
-        32
-    };
+    let row_bytes = 32;
     for layer in 0..3 {
         for row in 0..rows {
-            let offset = layer * 768 + row * 256;
+            let offset = base + layer * band + row * pitch;
             assert_eq!(
                 &sample[offset..offset + row_bytes],
                 &data[offset..offset + row_bytes],
                 "layer {layer}, row {row}"
             );
         }
+    }
+    if try_packed {
+        println!(
+            "texel-aligned copy capability {texel_aligned}; pitch {pitch}, offset {base}, three distinct layers verified"
+        );
     }
 }

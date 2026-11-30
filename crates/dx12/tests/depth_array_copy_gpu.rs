@@ -111,22 +111,21 @@ fn check(format: TextureFormat, aspect: TextureAspects, index: u64) {
         }),
     ])
     .unwrap();
-    e.buffer_to_texture(
-        &upload,
-        TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: 512,
-            rows_per_image: 8,
-        },
-        TextureRegion {
-            texture: &tex,
-            mip: 0,
-            origin: [0, 0, 0],
-            extent: [8, 8, 3],
-            aspect,
-        },
-    )
-    .unwrap();
+    let layout = TexelCopyBufferLayout {
+        offset: 0,
+        bytes_per_row: 512,
+        rows_per_image: 8,
+    };
+    let region = || TextureRegion {
+        texture: &tex,
+        mip: 0,
+        origin: [0, 0, 0],
+        extent: [8, 8, 3],
+        aspect,
+    };
+    e.buffer_to_texture_support(&upload, layout, &region())
+        .unwrap();
+    e.buffer_to_texture(&upload, layout, region()).unwrap();
     let output = d
         .create_buffer(&BufferDesc {
             label: None,
@@ -156,22 +155,9 @@ fn check(format: TextureFormat, aspect: TextureAspects, index: u64) {
         ownership: None,
     })])
     .unwrap();
-    e.texture_to_buffer(
-        TextureRegion {
-            texture: &tex,
-            mip: 0,
-            origin: [0, 0, 0],
-            extent: [8, 8, 3],
-            aspect,
-        },
-        &output,
-        TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: 512,
-            rows_per_image: 8,
-        },
-    )
-    .unwrap();
+    e.texture_to_buffer_support(&region(), &output, layout)
+        .unwrap();
+    e.texture_to_buffer(region(), &output, layout).unwrap();
     let sample_ticket = e.readback_buffer(&output, 0..12288).unwrap();
     let plan = unsafe {
         SubmissionPlan::from_compiled(

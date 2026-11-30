@@ -301,7 +301,6 @@ MSAA copies. Existing BC edge, array mip, volume slice, depth/stencil plane,
 and MSAA full-copy readbacks check support before recording the same regions.
 
 **Remaining acceptance.**
-Qualify buffer copies and their footprint rules separately.
 Compare allocation, sampled view creation and bind-group admission for the
 native depth and stencil SRV formats. Include single-sample and multisample
 D16, D24S8, D32 and D32S8, cube depth views, and a combined attachment view.
@@ -400,13 +399,18 @@ compatible view format list, and reject default view queries and creation.
 
 ### DX12 buffer-texture copy footprints
 
-Verify that `buffer_to_texture_support` and `texture_to_buffer_support`
-agree with recording for padded rows, partial and edge BC blocks, multiple
-array layers, 3D slices, and full depth or stencil planes. Compare queried
-and recorded admission for invalid offsets, pitches, aspects, usage,
-memory classes, buffer bounds, and multisample textures. Include devices
-with and without unrestricted buffer-texture copy pitch support. Verify
-that a failed query leaves the encoder usable for a subsequent valid copy.
+**Verified:** The buffer/texture copy integration tests check support before
+recording and read back padded rows, edge BC blocks, array layers, 3D slices,
+and full depth or stencil planes. The admission matrix compares invalid
+offsets, pitches, aspects, usages, memory classes, bounds, and MSAA in both
+directions. A failed query leaves the encoder usable. On Radeon 780M, the
+unrestricted pitch test verifies nonstandard offset, pitch, array padding,
+and distinct texels in three layers.
+
+**Remaining evidence:** Radeon 780M and the software adapter both advertise
+unrestricted color copy alignment. The restricted offset and pitch checks run
+in a footprint unit test. Run the existing packed-layout refusal and aligned
+fallback test on a DX12 adapter without unrestricted copy pitch support.
 
 **Deferred transfer shapes.** Standalone stencil clear has no value or
 aspect in `TextureClearValue`. Use a raster attachment stencil clear when
