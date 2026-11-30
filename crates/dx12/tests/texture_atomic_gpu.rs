@@ -5,6 +5,8 @@ use fluxel_rhi_core::api::*;
 use fluxel_rhi_dx12::Dx12Instance;
 use std::sync::Arc;
 
+#[path = "texture_atomic_gpu/native.rs"]
+mod native;
 #[path = "support/mod.rs"]
 mod support;
 use support::block;

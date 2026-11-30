@@ -330,16 +330,18 @@ On Radeon 780M, a default sRGB SRV over physical mips 1 and 2 reads back
 distinct uploaded markers through WGSL. Readback confirms sRGB RGB
 decoding, physical RGBA/BGRA channel order, and unchanged alpha.
 
+**R32 texture atomic evidence:** `texture_atomic_gpu` compares each R32Uint
+and R32Sint operation capability with native DX12 format support, compute
+layout admission, and HLSL/DXIL shader routing. The unit fixture gives each
+operation its native atomic bit and independently removes typed load or
+store to verify the shared atomic gate. HLSL and stripped DXIL both read
+back the original value and resulting texel for add, min, max, AND, OR,
+XOR, exchange and successful/failed compare-exchange on Radeon 780M.
+These routes reject wrong UAV format and dimension. The artifact's
+declared operation remains the caller's contract because PSV0 has no
+per-operation 32-bit atomic flag.
+
 **Remaining acceptance.**
-Compare each advertised R32 texture atomic operation with its compute
-binding layout. Exercise a format support result with an atomic bit but
-without typed load or store and verify that it cannot enable the operation.
-For the native R32Uint and R32Sint routes, check old and new values for
-add, min/max, AND, OR, XOR, exchange, and compare-exchange. Cover successful
-and failed comparisons, signed and unsigned edge values, and rejection
-of wrong UAV formats and dimensions.
-Cover HLSL and stripped DXIL. The artifact's declared operation remains
-the caller's contract because PSV0 has no per-operation 32-bit atomic flag.
 
 For `Stencil8`, verify stencil attachment clear and stencil operations,
 sampled unsigned readback, copy and upload, MSAA admission, and read-only

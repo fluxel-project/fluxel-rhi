@@ -61,6 +61,140 @@ fn typed_uav_load_and_store_require_their_own_format_bits() {
 }
 
 #[test]
+fn r32_atomic_features_map_to_their_native_operation_bits() {
+    use super::super::shader_atomics::{r32_texture_requirement, r32_texture_wgsl_supported};
+    use api::{TextureFormat as F, *};
+
+    let cases = [
+        (
+            SHADER_FEATURE_TEXTURE_ATOMIC_R32UINT_ADD,
+            F::R32Uint,
+            D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_ADD,
+            true,
+        ),
+        (
+            SHADER_FEATURE_TEXTURE_ATOMIC_R32SINT_ADD,
+            F::R32Sint,
+            D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_ADD,
+            true,
+        ),
+        (
+            SHADER_FEATURE_TEXTURE_ATOMIC_R32UINT_MIN,
+            F::R32Uint,
+            D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_UNSIGNED_MIN_OR_MAX,
+            true,
+        ),
+        (
+            SHADER_FEATURE_TEXTURE_ATOMIC_R32UINT_MAX,
+            F::R32Uint,
+            D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_UNSIGNED_MIN_OR_MAX,
+            true,
+        ),
+        (
+            SHADER_FEATURE_TEXTURE_ATOMIC_R32SINT_MIN,
+            F::R32Sint,
+            D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_SIGNED_MIN_OR_MAX,
+            true,
+        ),
+        (
+            SHADER_FEATURE_TEXTURE_ATOMIC_R32SINT_MAX,
+            F::R32Sint,
+            D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_SIGNED_MIN_OR_MAX,
+            true,
+        ),
+        (
+            SHADER_FEATURE_TEXTURE_ATOMIC_R32UINT_AND,
+            F::R32Uint,
+            D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_BITWISE_OPS,
+            true,
+        ),
+        (
+            SHADER_FEATURE_TEXTURE_ATOMIC_R32UINT_OR,
+            F::R32Uint,
+            D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_BITWISE_OPS,
+            true,
+        ),
+        (
+            SHADER_FEATURE_TEXTURE_ATOMIC_R32UINT_XOR,
+            F::R32Uint,
+            D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_BITWISE_OPS,
+            true,
+        ),
+        (
+            SHADER_FEATURE_TEXTURE_ATOMIC_R32SINT_AND,
+            F::R32Sint,
+            D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_BITWISE_OPS,
+            false,
+        ),
+        (
+            SHADER_FEATURE_TEXTURE_ATOMIC_R32SINT_OR,
+            F::R32Sint,
+            D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_BITWISE_OPS,
+            false,
+        ),
+        (
+            SHADER_FEATURE_TEXTURE_ATOMIC_R32SINT_XOR,
+            F::R32Sint,
+            D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_BITWISE_OPS,
+            false,
+        ),
+        (
+            SHADER_FEATURE_TEXTURE_ATOMIC_R32UINT_EXCHANGE,
+            F::R32Uint,
+            D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_EXCHANGE,
+            false,
+        ),
+        (
+            SHADER_FEATURE_TEXTURE_ATOMIC_R32SINT_EXCHANGE,
+            F::R32Sint,
+            D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_EXCHANGE,
+            false,
+        ),
+        (
+            SHADER_FEATURE_TEXTURE_ATOMIC_R32UINT_COMPARE_EXCHANGE,
+            F::R32Uint,
+            D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_COMPARE_STORE_OR_COMPARE_EXCHANGE,
+            false,
+        ),
+        (
+            SHADER_FEATURE_TEXTURE_ATOMIC_R32SINT_COMPARE_EXCHANGE,
+            F::R32Sint,
+            D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_COMPARE_STORE_OR_COMPARE_EXCHANGE,
+            false,
+        ),
+    ];
+
+    for (feature, format, operation, wgsl) in cases {
+        assert_eq!(r32_texture_requirement(feature), Some((format, operation)));
+        assert_eq!(
+            r32_texture_wgsl_supported(format, operation),
+            wgsl,
+            "{feature}"
+        );
+        let mut facts = D3D12_FEATURE_DATA_FORMAT_SUPPORT {
+            Support1: D3D12_FORMAT_SUPPORT1_TEXTURE2D
+                | D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW,
+            Support2: operation | D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD,
+            ..Default::default()
+        };
+        let write = D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE;
+        let atomic = Some(api::StorageAccess::Atomic);
+        assert!(
+            !typed_storage_access(&facts, atomic),
+            "{feature} missing store"
+        );
+        facts.Support2 = operation | write;
+        assert!(
+            !typed_storage_access(&facts, atomic),
+            "{feature} missing load"
+        );
+        facts.Support2 |= D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD;
+        assert!(typed_storage_access(&facts, atomic), "{feature}");
+    }
+    assert_eq!(r32_texture_requirement("unknown"), None);
+}
+
+#[test]
 fn float_filterability_requires_single_sample_load_and_filter_support() {
     let load = D3D12_FORMAT_SUPPORT1_SHADER_LOAD;
     let filter = D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE;
