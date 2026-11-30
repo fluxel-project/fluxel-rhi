@@ -1306,14 +1306,18 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   resource handles before submit, and reads back the new hit. Submission rejects
   refit with a different snapshot. GPU timestamps bracket the 6- and 12-byte
   copies and their private resource transitions.
-- **R19, VERIFYING — GPU-generated TLAS instances.** Core exposes the logical
+- **R19, VERIFIED — GPU-generated TLAS instances.** Core exposes the logical
   record layout, explicit pack, and its dispatch and byte costs. DX12 retains
   the typed BLAS table and uses a zero traversal mask for invalid records,
   or null instances when the table is empty. Refit preserves table nullness
   and instance count. Caller/Renderer orders producer, pack, build and trace.
-  Acceptance covers multiple BLAS indices, empty and invalid input, same-packet
-  and cross-queue handoff, incompatible refit, foreign and unbuilt entries,
-  dropping owners before traversal, and pack cost.
+  The `gpu_tlas_pack_gpu` fixture verifies two distinct BLAS selections,
+  zero-mask and invalid-index exclusion, an empty table, and refit moving the
+  second instance. It reads results after a same-queue sequence and after a
+  Compute-to-Graphics ownership handoff and GPU wait in one packet. Both
+  routes release caller handles before submission. Separate checks cover
+  descriptor bounds, foreign and non-BLAS table entries, unbuilt BLAS,
+  incompatible refit count or table nullness, and dispatch and byte costs.
 - **R20, UNSUPPORTED — mesh point output.** The DX12 mesh route exposes line
   and triangle output. Reopen only with native support or a separately defined
   semantic and observable workload.
