@@ -234,6 +234,105 @@ fn hlsl_library_exports_are_verified_after_descriptor_admission() {
     );
 }
 
+fn word(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+}
+
+fn rdat(bytes: &[u8]) -> std::ops::Range<usize> {
+    assert!(bytes.starts_with(b"DXBC"));
+    let size = word(bytes, 24) as usize;
+    let count = word(bytes, 28) as usize;
+    assert!(size <= bytes.len());
+    for index in 0..count {
+        let offset = word(bytes, 32 + index * 4) as usize;
+        if &bytes[offset..offset + 4] != b"RDAT" {
+            continue;
+        }
+        return offset + 8..offset + 8 + word(bytes, offset + 4) as usize;
+    }
+    panic!("test artifact has no RDAT part");
+}
+
+fn rdat_table(bytes: &[u8], wanted: u32) -> std::ops::Range<usize> {
+    let rdat = rdat(bytes);
+    let table_count = word(bytes, rdat.start + 4) as usize;
+    for table in 0..table_count {
+        let table_offset = word(bytes, rdat.start + 8 + table * 4) as usize;
+        let start = rdat.start + table_offset;
+        if word(bytes, start) == wanted {
+            return start + 8..start + 8 + word(bytes, start + 4) as usize;
+        }
+    }
+    panic!("test artifact has no RDAT table {wanted}");
+}
+
+fn selected_library(device: &Device<Dx12>, bytes: Vec<u8>, entry: &str) -> RayPipelineDesc<Dx12> {
+    let mut declared = exports(Dispatch::Callable).to_vec();
+    if !declared.iter().any(|&(name, _)| name == entry) {
+        declared.push((entry, ShaderStage::RayGeneration));
+    }
+    let mut desc = pipeline_desc(
+        device,
+        &layout(device),
+        Dispatch::Callable,
+        shader(device, ShaderFormat::Dxil, &bytes, &declared).unwrap(),
+    );
+    desc.shaders[0].entry = entry.into();
+    desc
+}
+
+#[test]
+fn precompiled_library_metadata_rejects_missing_and_malformed_rdat() {
+    let Some(device) = device() else { return };
+    let ray = device.ray().unwrap();
+
+    let missing_export = "declared_but_missing";
+    let missing = selected_library(&device, LIBRARY.to_vec(), missing_export);
+    let expected = Error::Shader(format!("missing DXIL library export {missing_export}"));
+    check(&ray, missing, Err(expected), "precompiled missing export");
+
+    let mut absent = LIBRARY.to_vec();
+    let rdat_range = rdat(&absent);
+    absent[rdat_range.start - 8..rdat_range.start - 4].copy_from_slice(b"JUNK");
+    check(
+        &ray,
+        selected_library(&device, absent, "callable_raygen"),
+        Err(Error::Unsupported(
+            "DX12 library export admission requires RDAT",
+        )),
+        "missing RDAT",
+    );
+
+    let mut malformed = LIBRARY.to_vec();
+    let rdat_range = rdat(&malformed);
+    malformed[rdat_range.start + 4..rdat_range.start + 8].copy_from_slice(&0u32.to_le_bytes());
+    check(
+        &ray,
+        selected_library(&device, malformed, "callable_raygen"),
+        Err(Error::Shader("invalid DXIL library runtime data".into())),
+        "malformed RDAT table directory",
+    );
+
+    let mut ambiguous = LIBRARY.to_vec();
+    let strings = rdat_table(&ambiguous, 1);
+    let source = b"callable_record\0";
+    let replacement = b"callable_raygen\0";
+    assert_eq!(source.len(), replacement.len());
+    let matches: Vec<_> = (strings.start..strings.end)
+        .filter(|&offset| ambiguous[offset..strings.end].starts_with(source))
+        .collect();
+    assert_eq!(matches.len(), 1, "fixture must have one callable alias");
+    ambiguous[matches[0]..matches[0] + replacement.len()].copy_from_slice(replacement);
+    check(
+        &ray,
+        selected_library(&device, ambiguous, "callable_raygen"),
+        Err(Error::Shader(
+            "ambiguous DXIL library export callable_raygen".into(),
+        )),
+        "ambiguous RDAT alias",
+    );
+}
+
 #[test]
 fn native_ray_state_object_creation_checks_global_root_linkage() {
     linkage::check(

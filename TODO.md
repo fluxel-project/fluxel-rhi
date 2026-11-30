@@ -1498,23 +1498,20 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
 - **R06, OUT_OF_SCOPE — public Naga IR.** Compiler IR remains private. It would
   create a versioned public compiler contract without an RHI consumer. Reopen
   only for a demonstrated cross-backend compiler-tool contract.
-- **R07, VERIFYING — explicit native binding metadata.** Retain inference
-  for unambiguous binding shapes. Explicit DX12 layouts can assign native
-  registers to logical bindings and keep the declared view type and constant
-  range. Verify identical register numbers across distinct b/t/u/s classes,
-  independent spaces, arrays and dynamic uniform descriptors. Reject duplicate
-  or missing assignments, overlapping same-class spans and collisions with
-  root constants. Exercise source and precompiled artifact pipelines under
-  different maps and check layout inspection and PSO cache identity. For
-  explicit maps, reject uncovered shader register spans and unbounded
-  ranges without a runtime capacity at their exact start register.
-  For DXIL libraries, verify exact and unambiguous export names, shader kinds,
-  malformed RDAT, and missing exports. Keep explicit native view coverage
-  and resource visibility through library call graphs as separate checks.
-  Explicit native CBV byte minima still need a separate check. Inference
-  reads the reflected size, while PSV0 register spans omit it. Reopen with
-  a reliable source of byte minima for stripped DXIL and verify both valid
-  stripped artifacts and undersized explicit layouts.
+- **R07, VERIFIED REGISTER MAP / DEFERRED METADATA — explicit native bindings.**
+  Radeon 780M tests execute HLSL and stripped DXIL with the same register
+  number in b/t/u/s classes, independent spaces, fixed SRV arrays and a
+  dynamic CBV. Swapping two assignments changes the expected output, keeps
+  both layout maps inspectable and produces separate PSO cache entries.
+  Covered span, overlap, completeness and runtime-start checks enforce
+  explicit maps. DXIL library tests verify selected export and shader kind,
+  and reject missing or ambiguous exports and missing or malformed RDAT.
+  Full DXR call-graph visibility remains deferred. RDAT records direct
+  uses; reopen with evidence for internal and cross-library callees.
+  Explicit CBV byte-minimum validation remains deferred because PSV0 only
+  proves register spans. Inference can read reflected size. Reopen with a
+  reliable byte-minimum source for stripped DXIL and verify both valid
+  artifacts and undersized explicit layouts.
 - **R08, DEFERRED — WGSL subgroup identity, count, and barrier.** See the
   [subgroup shader admission record](#dx12-subgroup-shader-admission) for the
   verified wave operations, exact mapping requirements, and driver limitation.

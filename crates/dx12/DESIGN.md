@@ -481,6 +481,11 @@ signature carries the assignment into the PSO cache key.
 Single-program HLSL and DXIL check that explicit maps cover their native
 register spans at the selected stage. An unbounded range uses a layout
 runtime capacity at the same class, space, and base register.
+PSV0 register spans do not carry the CBV's byte minimum. Explicit uniform
+layouts supply the byte range, which bind-group creation validates against
+the buffer allocation. Layout inference can obtain the shader's minimum
+from optional DXC reflection. The explicit artifact check does not establish
+that minimum from stripped DXIL.
 
 ## Recording, submission, and completion
 

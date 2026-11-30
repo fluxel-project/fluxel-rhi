@@ -14,6 +14,10 @@ use windows::Win32::Graphics::Direct3D12::*;
 
 use super::super::{Dx12, Dx12Device, Dx12PipelineLayout, descriptor};
 
+#[cfg(all(test, feature = "hardware-tests"))]
+#[path = "../../tests/backend/pipeline/native_registers.rs"]
+mod native_register_tests;
+
 pub(crate) const IMMEDIATE_REGISTER: u32 = 1;
 pub(crate) const IMMEDIATE_SPACE: u8 = 0;
 pub(crate) const MAX_IMMEDIATE_BYTES: u32 = 128;
