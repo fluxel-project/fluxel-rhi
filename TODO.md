@@ -126,12 +126,12 @@ at color slots zero and two with D24S8. The same paths reject 32x for
 RGBA32Float, blending on the integer target in slot two, an oversized sample
 mask and alpha-to-coverage with one sample.
 
-**Raster pipeline support:** Compare descriptor support with ordinary raster
-pipeline creation for same-device inputs, invalid strip state, multiview
-limits, vertex input formats and offsets, and missing or wrong-stage shader
-entries. Verify native register overlap and DXIL specialization reject in the
-shared descriptor path. Confirm signature linkage and specialized shader
-validation still run during creation.
+**Verified raster pipeline support:** `raster_pipeline_admission_gpu` compares
+ordinary support and creation for device provenance, strip restart,
+multiview bounds, vertex format and offset admission, shader entry selection,
+DXIL specialization and overlapping native register ranges. The creation
+path alone rejects a mistyped WGSL override and an incompatible native
+vertex/fragment signature. The positive variants create matching PSOs.
 
 **Mesh pipeline support:** Compare the ordinary descriptor query with mesh
 pipeline creation for same-device inputs, supported line and triangle output,
