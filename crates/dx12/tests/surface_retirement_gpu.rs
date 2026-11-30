@@ -15,7 +15,7 @@ use windows::{
     core::w,
 };
 
-#[path = "surface_retirement_gpu/gate.rs"]
+#[path = "support/native_queue_gate.rs"]
 mod gate;
 #[path = "support/mod.rs"]
 mod support;

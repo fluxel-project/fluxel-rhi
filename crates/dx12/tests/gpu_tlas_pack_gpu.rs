@@ -6,12 +6,16 @@ use fluxel_rhi_dx12::{Dx12, Dx12Instance};
 
 #[path = "gpu_tlas_pack_gpu/admission.rs"]
 mod admission;
+#[path = "gpu_tlas_pack_gpu/compaction.rs"]
+mod compaction;
 #[path = "gpu_tlas_pack_gpu/geometry_formats.rs"]
 mod geometry_formats;
 #[path = "gpu_tlas_pack_gpu/producer.rs"]
 mod producer;
 #[path = "gpu_tlas_pack_gpu/refit.rs"]
 mod refit;
+#[path = "gpu_tlas_pack_gpu/size_output.rs"]
+mod size_output;
 #[path = "gpu_tlas_pack_gpu/submission.rs"]
 mod submission;
 #[path = "support/mod.rs"]

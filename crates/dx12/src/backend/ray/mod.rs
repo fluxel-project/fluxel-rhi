@@ -449,14 +449,23 @@ fn build(
         .list
         .cast::<ID3D12GraphicsCommandList4>()
         .map_err(super::native_error)?;
+    let inline_postbuild = if refit { None } else { postbuild.as_ref() };
     // SAFETY: native geometry pointers are valid for the synchronous command
     // recording call; caller-provided resource states follow Core barriers.
     unsafe {
         list.BuildRaytracingAccelerationStructure(
             &native,
-            postbuild.as_ref().map(std::slice::from_ref),
+            inline_postbuild.map(std::slice::from_ref),
         )
     };
+    if let Some(info) = postbuild.as_ref().filter(|_| refit) {
+        // Some drivers leave the inline size output untouched on refit.
+        // This dependency is internal to the single refit-and-measure call.
+        super::encoder::uav_barrier(&encoder.list, &dst.0.resource);
+        // SAFETY: the barrier orders this query after the refit. The encoder
+        // retains the source acceleration structure and the output buffer.
+        unsafe { list.EmitRaytracingAccelerationStructurePostbuildInfo(info, &[dst_address]) };
+    }
     encoder.buffers.extend(geometry.buffers);
     encoder.ray_inputs.extend(
         geometry

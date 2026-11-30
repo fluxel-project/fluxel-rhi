@@ -127,8 +127,13 @@ impl AccelerationCompactionBackend for Dx12 {
         encoder: &mut Dx12Encoder,
         ticket: &Dx12CompactionTicket,
     ) -> Result<Dx12Acceleration> {
-        let size = Self::compacted_size(ticket)?.ok_or(Error::InvalidState)?;
         let source = &ticket.source;
+        if !source.0.is_top_level {
+            return Err(Error::Unsupported(
+                "DX12 bottom-level acceleration compaction",
+            ));
+        }
+        let size = Self::compacted_size(ticket)?.ok_or(Error::InvalidState)?;
         let (signature, blas) = {
             let _gate = encoder
                 .device

@@ -107,6 +107,149 @@ fn transition<'a>(
     })
 }
 
+fn native_allocation_bytes(acceleration: &AccelerationStructure<Dx12>) -> (u64, u64) {
+    // SAFETY: the structure belongs to this live DX12 device. The test only
+    // inspects the immutable allocation metadata and native resource desc.
+    let state = unsafe { acceleration.native_ref() }.0.clone();
+    let width = unsafe { state.resource.GetDesc() }.Width;
+    (state.size, width)
+}
+
+#[test]
+fn compacted_tlas_allocates_the_measured_size_and_retains_normal_blas_child() {
+    let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    if !device.capabilities().ray || !device.capabilities().acceleration_compaction {
+        eprintln!("SKIP: DXR acceleration compaction unavailable");
+        return;
+    }
+    let lane = device
+        .lanes()
+        .iter()
+        .find(|lane| lane.class == LaneClass::Graphics)
+        .unwrap()
+        .id;
+    let ray = device.ray().unwrap();
+    let vertices = device
+        .create_buffer(&BufferDesc {
+            label: None,
+            size: 36,
+            usage: BufferUsage::ACCEL_BUILD_INPUT | BufferUsage::COPY_DST,
+            memory: MemoryClass::Device,
+        })
+        .unwrap();
+    let vertex_bytes: Vec<_> = [-1f32, -1., 0., 1., -1., 0., 0., 1., 0.]
+        .into_iter()
+        .flat_map(f32::to_ne_bytes)
+        .collect();
+    let blas_desc = AccelerationDesc {
+        input: AccelerationInput::Blas(vec![AccelerationGeometry::Triangles {
+            vertices: vertices.clone(),
+            vertex_offset: 0,
+            vertex_count: 3,
+            vertex_format: VertexFormat::Float32(3),
+            stride: 12,
+            indices: None,
+            opaque: true,
+        }]),
+        fast_trace: true,
+        allow_update: false,
+    };
+    let blas = ray.create_acceleration(&blas_desc).unwrap();
+    let blas_scratch_bytes = ray.sizes(&blas_desc).unwrap().scratch_bytes;
+    let blas_scratch = device
+        .create_buffer(&BufferDesc {
+            label: None,
+            size: blas_scratch_bytes,
+            usage: BufferUsage::ACCEL_SCRATCH,
+            memory: MemoryClass::Device,
+        })
+        .unwrap();
+    let mut encoder = device.encoder(lane).unwrap();
+    encoder.write_buffer(&vertices, 0, &vertex_bytes).unwrap();
+    encoder
+        .transition_resources(&[
+            transition(
+                &vertices,
+                36,
+                BufferUses {
+                    stages: StageMask::ACCELERATION,
+                    accesses: AccessMask::ACCEL_READ,
+                },
+            ),
+            transition(&blas_scratch, blas_scratch_bytes, usage()),
+        ])
+        .unwrap();
+    ray.build(&mut encoder, &blas, &blas_scratch, &blas_desc)
+        .unwrap();
+    encoder
+        .transition_resources(&[ResourceTransition::Acceleration {
+            target: &blas,
+            before: AccessScope {
+                stages: StageMask::ACCELERATION,
+                accesses: AccessMask::ACCEL_WRITE,
+            },
+            after: AccessScope {
+                stages: StageMask::ACCELERATION,
+                accesses: AccessMask::ACCEL_READ,
+            },
+        }])
+        .unwrap();
+    let point = submit(&device, lane, encoder.finish().unwrap(), 91_200);
+    block(device.wait_completion(&point)).unwrap();
+
+    let tlas_desc = AccelerationDesc {
+        input: AccelerationInput::Tlas(vec![AccelerationInstance {
+            blas: blas.clone(),
+            transform: [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]],
+            mask: 255,
+            custom_index: 0,
+            shader_table_offset: 0,
+            flags: AccelerationInstanceFlags::TRIANGLE_CULL_DISABLE,
+        }]),
+        fast_trace: true,
+        allow_update: false,
+    };
+    let tlas_source = ray.create_compactable_acceleration(&tlas_desc).unwrap();
+    let tlas_scratch_bytes = ray.compactable_sizes(&tlas_desc).unwrap().scratch_bytes;
+    let tlas_scratch = device
+        .create_buffer(&BufferDesc {
+            label: None,
+            size: tlas_scratch_bytes,
+            usage: BufferUsage::ACCEL_SCRATCH,
+            memory: MemoryClass::Device,
+        })
+        .unwrap();
+    let mut encoder = device.encoder(lane).unwrap();
+    encoder
+        .transition_resources(&[transition(&tlas_scratch, tlas_scratch_bytes, usage())])
+        .unwrap();
+    let tlas_ticket = ray
+        .build_for_compaction(&mut encoder, &tlas_source, &tlas_scratch, &tlas_desc)
+        .unwrap();
+    let point = submit(&device, lane, encoder.finish().unwrap(), 91_201);
+    block(device.wait_completion(&point)).unwrap();
+    let tlas_measured = ray.compacted_size(&tlas_ticket).unwrap().unwrap();
+    let mut encoder = device.encoder(lane).unwrap();
+    let tlas = ray.compact(&mut encoder, &tlas_ticket).unwrap();
+    let point = submit(&device, lane, encoder.finish().unwrap(), 91_202);
+    block(device.wait_completion(&point)).unwrap();
+    assert_eq!(native_allocation_bytes(&tlas), (tlas_measured, tlas_measured));
+
+    // The compact copy publishes the source TLAS's committed children only
+    // after its submission completes. Once every source handle and ticket is
+    // gone, that child must still be retained by the compacted TLAS itself.
+    let tlas_state = unsafe { tlas.native_ref() }.0.clone();
+    let weak_blas = Arc::downgrade(&unsafe { blas.native_ref() }.0);
+    drop((tlas_ticket, tlas_source, tlas_desc));
+    drop((blas_desc, blas));
+    let retained = weak_blas
+        .upgrade()
+        .expect("compacted TLAS released its committed BLAS child");
+    let committed = tlas_state.committed_blas.lock().unwrap();
+    assert_eq!(committed.len(), 1);
+    assert!(Arc::ptr_eq(&committed[0].0, &retained));
+}
+
 #[test]
 fn tlas_commits_only_executed_builds_and_retires_rebuilt_blas() {
     let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();

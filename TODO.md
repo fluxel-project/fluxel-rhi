@@ -960,17 +960,26 @@ build calls.
 
 ### DX12 acceleration size outputs and compaction
 
-**Acceptance:**
-Verify the native build-size output for BLAS and TLAS after a covering
-completion point. Compare it with the prebuild allocation bound and reject
-invalid offsets, capacity, or conflicting buffer roles.
-Verify compaction-enabled prebuild bounds and read back the compacted byte
-size for BLAS and TLAS. Compact into an exact-sized destination and verify
-traversal after dropping the source, including TLAS dependency retention.
-Reject unsubmitted or pending tickets and reject tickets invalidated by a
-rebuild between compact recording and submission.
-Repeat the size query while refitting a compaction-enabled build and verify
-that submission rejects a refit with mismatched original build flags.
+**Verified:** Caller-owned current and compacted size output for BLAS and
+TLAS is compared with prebuild bounds after completion. The fixture covers
+misaligned offsets, insufficient capacity, and conflicting buffer roles.
+The inline size record after an in-place refit returned zero on Radeon 780M.
+An explicit postbuild query after a native UAV barrier returns the required
+size for measured refits. TLAS compaction uses the measured allocation and
+preserves traversal and BLAS ownership after caller handles are dropped.
+An unsignaled queue gate distinguishes unsubmitted and pending tickets from
+completed ones. Compaction rejects revisions invalidated by a later rebuild
+or refit and updates require matching original build flags.
+
+**Deferred:** BLAS compact copy on DX12. On Radeon 780M driver
+`32.0.31056.16`, a new TLAS hits the original BLAS at the expected location
+and misses after consuming its compacted copy. The miss persists for both
+initial and refitted BLAS sources, even when the copy completes in its own
+submission before TLAS build. BLAS size output is still available and copy
+requests return `Unsupported` before native recording. Reopen after a
+driver or implementation change or new discriminating native evidence.
+Require both initial and refitted BLAS copies to match source traversal
+after source release and verify the measured destination size.
 
 ### DX12 acceleration structure clone
 

@@ -586,11 +586,15 @@ and queue waits. Resource-scoped acceleration transitions lower read-to-write,
 write-to-read, and write-to-write dependencies to native UAV barriers.
 Indexed BLAS refits use the immutable snapshot recorded at the first build.
 
-DXR compaction uses a private size output and readback. The ticket observes
-the fence for its submitted lane and carries the identity of the specific
-source build or refit. Submission rechecks that identity before issuing the
-compact copy. A compacted TLAS carries its source's BLAS owners and refit
-signature. Callers still specify barriers and queue ordering for traversal.
+DXR size output is available for initial builds and refits. A measured refit
+orders the native postbuild query after the update with a resource UAV barrier.
+Private compaction tickets observe the fence for their submitted lane and carry
+the identity of the source build or refit. DX12 admits compact copies of TLAS
+and rechecks the recorded revision at submission. A compacted TLAS retains its
+source's BLAS owners and refit signature. BLAS size measurements remain
+available. BLAS compact copies return a structured unsupported error pending
+successful traversal qualification. Callers supply barriers and queue ordering
+for subsequent traversal.
 
 ## Surface lifecycle
 

@@ -5,7 +5,7 @@ use super::*;
 const HIT: [u8; 4] = [255, 0, 0, 255];
 const MISS: [u8; 4] = [0, 255, 0, 255];
 pub(super) const AT_ORIGIN: [[u8; 4]; 6] = [HIT, MISS, MISS, MISS, MISS, HIT];
-const AT_MIDDLE: [[u8; 4]; 6] = [MISS, HIT, MISS, MISS, MISS, MISS];
+pub(super) const AT_MIDDLE: [[u8; 4]; 6] = [MISS, HIT, MISS, MISS, MISS, MISS];
 const AT_END: [[u8; 4]; 6] = [MISS, MISS, HIT, MISS, MISS, MISS];
 
 pub(super) const BUILD_READ: AccessScope = AccessScope {
@@ -26,7 +26,7 @@ pub(super) const TRACE: AccessScope = AccessScope {
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Geometry {
+pub(super) enum Geometry {
     Triangles,
     TransformedTriangles,
     Aabbs,
@@ -129,7 +129,7 @@ fn exercise(kind: Geometry) {
     }
 }
 
-fn geometry(
+pub(super) fn geometry(
     device: &Device<Dx12>,
     encoder: &mut CommandEncoder<Dx12>,
     x: f32,

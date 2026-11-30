@@ -1,4 +1,4 @@
-//! Native shared-fence gate used to hold a surface submission before release.
+//! Native shared-fence gate used to hold a queue submission before release.
 
 use fluxel_rhi_core::api::*;
 use fluxel_rhi_dx12::{Dx12, Dx12ExternalHandle};
@@ -32,11 +32,11 @@ impl Gate {
         let native = native_device(device);
         // SAFETY: the device remains alive and the returned fence is owned by this fixture.
         let fence = unsafe { native.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_SHARED) }
-            .expect("create shared surface-retirement fence");
+            .expect("create shared queue gate fence");
         // SAFETY: the fence is live and was allocated with shared-handle support.
         let fence_handle =
             unsafe { native.CreateSharedHandle(&fence, None, GENERIC_ALL.0, PCWSTR::null()) }
-                .expect("share surface-retirement fence");
+                .expect("share queue gate fence");
         let (resource, resource_handle) = shared_buffer(&native);
         let external = device.external().expect("DX12 external bridge");
         // SAFETY: this handle owns the 16-byte same-device shared resource created below.
@@ -50,7 +50,7 @@ impl Gate {
                 },
             )
         }
-        .expect("import surface-retirement dummy resource");
+        .expect("import queue gate dummy resource");
         // SAFETY: the handle transfers ownership and the fixture signals the same fence.
         let wait = unsafe {
             external.import_sync(Dx12ExternalHandle::Fence {
@@ -58,7 +58,7 @@ impl Gate {
                 value: 1,
             })
         }
-        .expect("import surface-retirement fence");
+        .expect("import queue gate fence");
         Self {
             fence,
             _resource: resource,
@@ -69,18 +69,18 @@ impl Gate {
         }
     }
 
-    /// Splits the encoder at a native Queue::Wait before use of the Surface image.
+    /// Splits the encoder at a native Queue::Wait before executing subsequent work.
     pub(super) fn record_wait(
         &mut self,
         device: &Device<Dx12>,
         encoder: &mut CommandEncoder<Dx12>,
     ) {
-        let wait = self.wait.take().expect("surface gate recorded once");
+        let wait = self.wait.take().expect("queue gate recorded once");
         device
             .external()
             .expect("DX12 external bridge")
             .acquire(encoder, &self.memory, wait)
-            .expect("record native surface-retirement wait");
+            .expect("record native queue gate wait");
         let (cancel, stop) = mpsc::channel();
         let fence = self.fence.clone();
         self.watchdog = Some((
@@ -102,11 +102,11 @@ impl Gate {
     pub(super) fn release(&mut self) {
         assert!(
             !self.stop_watchdog(),
-            "Surface work exceeded the fence watchdog"
+            "Queue work exceeded the fence watchdog"
         );
         if !std::mem::replace(&mut self.released, true) {
             // SAFETY: the cancelled watchdog left the signal for this thread.
-            unsafe { self.fence.Signal(1) }.expect("release surface-retirement gate");
+            unsafe { self.fence.Signal(1) }.expect("release queue gate");
         }
     }
 

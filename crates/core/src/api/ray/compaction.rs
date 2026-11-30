@@ -85,6 +85,7 @@ impl<B: AccelerationCompactionBackend> RayDomain<'_, B> {
     /// Allocates the exact measured size and records a compact copy. The
     /// returned structure is usable after the copy is ordered and visible.
     /// Pending tickets and tickets invalidated by a later build are rejected.
+    /// Backends can restrict eligible acceleration structure kinds.
     pub fn compact(
         &self,
         encoder: &mut CommandEncoder<B>,
