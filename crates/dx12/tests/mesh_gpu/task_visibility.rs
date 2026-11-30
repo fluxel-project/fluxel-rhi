@@ -4,6 +4,8 @@ use super::*;
 
 const TASK: &[u8] = include_bytes!("../assets/mesh_visibility/task.dxil");
 const MESH: &[u8] = include_bytes!("../assets/mesh_visibility/mesh.dxil");
+const MESH_INCOMPATIBLE_PAYLOAD: &[u8] =
+    include_bytes!("../assets/mesh_visibility/mesh_incompatible_payload.dxil");
 const PIXEL: &[u8] = include_bytes!("../assets/mesh/pixel.dxil");
 
 #[test]
@@ -300,6 +302,13 @@ fn task_and_mesh_dxil_obey_active_storage_binding_visibility() {
         .unwrap();
     let ticket = encoder.readback_buffer(&readback, 0..256).unwrap();
     let work = encoder.finish().unwrap();
+    // The recorded command list, not user-owned handles, must retain every native
+    // object required until the completion point retires this submission.
+    drop(group);
+    drop(pipeline);
+    drop(view);
+    drop(color);
+    drop(input);
     // SAFETY: this one-step submission consumes work recorded for its graphics lane.
     let plan = unsafe {
         SubmissionPlan::from_compiled(
@@ -335,4 +344,48 @@ fn task_and_mesh_dxil_obey_active_storage_binding_visibility() {
     let bytes = unsafe { block_on(device.read_after(ticket, point)).unwrap().bytes };
     assert_eq!(&bytes[0..4], &[255, 0, 0, 255]);
     println!("task and mesh visibility read back [255, 0, 0, 255]");
+}
+
+#[test]
+fn task_mesh_pipeline_rejects_incompatible_payload_layouts() {
+    let device = block_on(Dx12Instance::new().unwrap().open_default()).unwrap();
+    if !device.capabilities().mesh {
+        eprintln!("SKIP: mesh shader tier unavailable");
+        return;
+    }
+    let shader = |bytes, stage| {
+        block_on(device.shader(ShaderDesc {
+            label: None,
+            format: ShaderFormat::Dxil,
+            bytes: Arc::from(bytes),
+            entries: vec![ShaderEntryPoint {
+                name: "main".into(),
+                stage,
+                workgroup_size: None,
+            }],
+            required_features: vec![],
+        }))
+        .unwrap()
+    };
+    let task = shader(TASK, ShaderStage::Task);
+    let mesh_stage = shader(MESH_INCOMPATIBLE_PAYLOAD, ShaderStage::Mesh);
+    let fragment = shader(PIXEL, ShaderStage::Fragment);
+    let layout = device.create_pipeline_layout(&PipelineLayoutDesc {
+        label: None,
+        groups: &[],
+        push_constants: &[],
+    }).unwrap();
+    let descriptor = MeshPipelineDesc {
+        layout,
+        task: Some(PipelineStage { module: task, entry: "main".into(), constants: vec![] }),
+        mesh: PipelineStage { module: mesh_stage, entry: "main".into(), constants: vec![] },
+        fragment: Some(PipelineStage { module: fragment, entry: "main".into(), constants: vec![] }),
+        primitive: PrimitiveState { topology: PrimitiveTopology::TriangleList, strip_index_format: None, front_face: FrontFace::Ccw, cull_mode: CullMode::None, unclipped_depth: false, polygon_mode: PolygonMode::Fill, conservative: false },
+        targets: vec![Some(ColorTargetState { format: TextureFormat::Rgba8Unorm, blend: None, write_mask: 15 })],
+        depth_stencil: None,
+        multisample: MultisampleState { count: 1, mask: u64::from(u32::MAX), alpha_to_coverage_enabled: false },
+        cache: None,
+    };
+    let result = block_on(device.mesh().unwrap().create_pipeline(descriptor));
+    assert!(matches!(result, Err(Error::Shader(_))), "incompatible task/mesh payload was accepted");
 }

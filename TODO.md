@@ -616,27 +616,31 @@ shader model, topology, output counts, thread group size where encoded,
 and the payload size shared between task and mesh. Native PSO creation
 checks payload linkage and the combined output and payload budget.
 
-**Acceptance:** Verify line and triangle output on a supporting GPU and
-reject unsupported topologies and shader/PSO topology mismatches.
-Check shader declaration admission against the reported invocation, output,
-and combined task payload limits.
-Check the optional Mesh and Task workgroup declarations at exactly 128
-invocations and with zero, excessive or overflowing dimensions. DXIL without
-a declaration checks `numthreads` when the artifact provides it. Cover a
-task payload that changes visible mesh output, an incompatible payload,
-and pipeline ownership through completion.
+**Verified:** Radeon 780M readback distinguishes line and triangle coverage.
+Topology queries and pipeline admission reject point/strip output and
+shader/PSO topology mismatches. Mesh and Task tests exercise exactly 128
+invocations and reject zero, excessive, and overflowing declarations.
+Parser tests cover the embedded `numthreads`, output counts, and payload
+size boundaries. GPU readback covers task payload and pipeline retention
+through completion, including a pipeline at the 47 KiB combined budget.
+An incompatible payload pair fails pipeline admission. DXC rejects the
+48 KiB fixture before a native pipeline can be created.
 
 DX12 publishes the shader-written render target array index bound. Tier 1
 mesh devices report eight choices unless OPTIONS9 proves the full 2048
 layer range. A DXIL mesh artifact that can select index 8 or higher declares
-`SHADER_FEATURE_DX12_MESH_FULL_ARRAY_INDEX`. Verify rejection on devices
-without that fact and distinct writes to layers 7 and 8 where supported.
-The caller bounds shader indices to the actual view. Cover multiview separately.
+`SHADER_FEATURE_DX12_MESH_FULL_ARRAY_INDEX`. The Radeon 780M test verifies
+layer 7 output, layer 0 clear, and shader admission refusal for the full
+range. The caller bounds shader indices to the actual view.
 
-Verify the rasterizer-assigned primitive index in ordinary DX12 raster
-pipelines with WGSL, HLSL and DXIL fragment stages. Mesh pipelines reject
-that portable requirement. Reopen a portable mesh primitive ID only when a
-consumer defines the producer and consumer contract for a shader-written ID.
+WGSL, HLSL, and DXIL raster fragment tests read back distinct rasterizer
+primitive IDs from one draw. Mesh pipeline admission rejects that portable
+requirement.
+
+**Remaining evidence:** Run the layer 7/8 distinct-color readback on a device
+that reports the full OPTIONS9 range. Mesh multiview has a separate entry.
+A portable shader-written mesh primitive ID requires a consumer that defines
+its producer and consumer contract before reopening the design.
 
 ### DX12 forced early depth and stencil
 

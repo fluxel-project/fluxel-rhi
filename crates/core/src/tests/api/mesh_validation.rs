@@ -162,6 +162,41 @@ impl MeshOps<MeshMock> for MeshMockOps {
     }
 }
 
+impl ShaderBackend for MeshMock {
+    type DirectFuture<'a>
+        = std::future::Ready<Result<Arc<()>>>
+    where
+        Self: 'a;
+    type NagaFuture<'a>
+        = std::future::Ready<Result<Arc<()>>>
+    where
+        Self: 'a;
+
+    fn shader_route(_: &Arc<()>, _: &ShaderDesc) -> ShaderRoute {
+        ShaderRoute::Direct(ShaderTarget {
+            format: ShaderFormat::Dxil,
+            environment: String::new(),
+            abi_key: String::new(),
+        })
+    }
+
+    fn compile_direct<'a>(
+        _: &'a Arc<()>,
+        _: &'a ShaderDesc,
+        _: &'a ShaderTarget,
+    ) -> Self::DirectFuture<'a> {
+        std::future::ready(Ok(Arc::new(())))
+    }
+
+    fn compile_naga<'a>(
+        _: &'a Arc<()>,
+        _: &'a ShaderDesc,
+        _: &'a ShaderTarget,
+    ) -> Self::NagaFuture<'a> {
+        unreachable!()
+    }
+}
+
 fn mesh_device(multi: bool, count: bool) -> Device<MeshMock> {
     let id = DeviceId::allocate().unwrap();
     let caps = DeviceCapabilities {
@@ -295,4 +330,60 @@ fn mesh_indirect_zero_count_is_a_core_noop() {
     });
     MULTI_CALLS.with(|calls| assert_eq!(calls.get(), 0));
     COUNT_CALLS.with(|calls| assert_eq!(calls.get(), 0));
+}
+
+#[test]
+fn full_mesh_array_index_requires_dxil_mesh_and_the_published_full_range() {
+    let device = |layers| unsafe {
+        Device::<MeshMock>::from_native(
+            DeviceId::allocate().unwrap(),
+            Arc::new(()),
+            DeviceCapabilities {
+                mesh: true,
+                limits: DeviceLimits {
+                    mesh_shader_limits: Some(MeshShaderLimits {
+                        max_mesh_workgroup_invocations: 128,
+                        max_task_workgroup_invocations: 128,
+                        max_mesh_output_vertices: 256,
+                        max_mesh_output_primitives: 256,
+                        max_mesh_output_layers: layers,
+                        max_task_payload_bytes: 16 * 1024,
+                        max_mesh_output_bytes: 32 * 1024,
+                        max_task_payload_and_mesh_output_bytes: Some(47 * 1024),
+                    }),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+    };
+    let desc = |format, stage| ShaderDesc {
+        label: None,
+        format,
+        bytes: Arc::from([1]),
+        entries: vec![ShaderEntryPoint {
+            name: "main".into(),
+            stage,
+            workgroup_size: None,
+        }],
+        required_features: vec![SHADER_FEATURE_DX12_MESH_FULL_ARRAY_INDEX.into()],
+    };
+    let tier_one = device(8);
+    assert!(matches!(
+        tier_one.shader_route(&desc(ShaderFormat::Dxil, ShaderStage::Mesh)),
+        ShaderRoute::Unsupported
+    ));
+    let full_range = device(2048);
+    assert!(matches!(
+        full_range.shader_route(&desc(ShaderFormat::Hlsl(65), ShaderStage::Mesh)),
+        ShaderRoute::Unsupported
+    ));
+    assert!(matches!(
+        full_range.shader_route(&desc(ShaderFormat::Dxil, ShaderStage::Fragment)),
+        ShaderRoute::Unsupported
+    ));
+    assert!(matches!(
+        full_range.shader_route(&desc(ShaderFormat::Dxil, ShaderStage::Mesh)),
+        ShaderRoute::Direct(_)
+    ));
 }

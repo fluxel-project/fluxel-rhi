@@ -89,3 +89,7 @@ fn validate_threads(threads: [u32; 3], maximum: u32) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../tests/shader_naga/dxil_mesh.rs"]
+mod tests;
