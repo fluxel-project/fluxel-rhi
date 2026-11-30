@@ -1,7 +1,120 @@
 //! WGSL-to-HLSL lowering, binding mapping, and specialization regression cases.
 
-use fluxel_rhi_core::api::{ShaderDesc, ShaderEntryPoint, ShaderFormat, ShaderStage};
+use fluxel_rhi_core::api::{Error, ShaderDesc, ShaderEntryPoint, ShaderFormat, ShaderStage};
 use std::sync::Arc;
+
+fn wgsl_desc(source: &'static [u8], features: Vec<String>, stage: ShaderStage) -> ShaderDesc {
+    ShaderDesc {
+        label: None,
+        format: ShaderFormat::Wgsl,
+        bytes: Arc::from(source),
+        entries: vec![ShaderEntryPoint {
+            name: "main".into(),
+            stage,
+            workgroup_size: (stage == ShaderStage::Compute).then_some([1, 1, 1]),
+        }],
+        required_features: features,
+    }
+}
+
+#[test]
+fn subgroup_enable_directive_requires_the_declared_feature() {
+    let source = b"enable subgroups; @compute @workgroup_size(1) fn main(@builtin(subgroup_size) width: u32) { let ignored = width; }";
+    let enabled = wgsl_desc(source, vec!["subgroups".into()], ShaderStage::Compute);
+    super::validate_source(&enabled).unwrap();
+
+    let missing_feature = wgsl_desc(source, vec![], ShaderStage::Compute);
+    assert!(matches!(
+        super::validate_source(&missing_feature),
+        Err(Error::ShaderCompilation(_))
+    ));
+
+    // Retain the pre-existing route for callers which already declare the
+    // device feature but have not added the standard directive yet.
+    let implicit = wgsl_desc(
+        b"@compute @workgroup_size(1) fn main(@builtin(subgroup_size) width: u32) { let ignored = width; }",
+        vec!["subgroups".into()],
+        ShaderStage::Compute,
+    );
+    super::validate_source(&implicit).unwrap();
+}
+
+#[test]
+fn subgroup_identity_barrier_and_vertex_stage_are_rejected_before_dxc() {
+    let features = vec!["subgroups".into()];
+    for source in [
+        b"enable subgroups; @compute @workgroup_size(1) fn main(@builtin(subgroup_id) id: u32) { let ignored = id; }".as_slice(),
+        b"enable subgroups; @compute @workgroup_size(1) fn main(@builtin(num_subgroups) count: u32) { let ignored = count; }".as_slice(),
+    ] {
+        assert!(matches!(
+            super::validate_source(&wgsl_desc(source, features.clone(), ShaderStage::Compute)),
+            Err(Error::Unsupported("DX12 WGSL subgroup ID and count"))
+        ));
+    }
+    let barrier = wgsl_desc(
+        b"enable subgroups; @compute @workgroup_size(1) fn main() { subgroupBarrier(); }",
+        features.clone(),
+        ShaderStage::Compute,
+    );
+    assert!(matches!(
+        super::validate_source(&barrier),
+        Err(Error::ShaderCompilation(_))
+    ));
+    let vertex = wgsl_desc(
+        b"enable subgroups; @vertex fn main(@builtin(subgroup_size) width: u32) -> @builtin(position) vec4<f32> { return vec4<f32>(f32(width)); }",
+        features,
+        ShaderStage::Vertex,
+    );
+    assert!(matches!(
+        super::validate_source(&vertex),
+        Err(Error::ShaderCompilation(_))
+    ));
+}
+
+#[test]
+fn subgroup_shuffle_rejects_the_broadcast_first_lane_form() {
+    let unsupported = br#"
+enable subgroups;
+@group(0) @binding(0) var<storage, read_write> out: array<u32>;
+struct Input { @builtin(subgroup_invocation_id) lane: u32 }
+@compute @workgroup_size(32)
+fn main(input: Input, @builtin(local_invocation_index) local: u32) {
+    let lane = input.lane;
+    let first = subgroupBroadcastFirst(lane);
+    out[local] = subgroupShuffle(local, first);
+}
+"#;
+    let make = |source| wgsl_desc(source, vec!["subgroups".into()], ShaderStage::Compute);
+    assert_eq!(
+        super::validate_source(&make(unsupported)),
+        Err(Error::Unsupported(
+            "DX12 WGSL shuffle with broadcast-first lane index"
+        ))
+    );
+    let direct = br#"
+enable subgroups;
+@group(0) @binding(0) var<storage, read_write> out: array<u32>;
+@compute @workgroup_size(32)
+fn main(@builtin(subgroup_invocation_id) lane: u32, @builtin(local_invocation_index) local: u32) {
+    out[local] = subgroupShuffle(local, subgroupBroadcastFirst(lane));
+}
+"#;
+    assert_eq!(
+        super::validate_source(&make(direct)),
+        Err(Error::Unsupported(
+            "DX12 WGSL shuffle with broadcast-first lane index"
+        ))
+    );
+    let supported = br#"
+enable subgroups;
+@group(0) @binding(0) var<storage, read_write> out: array<u32>;
+@compute @workgroup_size(32)
+fn main(@builtin(subgroup_invocation_id) lane: u32, @builtin(local_invocation_index) local: u32) {
+    out[local] = subgroupShuffle(local, lane ^ 1u) + subgroupBroadcastFirst(lane);
+}
+"#;
+    super::validate_source(&make(supported)).unwrap();
+}
 
 #[test]
 fn compute_wgsl_compiles_with_mapped_raw_buffers() {

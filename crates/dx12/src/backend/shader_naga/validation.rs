@@ -181,7 +181,89 @@ pub(super) fn validate_entry(module: &naga::Module, entry: &naga::EntryPoint) ->
     {
         return Err(Error::Unsupported("DX12 WGSL subgroup ID and count"));
     }
+    // Radeon 780M driver 32.0.31056.16 can turn WaveReadLaneAt into a
+    // self-read when its index is WaveReadLaneFirst(WaveGetLaneIndex()).
+    // Refuse this direct WGSL form until there is a qualified native route.
+    if uses_entry_builtin(module, entry, &[naga::BuiltIn::SubgroupInvocationId])
+        && shuffles_broadcast_lane(
+            module,
+            &entry.function,
+            &entry.function.body,
+            &mut Vec::new(),
+        )
+    {
+        return Err(Error::Unsupported(
+            "DX12 WGSL shuffle with broadcast-first lane index",
+        ));
+    }
     Ok(())
+}
+
+fn shuffles_broadcast_lane(
+    module: &naga::Module,
+    function: &naga::Function,
+    block: &naga::Block,
+    broadcast_lanes: &mut Vec<naga::Handle<naga::Expression>>,
+) -> bool {
+    use naga::{GatherMode, Statement};
+    block.iter().any(|statement| match statement {
+        Statement::SubgroupGather {
+            mode: GatherMode::BroadcastFirst,
+            argument,
+            result,
+        } if is_subgroup_lane_input(module, function, *argument) => {
+            broadcast_lanes.push(*result);
+            false
+        }
+        Statement::SubgroupGather {
+            mode: GatherMode::Shuffle(index),
+            ..
+        } => broadcast_lanes.contains(index),
+        Statement::Block(block) => {
+            shuffles_broadcast_lane(module, function, block, broadcast_lanes)
+        }
+        Statement::If { accept, reject, .. } => {
+            shuffles_broadcast_lane(module, function, accept, broadcast_lanes)
+                || shuffles_broadcast_lane(module, function, reject, broadcast_lanes)
+        }
+        Statement::Switch { cases, .. } => cases
+            .iter()
+            .any(|case| shuffles_broadcast_lane(module, function, &case.body, broadcast_lanes)),
+        Statement::Loop {
+            body, continuing, ..
+        } => {
+            shuffles_broadcast_lane(module, function, body, broadcast_lanes)
+                || shuffles_broadcast_lane(module, function, continuing, broadcast_lanes)
+        }
+        _ => false,
+    })
+}
+
+fn is_subgroup_lane_input(
+    module: &naga::Module,
+    function: &naga::Function,
+    value: naga::Handle<naga::Expression>,
+) -> bool {
+    use naga::{Binding, BuiltIn, Expression, TypeInner};
+    let binding = match function.expressions[value] {
+        Expression::FunctionArgument(index) => &function.arguments[index as usize].binding,
+        Expression::AccessIndex { base, index } => {
+            let Expression::FunctionArgument(argument) = function.expressions[base] else {
+                return false;
+            };
+            let TypeInner::Struct { members, .. } =
+                &module.types[function.arguments[argument as usize].ty].inner
+            else {
+                return false;
+            };
+            &members[index as usize].binding
+        }
+        _ => return false,
+    };
+    matches!(
+        binding,
+        Some(Binding::BuiltIn(BuiltIn::SubgroupInvocationId))
+    )
 }
 
 fn uses_workgroup_subgroup_identity(

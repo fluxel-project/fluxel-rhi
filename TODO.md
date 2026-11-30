@@ -810,17 +810,28 @@ selection if a pre-SM 6.4 adapter is available.
 
 ### DX12 subgroup shader admission
 
-**Status:** DX12 admits the declared wave route from the device's Shader
-Model 6 and OPTIONS1 wave support. WGSL compute and fragment entries can
-use width, lane index, vote, ballot, arithmetic, shuffle and quad operations.
-WGSL subgroup ID, subgroup count and subgroup barrier require verification of
-an exact standardized-language and native mapping before they can be admitted.
+**Status:** DX12 admits the declared wave route using Shader Model 6 and
+OPTIONS1 wave support. `enable subgroups;` requires the declared device
+feature. `subgroup_compute_gpu`, `subgroup_fragment_gpu`, and
+`subgroup_size_gpu` verify the supported compute and fragment operations,
+including full and partial waves and fixed widths 32 and 64 on Radeon 780M.
+Compiler tests cover missing feature declarations, invalid stages, and
+unsupported builtins.
 
-**Acceptance:** Verify supported WGSL operations with compute and fragment
-readback, including partial waves and fixed-width compute variants where
-supported. Verify WGSL stage and unsupported builtin rejection. Reopen
-subgroup ID, count or barrier after an exact native or lowered mapping can
-be verified across different wave configurations.
+**Deferred:** WGSL subgroup ID, count, and barriers require a standardized
+language route and an exact native or lowered mapping. Verify identity,
+count, and memory ordering across different wave configurations before
+admitting these operations.
+
+**Driver limitation:** On Radeon 780M driver `32.0.31056.16`, a shuffle
+indexed by the broadcast-first invocation ID reads from the caller's lane
+even when the recorded source lane is zero. The equivalent native
+`WaveReadLaneAt(value, WaveReadLaneFirst(WaveGetLaneIndex()))` reproduces
+the failure. DX12 WGSL rejects the direct expression, including immutable
+aliases in the entry point. Native HLSL/DXIL retain their profile semantics.
+Reopen on a corrected driver or a proven lowering, with readback that
+compares dynamic and constant indices on full and partial waves. Qualify
+mutable aliases and helper calls before claiming broader coverage.
 
 ### DX12 pass-local timestamps
 
@@ -1393,11 +1404,9 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   reads the reflected size, while PSV0 register spans omit it. Reopen with
   a reliable source of byte minima for stripped DXIL and verify both valid
   stripped artifacts and undersized explicit layouts.
-- **R08, VERIFYING — WGSL subgroup identity, count, and barrier.** Keep only
-  operations with exact native wave semantics. Invocation index arithmetic and
-  collectives do not derive wave identity/count or memory ordering. Each new
-  operation needs a standardized language route, a matching DX12 operation,
-  and readback evidence.
+- **R08, DEFERRED — WGSL subgroup identity, count, and barrier.** See the
+  [subgroup shader admission record](#dx12-subgroup-shader-admission) for the
+  verified wave operations, exact mapping requirements, and driver limitation.
 - **R09, VERIFIED — WGSL F16 ABI in uniforms and immediates.** See the
   [native half-precision shader verification](#dx12-native-half-precision-shader-values)
   for the GPU checks, logical binding boundaries, and remaining device

@@ -801,9 +801,14 @@ write admission considers each face's operations and write mask.
 
 The `subgroups` shader requirement uses the device's Shader Model 6 wave
 support and its reported minimum and maximum wave widths. WGSL admits
-subgroup lane index, width, vote, ballot, arithmetic, shuffle, and quad
-operations in compute and fragment entries. WGSL subgroup ID, subgroup
-count, and subgroup barriers have no exact lowering on this route.
+`enable subgroups;` with the declared device feature. Compute and fragment
+entries support subgroup lane index, width, vote, ballot, arithmetic,
+shuffle, and quad operations. WGSL subgroup ID, subgroup count, and
+subgroup barriers have no exact lowering on this route. DX12 rejects a WGSL
+shuffle indexed directly by the broadcast-first subgroup invocation ID,
+including immutable aliases within the entry point. This prevents incorrect
+readback reproduced with the corresponding native wave intrinsics. See the
+[open driver limitation](../../TODO.md#dx12-subgroup-shader-admission).
 Native HLSL and DXIL follow the operation and stage rules of their profiles.
 The explicit fixed-size compute path additionally requires Shader Model 6.6.
 

@@ -185,7 +185,13 @@ pub(crate) fn validate_source(desc: &api::ShaderDesc) -> Result<()> {
     let source =
         std::str::from_utf8(&desc.bytes).map_err(|_| Error::Shader("WGSL is not UTF-8".into()))?;
     let standard_immediate = immediates::required(desc);
-    let module = diagnostics::parse_wgsl(source, standard_immediate)?;
+    let module = diagnostics::parse_wgsl(
+        source,
+        standard_immediate,
+        desc.required_features
+            .iter()
+            .any(|feature| feature == super::SUBGROUP_FEATURE),
+    )?;
     buffer_array::validate(&module, &desc.entries)?;
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
@@ -418,7 +424,13 @@ fn compile_inner(
     let source =
         std::str::from_utf8(&desc.bytes).map_err(|_| Error::Shader("WGSL is not UTF-8".into()))?;
     let standard_immediate = immediates::required(desc);
-    let original = diagnostics::parse_wgsl(source, standard_immediate)?;
+    let original = diagnostics::parse_wgsl(
+        source,
+        standard_immediate,
+        desc.required_features
+            .iter()
+            .any(|feature| feature == super::SUBGROUP_FEATURE),
+    )?;
     buffer_array::validate(&original, &desc.entries)?;
     let texture_atomic_route = match desc
         .required_features

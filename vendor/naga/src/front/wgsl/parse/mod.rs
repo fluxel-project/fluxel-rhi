@@ -1,5 +1,5 @@
 use alloc::{boxed::Box, vec::Vec};
-use directive::enable_extension::ImplementedEnableExtension;
+use directive::enable_extension::{ImplementedEnableExtension, UnimplementedEnableExtension};
 
 use crate::diagnostic_filter::{
     self, DiagnosticFilter, DiagnosticFilterMap, DiagnosticFilterNode, FilterableTriggeringRule,
@@ -285,6 +285,11 @@ pub struct Options {
     /// Maps standard immediate declarations to the internal push-constant space.
     /// The consumer must validate the standard store types and lower their layout.
     pub immediate_data: bool,
+    /// Accepts the standard `enable subgroups;` directive.
+    ///
+    /// Subgroup operations remain validated by consumer-selected Naga
+    /// capabilities. This option only admits the standard source directive.
+    pub subgroups: bool,
 }
 
 impl Options {
@@ -293,6 +298,7 @@ impl Options {
         Options {
             parse_doc_comments: false,
             immediate_data: false,
+            subgroups: false,
         }
     }
 }
@@ -3120,6 +3126,9 @@ impl Parser {
                             let kind = EnableExtension::from_ident(ident, span)?;
                             let extension = match kind {
                                 EnableExtension::Implemented(kind) => kind,
+                                EnableExtension::Unimplemented(
+                                    UnimplementedEnableExtension::Subgroups,
+                                ) if options.subgroups => return Ok(()),
                                 EnableExtension::Unimplemented(kind) => {
                                     return Err(Box::new(Error::EnableExtensionNotYetImplemented {
                                         kind,
