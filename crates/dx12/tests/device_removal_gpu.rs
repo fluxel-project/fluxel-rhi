@@ -156,5 +156,5 @@ fn native_removal_wakes_pending_completion_and_rejects_new_work() {
         }
     ));
     pipelines.assert_removed(&device);
-    descriptors.assert_removed(&device);
+    descriptors.assert_removed(&device, &mut cx);
 }

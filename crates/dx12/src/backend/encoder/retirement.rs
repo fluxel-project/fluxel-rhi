@@ -181,8 +181,14 @@ fn register_fence(
     value: u64,
     pageable: Option<ID3D12Pageable>,
 ) -> Result<()> {
+    #[cfg(not(all(test, feature = "hardware-tests")))]
+    let force_residency_setup = false;
+    // EnqueueMakeResident may finish before registration starts. Exercise the
+    // injected setup failures after native acceptance even on fast adapters.
+    #[cfg(all(test, feature = "hardware-tests"))]
+    let force_residency_setup = pageable.is_some() && test_support::registration_failure_is_armed();
     match completed(&fence, value) {
-        Some(true) => {
+        Some(true) if !force_residency_setup => {
             if pageable.is_none() {
                 retire(device);
             }
@@ -195,7 +201,7 @@ fn register_fence(
             quarantine(device, fence, value, None, pageable);
             return Err(Error::DeviceLost);
         }
-        Some(false) => {}
+        Some(_) => {}
     }
     // SAFETY: the event is newly created, nonsignaled, and owned until the
     // callback closes it or registration setup unwinds it.
@@ -272,3 +278,7 @@ fn register_fence(
 #[cfg(all(test, feature = "hardware-tests"))]
 #[path = "../../tests/backend/encoder/retirement.rs"]
 mod hardware_tests;
+
+#[cfg(all(test, feature = "hardware-tests"))]
+#[path = "../../tests/backend/encoder/residency_retirement_gpu.rs"]
+mod residency_tests;

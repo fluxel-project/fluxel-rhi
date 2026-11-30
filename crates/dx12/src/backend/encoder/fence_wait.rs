@@ -105,6 +105,13 @@ pub(crate) struct AbandonedFenceEvent {
     _pageable: Option<windows::Win32::Graphics::Direct3D12::ID3D12Pageable>,
 }
 
+#[cfg(all(test, feature = "hardware-tests"))]
+impl AbandonedFenceEvent {
+    pub(super) fn retains_pageable(&self) -> bool {
+        self._pageable.is_some()
+    }
+}
+
 // A HANDLE is an OS value; this type only transfers and closes it. It never
 // dereferences the handle from another thread.
 // SAFETY: the event HANDLE is transferred as an owned OS value. No thread

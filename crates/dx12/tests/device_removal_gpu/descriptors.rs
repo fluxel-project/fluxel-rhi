@@ -17,6 +17,7 @@ pub(super) struct DescriptorState {
     texture_heap: MemoryHeap<Dx12>,
     buffer_heap_desc: HeapDesc,
     texture_heap_desc: HeapDesc,
+    async_heap_residency_point: Option<CompletionPoint<Dx12>>,
     texture: Texture<Dx12>,
     texture_desc: TextureViewDesc,
     sampled_view: TextureView<Dx12>,
@@ -91,6 +92,15 @@ pub(super) fn prepare(device: &Device<Dx12>) -> DescriptorState {
     let texture_heap = memory.heap(&texture_heap_desc).unwrap();
     memory.heap_residency_support(&buffer_heap).unwrap();
     memory.heap_residency_support(&texture_heap).unwrap();
+    let async_heap_residency_point = if device.capabilities().async_heap_residency {
+        Some(
+            memory
+                .enqueue_heap_residency(&buffer_heap, ResidencyBudget::AllowOverBudget)
+                .unwrap(),
+        )
+    } else {
+        None
+    };
     memory
         .place_buffer(&buffer_heap, 0, &placed_buffer_desc)
         .unwrap();
@@ -213,6 +223,7 @@ pub(super) fn prepare(device: &Device<Dx12>) -> DescriptorState {
         texture_heap,
         buffer_heap_desc,
         texture_heap_desc,
+        async_heap_residency_point,
         texture,
         texture_desc,
         sampled_view,
@@ -227,7 +238,7 @@ pub(super) fn prepare(device: &Device<Dx12>) -> DescriptorState {
 }
 
 impl DescriptorState {
-    pub(super) fn assert_removed(&self, device: &Device<Dx12>) {
+    pub(super) fn assert_removed(&self, device: &Device<Dx12>, cx: &mut Context<'_>) {
         assert_device_lost!(device.create_buffer(&self.buffer_desc));
         assert_device_lost!(device.create_texture(&self.texture_allocation_desc));
         let memory = device.memory().expect("DX12 placed-memory capability");
@@ -243,6 +254,21 @@ impl DescriptorState {
         );
         assert_device_lost!(memory.heap_residency_support(&self.buffer_heap));
         assert_device_lost!(memory.make_heap_resident(&self.buffer_heap));
+        if let Some(point) = &self.async_heap_residency_point {
+            assert!(matches!(
+                device.completion_status(point),
+                Ok(CompletionState::Failed(Error::DeviceLost))
+            ));
+            let mut wait = std::pin::pin!(device.wait_completion(point));
+            assert!(matches!(
+                wait.as_mut().poll(cx),
+                Poll::Ready(Err(Error::DeviceLost))
+            ));
+            assert_device_lost!(
+                memory.enqueue_heap_residency(&self.buffer_heap, ResidencyBudget::AllowOverBudget)
+            );
+            println!("async heap residency point and new enqueue rejected after removal");
+        }
         // SAFETY: this fixture never submits work that touches either heap.
         assert_device_lost!(unsafe { memory.evict_heap(&self.texture_heap) });
         if let Some(sparse_state) = &self.sparse {

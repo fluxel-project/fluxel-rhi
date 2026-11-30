@@ -47,6 +47,11 @@ pub(super) fn inject_failure(stage: FailureStage) {
 }
 
 #[cfg(feature = "hardware-tests")]
+pub(super) fn registration_failure_is_armed() -> bool {
+    FAILURE_STAGE.with(|slot| slot.get().is_some())
+}
+
+#[cfg(feature = "hardware-tests")]
 pub(super) fn inject_direct_signal_failure_after(signals: u8) {
     DIRECT_SIGNAL_COUNTDOWN.with(|slot| slot.set(Some(signals)));
 }

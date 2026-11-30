@@ -268,11 +268,15 @@ and can verify the selected native queue, mapping completion and per-lane
 partial-submission retention. Compute consumption of a completed direct-lane
 mapping is covered separately.
 
-For asynchronous residency, cover both budget modes, independent completion
-for two enqueues, receipt and wait cancellation, registration failure after
-native acceptance, and device loss. Verify that only native residency fence
-completion admits subsequent host-gated work and that neither queue's
-submission completion advances due to residency.
+**Verified asynchronous residency:** Both budget modes restore placed-buffer
+and sparse contents before host-gated readback. Concurrent residency enqueues
+complete while independent Direct and Compute checkpoints remain pending.
+Each native enqueue uses a distinct private fence. Event, wait, and fence
+registration failure after native acceptance preserves the receipt's completion
+facts. A controlled pending fence verifies pageable quarantine and recovery,
+including dropped waits and receipts. Native device removal fails an accepted
+point and rejects a fresh enqueue.
+
 Cover explicit residency waits on direct and compute, including queue use
 before a host wait, the same point on both lanes, and a direct-lane wait
 followed by sparse mapping. Verify order on both sides of the encoder

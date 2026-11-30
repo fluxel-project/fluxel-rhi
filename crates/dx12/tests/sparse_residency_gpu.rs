@@ -77,9 +77,25 @@ fn texture(rt: bool) -> TextureDesc {
 
 #[test]
 fn sparse_allocation_sync_residency_restores_without_rebinding() {
+    run_sparse_residency([None; 2]);
+}
+
+#[test]
+fn sparse_allocation_async_residency_restores_without_rebinding() {
+    run_sparse_residency([
+        Some(ResidencyBudget::AllowOverBudget),
+        Some(ResidencyBudget::DenyOverBudget),
+    ]);
+}
+
+fn run_sparse_residency(budgets: [Option<ResidencyBudget>; 2]) {
     let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
     if !device.capabilities().sparse_allocation_residency {
         eprintln!("SKIP: sparse allocation residency unavailable");
+        return;
+    }
+    if budgets.iter().any(Option::is_some) && !device.capabilities().async_heap_residency {
+        eprintln!("SKIP: asynchronous sparse allocation residency unavailable");
         return;
     }
     let lane = device
@@ -95,11 +111,23 @@ fn sparse_allocation_sync_residency_restores_without_rebinding() {
         .find(|lane| lane.class == LaneClass::Compute)
         .expect("DX12 publishes a compute lane alongside graphics")
         .id;
-    for (ordinal, rt, color) in [
+    for ((ordinal, rt, color), budget) in [
         (876100, false, [17, 41, 83, 255]),
         (876110, true, [193, 71, 29, 255]),
-    ] {
-        run_case(&device, &sparse, lane, compute_lane, ordinal, rt, color);
+    ]
+    .into_iter()
+    .zip(budgets)
+    {
+        run_case(
+            &device,
+            &sparse,
+            lane,
+            compute_lane,
+            ordinal,
+            rt,
+            color,
+            budget,
+        );
     }
 }
 
@@ -111,6 +139,7 @@ fn run_case(
     ordinal: u64,
     rt: bool,
     color: [u8; 4],
+    budget: Option<ResidencyBudget>,
 ) {
     let desc = texture(rt);
     let texture = sparse.texture(&desc).unwrap();
@@ -217,7 +246,15 @@ fn run_case(
     block(device.wait_completion(&point)).unwrap();
     // SAFETY: `point` covers all prior tile uses and no work is submitted until restored.
     unsafe { sparse.evict_allocation(&allocation).unwrap() };
-    sparse.make_allocation_resident(&allocation).unwrap();
+    if let Some(budget) = budget {
+        let point = sparse
+            .enqueue_allocation_residency(&allocation, budget)
+            .unwrap();
+        block(device.wait_completion(&point)).unwrap();
+        println!("sparse asynchronous restore completed with {budget:?}");
+    } else {
+        sparse.make_allocation_resident(&allocation).unwrap();
+    }
     let consumer_lane = if rt { lane } else { compute_lane };
     let (work, ticket) = read_existing(device, consumer_lane, &texture, ImageLayout::Common);
     let point = submit(
