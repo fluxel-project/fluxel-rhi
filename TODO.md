@@ -894,16 +894,17 @@ mesh multiview route follows the separate N04 boundary below.
 
 ### DX12 shader view index
 
-**Status:** WGSL vertex and fragment entries can read the signed view
-index through the native Shader Model 6.1 unsigned view ID. Native
-HLSL and DXIL declarations share device admission.
+**Verified:** `multiview_mask_gpu` verifies signed WGSL view index using a
+scalar vertex input and a fragment input struct. A four-view pipeline
+selects low and sparse masks on an attachment view covering physical
+layers 2 through 5. Per-layer readback verifies view ordinals relative to
+the attachment view, preserves inactive layers, and checks primary
+viewport and scissor restoration after a bundle. Shader creation also
+rejects WGSL using the builtin without the declared feature.
 
-**Acceptance:** Read view-dependent output from nonzero attachment
-layers with both vertex and fragment view-index inputs. Cover scalar
-and struct input declarations, sparse masks, and incapable devices.
-Reuse a four-view pipeline with masks selecting only the low ordinals
-and nonadjacent views. Cover bundles and shared viewport and scissor
-restoration.
+**Remaining device evidence:** Run the shader-route and creation rejection
+case on an adapter without shader view index. Native HLSL and DXIL
+declarations share device admission with the WGSL requirement.
 
 ### DX12 mesh multiview
 

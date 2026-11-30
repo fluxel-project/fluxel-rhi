@@ -8,6 +8,9 @@ use std::sync::Arc;
 mod support;
 use support::block as block_on;
 
+#[path = "multiview_mask_gpu/view_index.rs"]
+mod view_index;
+
 #[test]
 fn primary_four_view_sparse_mask() {
     run(false, 10);
