@@ -296,7 +296,10 @@ texture subresources directly.
 A 3D color attachment slice selects one W coordinate in a single mip.
 The RTV carries that coordinate while resource transitions and attachment
 alias checks still address the full mip. Pass clears, including integer
-load and rectangular clears, use the selected RTV. Render-pass MSAA resolves
+load and rectangular clears, use the selected RTV. Native RTV and DSV load
+clears omit rectangles when the render area covers the complete attachment
+view. This also initializes fresh native attachment backing. Partial load
+clears retain the caller's area and preserve texels outside it. Render-pass MSAA resolves
 use matching typed 2D views and write only the render-area rectangle.
 Typeless allocations are admitted through compatible typed views.
 

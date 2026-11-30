@@ -132,16 +132,8 @@ fn resolve_array(partial: bool) {
             ImageLayout::ColorAttachment,
         )])
         .unwrap();
-    // Initialize each complete MSAA subresource before issuing a rect clear.
-    encoder
-        .clear_texture(
-            &source,
-            0..1,
-            0..2,
-            TextureClearValue::Color(ClearColor::Float([0.0; 4])),
-        )
-        .unwrap();
-    // Distinct source markers prove both the source offset and layer mapping.
+    // The first full load clear establishes each previously unused layer.
+    // The partial load clear places a marker and preserves the rest of it.
     for (layer, marker) in [[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]]
         .into_iter()
         .enumerate()
@@ -159,45 +151,47 @@ fn resolve_array(partial: bool) {
                 },
             )
             .unwrap();
-        let colors = [Some(ColorAttachment {
-            view: AttachmentView::Texture(&view),
-            resolve_target: None,
-            load: LoadOp::Load,
-            store: StoreOp::Store,
-        })];
-        let mut pass = encoder
-            .begin_raster(&RasterPassDesc {
-                label: None,
-                colors: &colors,
-                depth_stencil: None,
-                render_area: Rect {
+        for (render_area, color) in [
+            (
+                Rect {
                     x: 0,
                     y: 0,
                     width: 8,
                     height: 8,
                 },
-                multiview_mask: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                secondary_inheritance: None,
-            })
-            .unwrap();
-        pass.clear_rect(
-            Rect {
-                x: 3,
-                y: 2,
-                width: 2,
-                height: 1,
-            },
-            &[ColorAttachmentClear {
-                attachment: 0,
-                value: ClearColor::Float(marker),
-            }],
-            None,
-            None,
-        )
-        .unwrap();
-        pass.finish().unwrap();
+                [0.0; 4],
+            ),
+            (
+                Rect {
+                    x: 3,
+                    y: 2,
+                    width: 2,
+                    height: 1,
+                },
+                marker,
+            ),
+        ] {
+            let colors = [Some(ColorAttachment {
+                view: AttachmentView::Texture(&view),
+                resolve_target: None,
+                load: LoadOp::Clear(ClearColor::Float(color)),
+                store: StoreOp::Store,
+            })];
+            encoder
+                .begin_raster(&RasterPassDesc {
+                    label: None,
+                    colors: &colors,
+                    depth_stencil: None,
+                    render_area,
+                    multiview_mask: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    secondary_inheritance: None,
+                })
+                .unwrap()
+                .finish()
+                .unwrap();
+        }
     }
     encoder
         .transition_resources(&[

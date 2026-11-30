@@ -416,6 +416,7 @@ pub(super) fn begin(
         {
             return Err(Error::InvalidRange);
         }
+        pass_extent = Some(extent);
         for layer in n.0.desc.layers.clone() {
             let subresource = n.0.desc.mips.start + layer * n.0.texture.desc.mip_levels;
             if !used.insert((n.0.texture.resource.as_raw() as usize, subresource)) {
@@ -518,11 +519,15 @@ pub(super) fn begin(
         right: desc.render_area.x.saturating_add(desc.render_area.width) as i32,
         bottom: desc.render_area.y.saturating_add(desc.render_area.height) as i32,
     };
+    let full_area =
+        rect.left == 0 && rect.top == 0 && pass_extent == Some((u64::from(right), bottom));
+    // A native clear with no rectangles initializes the complete subresource
+    // selected by each RTV or DSV, including previously unused placed backing.
+    // A partial render area must preserve texels outside the rectangle.
+    let clear_rectangles = (!full_area).then_some(std::slice::from_ref(&rect));
     // A pass resolve writes the same rectangle that the pass renders to.
     // Acquire the partial-resolve interface before recording any commands.
-    let partial_resolve = if targets.iter().any(|target| target.resolve.is_some())
-        && pass_extent != Some((u64::from(desc.render_area.width), desc.render_area.height))
-    {
+    let partial_resolve = if targets.iter().any(|target| target.resolve.is_some()) && !full_area {
         let list = encoder
             .list
             .cast::<ID3D12GraphicsCommandList1>()
@@ -613,7 +618,7 @@ pub(super) fn begin(
         for (handle, color) in clears {
             encoder
                 .list
-                .ClearRenderTargetView(handle, &color, Some(&[rect]));
+                .ClearRenderTargetView(handle, &color, clear_rectangles);
         }
         for &handle in &depth_clear_handles {
             if let Some(value) = depth_clear {
@@ -622,7 +627,7 @@ pub(super) fn begin(
                     D3D12_CLEAR_FLAG_DEPTH,
                     value,
                     0,
-                    Some(&[rect]),
+                    clear_rectangles,
                 );
             }
             if let Some(value) = stencil_clear {
@@ -631,7 +636,7 @@ pub(super) fn begin(
                     D3D12_CLEAR_FLAG_STENCIL,
                     0.0,
                     value,
-                    Some(&[rect]),
+                    clear_rectangles,
                 );
             }
         }

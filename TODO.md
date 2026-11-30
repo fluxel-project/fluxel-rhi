@@ -287,13 +287,12 @@ target offsets and array layer identity. The Radeon 780M admits a 4× RGBA8Uint
 render target without the native resolve bit. Standalone resolve and pass
 creation with an RGBA8Uint resolve target reject that format.
 
-**Open: first-use raster load clears.** A full-area load clear on a fresh
-DX12 MSAA array attachment can lower to `ClearRenderTargetView` with a
-rectangle. A subsequent rect clear triggers D3D12 initialization error 1422
-even though the resolve readback matches. The resolve fixture initializes
-each complete source subresource with `clear_texture` first. Fix full-area
-load-clear lowering and verify first use on a fresh allocation with the
-debug layer, including distinct array slices and partial-area preservation.
+**First-use raster load clears:** A complete RTV or DSV load clear records
+a whole-view native clear. This initializes fresh DX12 attachment backing.
+`resolve_gpu` verifies first-use MSAA array slices and later partial load
+clears through the resolve readback. `depth_array_cpu_gpu` verifies the same
+full and partial sequence in a fresh depth-only pass. Both retain texels
+outside the second pass's area and run with the native debug layer.
 
 **Texture copy evidence:** `copy_texture_admission_gpu` compares support and
 recording on fresh encoders for missing usage, invalid format, aspect, sample
