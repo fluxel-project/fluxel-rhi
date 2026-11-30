@@ -513,6 +513,9 @@ Fixed-count indirect draws in a bundle reuse the single-operation `DRAW` or
 `DRAW_INDEXED` signature from primary recording. The argument buffer also
 retains its device's signature cache. The calling plan transitions that buffer
 to `INDIRECT_READ` before executing the bundle.
+Bundle indirect recording uses a CPU-specified count and a null GPU count
+buffer. A WGSL pipeline that needs root-constant index adjustment uses the
+primary indirect route. A zero fixed count records no indirect work.
 Bundle draws inherit the primary blend constant and stencil references until
 the secondary work sets them. After the bundle, the primary encoder restores
 its saved values, including defaults. Independent front and back references

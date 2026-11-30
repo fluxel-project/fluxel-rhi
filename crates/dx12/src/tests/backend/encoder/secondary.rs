@@ -78,3 +78,16 @@ fn secondary_inheritance_must_match_the_real_depth_attachment() {
         Err(Error::InvalidState)
     ));
 }
+
+#[test]
+fn secondary_indirect_rejects_the_legacy_vertex_index_root_argument() {
+    for (indexed, format) in [(false, None), (true, Some(api::IndexFormat::Uint16))] {
+        validate_indirect_pipeline(indexed, format, None, false).unwrap();
+        assert!(matches!(
+            validate_indirect_pipeline(indexed, format, None, true),
+            Err(Error::Unsupported(
+                "secondary indirect vertex index adjustment"
+            ))
+        ));
+    }
+}

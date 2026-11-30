@@ -560,22 +560,12 @@ pub(crate) fn multi_draw(
     if count == 0 {
         return Ok(());
     }
-    if indexed
-        && (encoder.index_format.is_none()
-            || !super::raster::index_format_matches(
-                pipeline.0.strip_index_format,
-                encoder.index_format,
-            ))
-    {
-        return Err(Error::InvalidState);
-    }
-    if pipeline.0.vertex_index_root.is_some() {
-        // The legacy adjustment needs a root argument in addition to DRAW.
-        // A bundle's signature can contain only the draw operation.
-        return Err(Error::Unsupported(
-            "secondary indirect vertex index adjustment",
-        ));
-    }
+    validate_indirect_pipeline(
+        indexed,
+        encoder.index_format,
+        pipeline.0.strip_index_format,
+        pipeline.0.vertex_index_root.is_some(),
+    )?;
     let signature = super::indirect::signature(args, indexed, stride)?;
     // SAFETY: the bundle has a compatible pipeline and uses a single-operation
     // signature with no count buffer. Retaining args also retains the signature
@@ -592,5 +582,27 @@ pub(crate) fn multi_draw(
     }
     encoder.buffers.push(args.clone());
     encoder.has_draw = true;
+    Ok(())
+}
+
+fn validate_indirect_pipeline(
+    indexed: bool,
+    bound_format: Option<api::IndexFormat>,
+    strip_format: Option<api::IndexFormat>,
+    needs_vertex_index_root: bool,
+) -> Result<(), Error> {
+    if indexed
+        && (bound_format.is_none()
+            || !super::raster::index_format_matches(strip_format, bound_format))
+    {
+        return Err(Error::InvalidState);
+    }
+    // The legacy adjustment needs a root argument in addition to DRAW.
+    // A bundle's signature can contain only the draw operation.
+    if needs_vertex_index_root {
+        return Err(Error::Unsupported(
+            "secondary indirect vertex index adjustment",
+        ));
+    }
     Ok(())
 }

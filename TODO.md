@@ -576,10 +576,16 @@ execution path. Revisit legacy WGSL only with native index semantics or a
 documented lowering that fits a single-operation signature. Primary indirect
 recording remains available for both cases.
 
-**Acceptance:** Read back single and padded fixed-count records, indexed and
-non-indexed, across repeated execution after dropping the argument handle.
-Check wrong-device, usage, alignment, range, index format, zero count, and the
-legacy pipeline rejection. Verify the primary pass state after bundle replay.
+**Evidence boundary:** The legacy index-adjustment refusal is unit-tested.
+The enumerated hardware and software adapters took the native WGSL index
+route. Re-run the opened-device admission test on an adapter that takes the
+adjustment route to verify the refusal through the public encoder.
+
+**Verified:** GPU readback distinguishes single, padded fixed-count, and
+zero-count records on both indexed and non-indexed routes. It counts two
+bundle replays after the argument handle is dropped and verifies restoration
+of the primary vertex buffer and scissor. Public admission tests cover device
+ownership, usage, alignment, range, and index format.
 
 ### DX12 secondary-source alpha blending
 
