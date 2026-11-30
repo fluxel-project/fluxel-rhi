@@ -632,13 +632,15 @@ selected stage's accessible DWORDs, including explicit gaps and matrix
 stride. At shader creation, reject
 direct arrays and structures containing an array at any nesting depth.
 
-**Acceptance:** Verify byte-exact readback for adjacent and padded members,
-partial writes, stages with different ranges, and rejection of missing
-coverage and reserved register overlaps. For the standard route, cover legal
-matrices and array-free nested structures, plus negative cases for a direct
-fixed-size array, an array member, and an array in a nested member. Evaluate
-array lowering separately for native HLSL/DXIL or compatibility push constants
-only where the root-constant ABI preserves offsets and indexing.
+**Verified:** `wgsl_immediate_gpu` reads back a matrix element, padded nested
+members, and the outer tail after partial DWORD updates on a Radeon 780M.
+It also checks shader creation errors for all three array placements and
+pipeline rejection when the compute immediate range is too short.
+
+**Remaining acceptance:** Cover per-stage ranges, root-signature budget, and
+reserved register overlaps. Evaluate array lowering separately for native
+HLSL/DXIL or compatibility push constants when the root-constant ABI preserves
+offsets and indexing.
 
 ### DX12 WGSL composite pointer access
 
