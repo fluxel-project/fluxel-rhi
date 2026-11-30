@@ -143,12 +143,13 @@ declarations including omitted metadata. The topology, attachment and
 primitive-index fixtures cover line and triangle output, attachment admission
 and refusal of a fragment that requires the rasterizer primitive index.
 
-**Compute pipeline support:** Compare the descriptor query and creation for a
-known compute entry, missing or non-compute entries, foreign shader, layout or
-cache objects, invalid declared workgroup sizes, and required subgroup sizes.
-Exercise native register overlap and DXIL specialization rejection. Verify that
-the query uses existing shader metadata and leaves specialization, compilation,
-and cache or PSO creation to the full pipeline path.
+**Verified compute pipeline support:** `compute_pipeline_admission_gpu`
+compares query and creation for device provenance, entry selection, workgroup
+declarations, required subgroup sizes, native HLSL/DXIL register overlap and
+immutable DXIL specialization and subgroup metadata. Queries leave the
+serialized cache unchanged for both valid and mistyped WGSL overrides.
+Creation rejects the mistyped override and leaves its cache unchanged.
+Creating the valid variant populates the native PSO cache.
 
 **Index buffer views:** Verify that DX12 support, direct recording and
 bundles agree on INDEX usage, element alignment, byte range, and the native
