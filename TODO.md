@@ -1451,11 +1451,15 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   adapters, a stale factory after an actual topology change, and native
   feature-level refusal on an adapter that rejects level 11_0. Record exact
   probe hints and the subsequent live Surface configuration result.
-- **R02, VERIFYING — error correlation and terminal device loss.** Verify
-  DX12 failure reports identify the plan, operation, step and lane where
-  applicable, payloads already handed off, and exact checkpoints for the
-  successfully signaled lane prefixes. Cover an unsealed suffix and a
-  retirement registration failure after valid signals.
+- **R02, VERIFIED — error correlation and terminal device loss.** Radeon
+  780M tests verify the original plan and absolute step across resumed
+  submissions, the failed operation and lane where applicable, and the
+  payloads issued by the current call. Injected failures after valid Direct
+  and Compute signals preserve their native fence checkpoints and exact
+  readback. A later unsealed suffix quarantines its Compute and sparse owners
+  and fails its readback while the covered Direct checkpoint stays observable.
+  Native device removal wakes pending waits with terminal `DeviceLost` and
+  returns an unissued plan with its original step for diagnosis.
   Automatic renderer reconstruction is `OUT_OF_SCOPE`: Renderer and Host own
   graph rebuild, window lifecycle, and policy after a terminal device loss.
 - **R03, VERIFYING — shared stop-admission and drain.** Verify that device

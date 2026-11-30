@@ -246,6 +246,8 @@ fn post_native_one_shot_wait_is_indeterminate_without_a_retry_tail() {
         panic!("an installed one-shot wait cannot return retryable work");
     };
     assert!(matches!(error, Error::Backend(message) if message.contains("Queue::Wait")));
+    assert_eq!(uncertain.device, device.id());
+    assert_eq!(uncertain.native.plan, step.plan);
     assert_eq!(
         uncertain.native.operation,
         Dx12SubmissionOperation::QueueWait

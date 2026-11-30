@@ -254,11 +254,14 @@ fn late_handoff_child() -> bool {
         panic!("late handoff must be indeterminate");
     };
     assert!(matches!(error, Error::Backend(message) if message.contains("late direct")));
+    assert_eq!(uncertain.device, device.id());
+    assert_eq!(uncertain.native.plan, plan.id());
     assert_eq!(
         uncertain.native.operation,
         Dx12SubmissionOperation::QueueSignal
     );
     assert_eq!(uncertain.native.lane, direct);
+    assert_eq!(uncertain.native.step, None);
     assert_eq!(
         uncertain.native.issued_steps,
         vec![plan.step(0), plan.step(1), plan.step(2)]
@@ -269,6 +272,7 @@ fn late_handoff_child() -> bool {
         vec![(direct, plan.step(0))]
     );
     let direct_checkpoint = uncertain.native.checkpoints[0].point.clone();
+    assert_eq!(direct_checkpoint.device(), device.id());
     assert!(matches!(
         device.readback_status(&direct_ticket),
         Ok(CompletionState::Pending)
@@ -281,6 +285,10 @@ fn late_handoff_child() -> bool {
     drop(compute_buffer);
 
     let native = unsafe { device.native_ref() };
+    // SAFETY: inspect the checkpoint's native provenance on its owning device.
+    let direct_proof = unsafe { direct_checkpoint.native_ref() };
+    assert_eq!(direct_proof.fence, native.0.fence);
+    assert_eq!(direct_proof.value, 1);
     assert_eq!(native.0.in_flight.lock().unwrap().len(), 1);
     assert_eq!(native.0.multi_queue.in_flight.lock().unwrap().len(), 1);
     assert_eq!(native.0.sparse_in_flight.lock().unwrap().len(), 1);
@@ -385,6 +393,8 @@ fn sparse_only_child() -> bool {
         panic!("terminal sparse signal failure must be indeterminate");
     };
     assert!(matches!(error, Error::Backend(message) if message.contains("late direct")));
+    assert_eq!(uncertain.device, device.id());
+    assert_eq!(uncertain.native.plan, step.plan);
     assert_eq!(
         uncertain.native.operation,
         Dx12SubmissionOperation::QueueSignal

@@ -12,17 +12,19 @@ pub enum Dx12SubmissionOperation {
     RetirementRegistration,
 }
 
-/// Facts observed during a failed execution of a deferred plan.
+/// Facts observed during the submission call that returned the failure.
 pub struct Dx12SubmissionFailure {
+    /// Full plan identity, including when the failing call resumed a suffix.
     pub plan: api::PlanId,
     pub operation: Dx12SubmissionOperation,
     /// The individual step affected, when the failed operation was step-local.
     pub step: Option<api::StepId>,
     pub lane: LaneId,
-    /// Step payloads that crossed native handoff before the reported failure.
+    /// Steps confirmed issued by this call. The affected step may have an
+    /// uncertain handoff and be absent from this list.
     pub issued_steps: Vec<api::StepId>,
-    /// Successful fence signals proved these lane prefixes. The points still
-    /// need to be observed before the covered GPU work can be retired.
+    /// Fence signals successfully issued by this call prove these lane
+    /// frontiers. Observe the points before retiring the covered GPU work.
     pub checkpoints: Vec<api::Checkpoint<Dx12>>,
 }
 

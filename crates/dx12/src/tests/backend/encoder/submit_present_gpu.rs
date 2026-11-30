@@ -216,6 +216,7 @@ fn present_handoff_failure_is_indeterminate_after_native_present() {
     let command_step = plan.step(0);
     let command_lane = plan.steps()[0].lane;
     let present_step = plan.step(1);
+    let present_lane = plan.steps()[1].lane;
     let _failure =
         super::super::inject_post_native_handoff(super::super::PostNativeHandoff::Present);
 
@@ -230,12 +231,16 @@ fn present_handoff_failure_is_indeterminate_after_native_present() {
         panic!("post-Present injected failure must be indeterminate")
     };
     assert!(matches!(error, Error::Backend(message) if message.contains("Present")));
+    assert_eq!(uncertain.device, device.id());
+    assert_eq!(uncertain.native.plan, present_step.plan);
     assert_eq!(
         uncertain.native.operation,
         super::super::Dx12SubmissionOperation::Present
     );
     assert_eq!(uncertain.native.step, Some(present_step));
+    assert_eq!(uncertain.native.lane, present_lane);
     assert_eq!(uncertain.native.issued_steps, vec![command_step]);
+    assert_eq!(uncertain.native.checkpoints.len(), 1);
     let checkpoint = uncertain
         .native
         .checkpoints
@@ -243,6 +248,7 @@ fn present_handoff_failure_is_indeterminate_after_native_present() {
         .expect("requested command checkpoint")
         .point
         .clone();
+    assert_eq!(checkpoint.device(), device.id());
     assert_eq!(
         uncertain.native.checkpoints[0].covers.lane_frontiers,
         vec![(command_lane, command_step)]

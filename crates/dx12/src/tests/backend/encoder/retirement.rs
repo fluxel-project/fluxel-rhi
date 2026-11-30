@@ -15,6 +15,9 @@ use support::block;
 
 mod retirement_late_handoff;
 
+#[path = "retirement_failure_diagnostics_gpu.rs"]
+mod failure_diagnostics_tests;
+
 /// Releases the private native gate even while an assertion unwinds, so a
 /// failed retention assertion cannot strand either queue in this process.
 struct GateRelease {
@@ -375,8 +378,33 @@ fn direct_registration_failure_does_not_block_compute_retirement() {
             completion: CompletionRequest::None,
         })
     };
-    assert!(matches!(outcome, SubmitOutcome::Indeterminate { .. }));
-    drop(outcome);
+    let SubmitOutcome::Indeterminate { error, uncertain } = outcome else {
+        panic!("both signals were issued before Direct registration failed");
+    };
+    assert!(matches!(error, Error::Backend(message) if message.contains("CreateEventW")));
+    assert_eq!(uncertain.device, device.id());
+    assert_eq!(uncertain.native.plan, plan.id());
+    assert_eq!(
+        uncertain.native.operation,
+        crate::Dx12SubmissionOperation::RetirementRegistration
+    );
+    assert_eq!(uncertain.native.step, None);
+    assert_eq!(uncertain.native.lane, direct);
+    assert_eq!(uncertain.native.issued_steps, [plan.step(0), plan.step(1)]);
+    assert_eq!(uncertain.native.checkpoints.len(), 2);
+    let proofs = &uncertain.native.checkpoints;
+    for (lane, step) in [(direct, plan.step(0)), (compute, plan.step(1))] {
+        let checkpoint = proofs
+            .iter()
+            .find(|checkpoint| checkpoint.covers.lane_frontiers == [(lane, step)])
+            .expect("exact signaled frontier for each issued lane");
+        assert_eq!(checkpoint.point.device(), device.id());
+        assert!(matches!(
+            device.completion_status(&checkpoint.point),
+            Ok(CompletionState::Pending)
+        ));
+    }
+    drop(uncertain);
     drop(direct_buffer);
     drop(compute_buffer);
 

@@ -6,7 +6,7 @@ use fluxel_rhi_core::api::*;
 use std::{
     env,
     process::Command,
-    sync::Arc,
+    sync::{Arc, atomic::Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -90,6 +90,8 @@ fn post_native_cross_lane_wait_is_indeterminate_without_a_retry_tail() {
         panic!("post-native Queue::Wait must not produce retryable work");
     };
     assert!(matches!(error, Error::Backend(message) if message.contains("Queue::Wait")));
+    assert_eq!(uncertain.device, device.id());
+    assert_eq!(uncertain.native.plan, plan.id());
     assert_eq!(
         uncertain.native.operation,
         Dx12SubmissionOperation::QueueWait
@@ -97,8 +99,11 @@ fn post_native_cross_lane_wait_is_indeterminate_without_a_retry_tail() {
     assert_eq!(uncertain.native.step, Some(plan.step(1)));
     assert_eq!(uncertain.native.lane, compute);
     assert_eq!(uncertain.native.issued_steps, vec![plan.step(0)]);
-    let checkpoint = uncertain.native.checkpoints.pop().unwrap().point;
-    block(device.wait_completion_timeout(&checkpoint, Duration::from_secs(3))).unwrap();
+    assert_eq!(uncertain.native.checkpoints.len(), 1);
+    let checkpoint = uncertain.native.checkpoints.pop().unwrap();
+    assert_eq!(checkpoint.covers.lane_frontiers, [(direct, plan.step(0))]);
+    assert_eq!(checkpoint.point.device(), device.id());
+    block(device.wait_completion_timeout(&checkpoint.point, Duration::from_secs(3))).unwrap();
 }
 
 #[test]
@@ -114,6 +119,14 @@ fn post_native_compute_signal_is_indeterminate_without_a_retry_tail() {
     run_isolated(
         "post_native_compute_signal_is_indeterminate_without_a_retry_tail",
         compute_signal_child,
+    );
+}
+
+#[test]
+fn resumed_failure_correlates_only_the_current_suffix_to_the_full_plan() {
+    run_isolated(
+        "resumed_failure_correlates_only_the_current_suffix_to_the_full_plan",
+        resumed_signal_child,
     );
 }
 
@@ -181,6 +194,8 @@ fn compute_signal_child() -> bool {
     let native = unsafe { device.native_ref() };
     let retained = native.0.multi_queue.in_flight.lock().unwrap();
     matches!(error, Error::Backend(message) if message.contains("Queue::Signal"))
+        && uncertain.device == device.id()
+        && uncertain.native.plan == step.plan
         && uncertain.native.operation == Dx12SubmissionOperation::QueueSignal
         && uncertain.native.step.is_none()
         && uncertain.native.lane == compute
@@ -189,6 +204,102 @@ fn compute_signal_child() -> bool {
         && retained
             .iter()
             .any(|(value, works)| *value == u64::MAX && works.len() == 1)
+}
+
+fn resumed_signal_child() -> bool {
+    let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    let direct = lane(&device, LaneClass::Graphics);
+    let compute = lane(&device, LaneClass::Compute);
+    let id = PlanId {
+        device: device.id(),
+        ordinal: 9_984,
+    };
+    let prefix = StepId { plan: id, index: 0 };
+    // SAFETY: both steps use private lists and provide the intended lane edge.
+    let plan = unsafe {
+        SubmissionPlan::from_compiled(
+            id,
+            Arc::from([
+                StepDesc {
+                    lane: direct,
+                    kind: StepKind::Commands,
+                    waits: vec![],
+                },
+                StepDesc {
+                    lane: compute,
+                    kind: StepKind::Commands,
+                    waits: vec![StepWait {
+                        previous: prefix,
+                        destination: AccessScope {
+                            stages: StageMask::COPY,
+                            accesses: AccessMask::COPY_READ,
+                        },
+                    }],
+                },
+            ]),
+        )
+    };
+    let suffix = plan.step(1);
+    let work = |lane, step| BoundStep {
+        step,
+        payload: StepPayload::Commands(vec![device.encoder(lane).unwrap().finish().unwrap()]),
+    };
+    let steps = vec![work(direct, prefix), work(compute, suffix)];
+    // SAFETY: only this fixture uses the device. The untouched Compute
+    // counter will be restored before any signal can use it.
+    let native = unsafe { device.native_ref() };
+    let next_compute = &native.0.multi_queue.next_fence;
+    let prior_compute_value = next_compute.swap(u64::MAX, Ordering::Relaxed);
+    // SAFETY: exact plan bindings with only the declared dependency.
+    let initial = unsafe {
+        device.queue().submit(SubmitPacket {
+            plan,
+            steps,
+            completion: CompletionRequest::Steps(Arc::from([suffix])),
+        })
+    };
+    assert_eq!(
+        next_compute.swap(prior_compute_value, Ordering::Relaxed),
+        u64::MAX
+    );
+    let SubmitOutcome::PartiallyAccepted {
+        error: Error::InvalidRange,
+        accepted,
+        tail,
+    } = initial
+    else {
+        return false;
+    };
+    assert_eq!(accepted.accepted, [prefix]);
+    assert_eq!(tail.next_step, suffix.index);
+    assert_eq!(tail.accepted_frontier.len(), 1);
+    assert_eq!(
+        tail.accepted_frontier[0].covers.lane_frontiers,
+        [(direct, prefix)]
+    );
+    let completed = tail.accepted_frontier[0].point.clone();
+    block(device.wait_completion_timeout(&completed, Duration::from_secs(3))).unwrap();
+
+    let direct_value = native.0.next_fence.load(Ordering::Relaxed);
+    let _fault = inject_post_native_handoff(PostNativeHandoff::QueueSignal);
+    // SAFETY: the same owning suffix is resumed after the observed Direct frontier.
+    let outcome = unsafe { device.queue().resume(tail) };
+    let SubmitOutcome::Indeterminate { error, uncertain } = outcome else {
+        return false;
+    };
+    assert_eq!(native.0.next_fence.load(Ordering::Relaxed), direct_value);
+    assert!(matches!(
+        device.completion_status(&completed),
+        Ok(CompletionState::Complete)
+    ));
+    matches!(error, Error::Backend(message) if message.contains("Queue::Signal"))
+        && uncertain.device == device.id()
+        && uncertain.native.plan == id
+        && uncertain.native.operation == Dx12SubmissionOperation::QueueSignal
+        && uncertain.native.lane == compute
+        && uncertain.native.step == Some(suffix)
+        && uncertain.native.issued_steps == [suffix]
+        && uncertain.native.checkpoints.is_empty()
 }
 
 fn segmented_child() -> bool {
@@ -236,6 +347,8 @@ fn segmented_child() -> bool {
         return false;
     };
     matches!(error, Error::Backend(message) if message.contains("segmented queue boundary"))
+        && uncertain.device == device.id()
+        && uncertain.native.plan == plan.id()
         && uncertain.native.operation == Dx12SubmissionOperation::CommandListHandoff
         && uncertain.native.step == Some(plan.step(0))
         && uncertain.native.lane == direct

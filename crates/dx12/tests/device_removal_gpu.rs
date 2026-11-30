@@ -101,6 +101,8 @@ fn native_removal_wakes_pending_completion_and_rejects_new_work() {
         device.encoder(lane).unwrap().finish().unwrap(),
         98_951,
     );
+    let fresh_plan = fresh.plan.id();
+    let fresh_step = fresh.steps[0].step;
     let mut gate = native_queue_gate::Gate::new(&device);
     let mut encoder = device.encoder(lane).unwrap();
     gate.record_wait(&device, &mut encoder);
@@ -144,6 +146,10 @@ fn native_removal_wakes_pending_completion_and_rejects_new_work() {
         device.completion_status(point),
         Ok(CompletionState::Failed(Error::DeviceLost))
     ));
+    assert_lost(
+        block(device.wait_completion_timeout(point, Duration::from_millis(50))),
+        "bounded completion after removal",
+    );
     assert!(matches!(device.encoder(lane), Err(Error::DeviceLost)));
     let mut idle = pin!(device.wait_idle());
     assert!(matches!(
@@ -154,13 +160,16 @@ fn native_removal_wakes_pending_completion_and_rejects_new_work() {
     // SAFETY: the packet was fully recorded before removal and has never been
     // offered to the queue. Its device and lane match this queue.
     let result = unsafe { device.queue().submit(fresh) };
-    assert!(matches!(
-        result,
-        SubmitOutcome::Rejected {
-            error: Error::DeviceLost,
-            work: RetryableSubmit::Fresh(_)
-        }
-    ));
+    let SubmitOutcome::Rejected {
+        error: Error::DeviceLost,
+        work: RetryableSubmit::Fresh(returned),
+    } = result
+    else {
+        panic!("device removal must reject and return the fresh packet");
+    };
+    assert_eq!(returned.plan.id(), fresh_plan);
+    assert_eq!(returned.steps.len(), 1);
+    assert_eq!(returned.steps[0].step, fresh_step);
     pipelines.assert_removed(&device);
     descriptors.assert_removed(&device, &mut cx);
     for heap in cpu_visible_heaps.iter().flatten() {

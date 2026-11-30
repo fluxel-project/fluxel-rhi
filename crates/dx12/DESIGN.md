@@ -593,6 +593,9 @@ An indeterminate submit produces a DX12 failure report with the failing
 operation, lane, and step when applicable. It reports already-issued step
 payloads and the exact checkpoints of successfully signaled lane prefixes.
 These checkpoints can be observed independently of the failed operation.
+For a resumed suffix, the report retains the original plan and absolute
+step IDs. Issued steps and checkpoints describe the current call. Any
+earlier completed frontier belongs to the prior receipt.
 
 New primary and secondary encoders, idle waits, and packet admission check
 the native device removal status before allocating command objects or
