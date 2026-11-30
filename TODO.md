@@ -1387,8 +1387,9 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   native geometry and paired tessellation stages with explicit patch size
   or adjacency topology. DX12 HLSL and DXIL readback verified geometry
   amplification and distinct factor-one and factor-four patch output.
-  Add permanent coverage for adjacency, combined stages, resource visibility,
-  and the PSO stream path. Conservative rasterization with patch or
+  The `classic_raster_gpu` fixture also covers adjacency and combined stages.
+  Resource visibility and the PSO stream path remain open.
+  Conservative rasterization with patch or
   non-triangle IA topology remains deferred. Reopen with debug-layer and
   coverage evidence for the native PSO/rasterizer combination. WGSL has no
   standard geometry or tessellation stages. The Microsoft Bézier sample
