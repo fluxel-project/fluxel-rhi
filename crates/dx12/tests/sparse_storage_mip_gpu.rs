@@ -32,6 +32,16 @@ fn sparse_storage_volume_mip_writes() {
         })
         .unwrap();
     let tiling = sparse.tiling(&tex).unwrap();
+    if tiling.standard_mip_grids.is_empty() {
+        let tail = tiling.packed_tail.expect("entirely packed volume tail");
+        assert_eq!(tiling.tile_grid, [0, 0, 0]);
+        assert_eq!((tail.first_mip, tail.mip_count), (0, 2));
+        assert_ne!(tail.tile_count, 0);
+        println!(
+            "entirely packed storage volume: native shape {:?}, {tail:?}",
+            tiling.tile_extent
+        );
+    }
     let mut binds = Vec::new();
     for (mip, grid) in tiling.standard_mip_grids.iter().enumerate() {
         let count = u64::from(grid[0]) * u64::from(grid[1]) * u64::from(grid[2]);

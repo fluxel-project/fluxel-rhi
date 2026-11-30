@@ -26,6 +26,15 @@ pub(super) struct DescriptorState {
     sampler_desc: SamplerDesc,
     bind_layout: BindGroupLayout<Dx12>,
     _group: BindGroup<Dx12>,
+    sparse: Option<SparseState>,
+}
+
+struct SparseState {
+    desc: TextureDesc,
+    texture: Texture<Dx12>,
+    allocation_size: u64,
+    _allocation: SparseAllocation<Dx12>,
+    _allocation_for: SparseAllocation<Dx12>,
 }
 
 pub(super) fn prepare(device: &Device<Dx12>) -> DescriptorState {
@@ -165,6 +174,30 @@ pub(super) fn prepare(device: &Device<Dx12>) -> DescriptorState {
     };
     device.pipeline_layout_support(&empty).unwrap();
     let _pipeline_layout = device.create_pipeline_layout(&empty).unwrap();
+    let sparse = device.sparse().map(|sparse| {
+        let desc = TextureDesc {
+            label: None,
+            dimension: TextureDimension::D2,
+            extent: [256, 256, 1],
+            array_layers: 1,
+            format: TextureFormat::Rgba8Unorm,
+            mip_levels: 1,
+            samples: 1,
+            usage: TextureUsage::COPY_DST,
+            view_formats: vec![],
+        };
+        let texture = sparse.texture(&desc).unwrap();
+        let allocation_size = 65536;
+        let allocation = sparse.allocation(allocation_size).unwrap();
+        let allocation_for = sparse.allocation_for(&texture, allocation_size).unwrap();
+        SparseState {
+            desc,
+            texture,
+            allocation_size,
+            _allocation: allocation,
+            _allocation_for: allocation_for,
+        }
+    });
     DescriptorState {
         buffer_desc,
         texture_allocation_desc,
@@ -183,6 +216,7 @@ pub(super) fn prepare(device: &Device<Dx12>) -> DescriptorState {
         sampler_desc,
         bind_layout,
         _group: group,
+        sparse,
     }
 }
 
@@ -201,6 +235,15 @@ impl DescriptorState {
         assert_device_lost!(
             memory.place_texture(&self.texture_heap, 0, &self.placed_texture_desc,)
         );
+        if let Some(sparse_state) = &self.sparse {
+            let sparse = device.sparse().expect("sparse capability was retained");
+            assert_device_lost!(sparse.texture(&sparse_state.desc));
+            assert_device_lost!(sparse.allocation(sparse_state.allocation_size));
+            assert_device_lost!(
+                sparse.allocation_for(&sparse_state.texture, sparse_state.allocation_size,)
+            );
+            println!("reserved texture and both sparse allocation routes rejected after removal");
+        }
         assert_device_lost!(device.texture_view_support(&self.texture, &self.texture_desc));
         assert_device_lost!(device.create_view(&self.texture, &self.texture_desc));
         assert_device_lost!(device.texture_view_usage_support(

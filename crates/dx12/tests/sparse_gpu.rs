@@ -13,3 +13,5 @@ use support::block as block_on;
 mod mapping;
 #[path = "sparse_gpu/packed_tail.rs"]
 mod packed_tail;
+#[path = "sparse_gpu/packed_tail_independence.rs"]
+mod packed_tail_independence;

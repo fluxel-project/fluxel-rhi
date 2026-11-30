@@ -7,7 +7,7 @@ use std::sync::Arc;
 mod support;
 use support::block as block_on;
 #[test]
-fn bc_mips_multiple_heaps_and_packed_tail() {
+fn bc1_mips_full_tail_or_native_grid_roundtrips() {
     all_mips_case(1, 0);
 }
 
@@ -40,7 +40,24 @@ fn all_mips_case(layers: u32, layer: u32) {
         tiling.standard_mip_grids.len() + tiling.packed_tail.map_or(0, |t| t.mip_count as usize),
         9
     );
-    eprintln!("tiling: {tiling:?}");
+    if tiling.standard_mip_grids.is_empty() {
+        let tail = tiling
+            .packed_tail
+            .expect("a fully packed BC1 resource has a packed tail");
+        assert_eq!(tiling.tile_grid, [0, 0, 0]);
+        assert_eq!(tail.first_mip, 0);
+        assert_eq!(tail.mip_count, 9);
+        assert_ne!(tail.tile_count, 0);
+        eprintln!(
+            "fully packed BC1: native tile extent {:?}, empty standard grid {:?}, tail {tail:?}",
+            tiling.tile_extent, tiling.tile_grid
+        );
+    } else {
+        eprintln!(
+            "BC1 retained native standard grids {:?}; tile extent {:?}; packed tail {:?}",
+            tiling.standard_mip_grids, tiling.tile_extent, tiling.packed_tail
+        );
+    }
     let mut binds = Vec::new();
     for (mip, grid) in tiling.standard_mip_grids.iter().enumerate() {
         let count = u64::from(grid[0]) * u64::from(grid[1]) * u64::from(grid[2]);

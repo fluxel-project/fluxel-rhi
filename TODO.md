@@ -216,19 +216,26 @@ Driver both report Tier 2. Run `explicit_heap_admission_gpu` on a Tier 1
 adapter to verify that the mixed class is rejected, requirements advertise
 only the resource-specific class, and those classes still admit allocation.
 
-Verify that reserved 3D textures require Tiled Resources Tier 3 and reject
-oversized extents on each axis before allocation. Cover valid 2D arrays and 3D
-textures, the packed array tail restriction below Tier 4, and creation and
-allocation on a removed device.
+**Verified reserved texture admission:** Radeon Tiled Resources Tier 4 and
+WARP Tier 3 admit standard 2D arrays and 3D textures at the published extent
+on each axis and reject one past it. WARP reports one standard mip for its
+small RGBA8 and BC1 single-slice probes and rejects the corresponding arrays
+as smaller than the tile shape. Reserved texture creation, generic allocation,
+and texture-specific allocation report `DeviceLost` after native removal.
 
-The Radeon 780M verified the entirely packed BC1 and 3D storage routes and
-per-slice binding of a Tier 4 array tail after the native metadata fix.
-Exercise the entirely packed shape on a device that returns a zero standard
-tile shape. Check that the reported grid is empty, mip zero begins the packed
-tail, and a full-tail bind permits a write and readback. Check independent
-unmapping and both slices of the Tier 4 array. Below Tier 4, verify that an
-array with a fully packed single-slice probe receives a structured unsupported
-error.
+**Reserved texture adapter evidence:** Run `sparse_texture_admission_gpu` on
+Tier 1 or Tier 2 to check the native 3D refusal. Run it on a sub-Tier-4 adapter
+whose one-mip single-slice probe has zero standard tile shape to verify the
+specific packed-array refusal. WARP Tier 3 exercises the nonzero-shape
+refusal. Keep a full-tail write/readback for any target that exposes the
+entirely packed zero-shape metadata.
+
+**Verified packed-tail mappings:** The Radeon reports empty standard grids,
+nonzero native tile shapes, and mip-zero packed tails in the BC1 and 3D
+storage fixtures. The full BC1 tail maps and round-trips every mip. Two
+separately mapped slices of a Tier 4 array preserve distinct contents.
+Unmapping and remapping slice zero preserves slice one's readback. The
+caller provides explicit texture state transitions around the remap.
 
 **Rejected for DX12 reserved textures:** `Depth24PlusStencil8`,
 `Depth32FloatStencil8`, and `Stencil8`. The [D3D12 DXGI format tables](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/hardware-support-for-direct3d-12-1-formats)
