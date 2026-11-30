@@ -7,6 +7,11 @@
 //! keep-alives, released only after the submission fence retires the work.
 
 use super::*;
+
+#[cfg(all(test, feature = "hardware-tests"))]
+#[path = "../../tests/backend/encoder/residency_queue_wait_gpu.rs"]
+mod residency_queue_wait_tests;
+
 impl fluxel_rhi_core::backend::CommandBackend for Dx12 {
     unsafe fn wait_for_residency(
         encoder: &mut Dx12Encoder,
@@ -16,6 +21,10 @@ impl fluxel_rhi_core::backend::CommandBackend for Dx12 {
             return Err(Error::Unsupported("DX12 residency queue waits"));
         }
         encoder.device.require_active()?;
+        #[cfg(all(test, feature = "hardware-tests"))]
+        let controlled = residency_queue_wait_tests::take_wait_override();
+        #[cfg(all(test, feature = "hardware-tests"))]
+        let point = controlled.as_ref().unwrap_or(point);
         encoder.split_queue_boundary(super::external_segment::QueueBoundary::Wait {
             fence: point.fence.clone(),
             value: point.value,

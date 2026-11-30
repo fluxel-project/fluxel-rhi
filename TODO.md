@@ -277,11 +277,16 @@ facts. A controlled pending fence verifies pageable quarantine and recovery,
 including dropped waits and receipts. Native device removal fails an accepted
 point and rejects a fresh enqueue.
 
-Cover explicit residency waits on direct and compute, including queue use
-before a host wait, the same point on both lanes, and a direct-lane wait
-followed by sparse mapping. Verify order on both sides of the encoder
-boundary, wrong-device and unsupported devices, and fence retention across
-partial acceptance and cancellation of unsubmitted work.
+**Verified explicit residency queue waits:** Direct and Compute read placed
+buffers using the same native residency point before any host wait. The
+Direct wait also precedes sparse mapping and texture readback under both
+budget policies. A controlled pending native fence verifies prefix and suffix
+readback on both queue types and retention through partial acceptance. Dropping
+unsubmitted work or the unaccepted tail releases its wait fence independently.
+Core tests verify refusal of foreign points and a disabled queue-wait
+capability before backend handoff. Native refusal on an adapter without
+`ID3D12Device3` remains open until one is available.
+
 For committed resource residency, exercise a locally committed default buffer
 and texture, including contents after eviction and restoration, private fence
 queue waits, and resource destruction during an accepted enqueue. Verify that

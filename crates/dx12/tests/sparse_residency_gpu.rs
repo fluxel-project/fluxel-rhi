@@ -88,6 +88,31 @@ fn sparse_allocation_async_residency_restores_without_rebinding() {
     ]);
 }
 
+#[test]
+fn sparse_allocation_queue_residency_wait_precedes_direct_sparse_bind() {
+    let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    if !device.capabilities().sparse_allocation_residency
+        || !device.capabilities().async_heap_residency
+        || !device.capabilities().residency_queue_waits
+    {
+        eprintln!("SKIP: sparse allocation queue residency waits unavailable");
+        return;
+    }
+    let lane = device
+        .lanes()
+        .iter()
+        .find(|lane| lane.class == LaneClass::Graphics)
+        .unwrap()
+        .id;
+    let sparse = device.sparse().expect("sparse capability");
+    for (ordinal, budget, color) in [
+        (876120, ResidencyBudget::AllowOverBudget, [29, 101, 173, 255]),
+        (876130, ResidencyBudget::DenyOverBudget, [211, 67, 43, 255]),
+    ] {
+        queue_wait_then_bind(&device, &sparse, lane, ordinal, budget, color);
+    }
+}
+
 fn run_sparse_residency(budgets: [Option<ResidencyBudget>; 2]) {
     let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
     if !device.capabilities().sparse_allocation_residency {
@@ -270,6 +295,57 @@ fn run_case(
         if rt { "RT" } else { "non-RT" },
         if rt { "Direct" } else { "Compute" },
     );
+}
+
+fn queue_wait_then_bind(
+    device: &Device<Dx12>,
+    sparse: &SparseDomain<'_, Dx12>,
+    lane: LaneId,
+    ordinal: u64,
+    budget: ResidencyBudget,
+    color: [u8; 4],
+) {
+    let desc = texture(false);
+    let texture = sparse.texture(&desc).unwrap();
+    let tiling = sparse.tiling(&texture).unwrap();
+    let size = u64::from(tiling.tile_grid[0]) * u64::from(tiling.tile_grid[1]) * tiling.tile_bytes;
+    let allocation = sparse.allocation_for(&texture, size).unwrap();
+    // SAFETY: this fresh allocation has no mappings or submitted GPU uses.
+    unsafe { sparse.evict_allocation(&allocation).unwrap() };
+    let residency = sparse
+        .enqueue_allocation_residency_for_queue(&allocation, budget)
+        .unwrap();
+    let mut wait_encoder = device.encoder(lane).unwrap();
+    wait_encoder.wait_for_residency(&residency).unwrap();
+    let wait = wait_encoder.finish().unwrap();
+    let bind = SparseBind {
+        resource: texture.clone(),
+        tiles: vec![SparseTile {
+            aspect: None,
+            mip: 0,
+            layer: 0,
+            origin: [0, 0, 0],
+            count: tiling.tile_grid,
+        }],
+        allocation: Some(allocation),
+        allocation_offset: 0,
+    };
+    let (work, ticket) = write_read(device, lane, &texture, color, ImageLayout::Common);
+    // The recorded queue wait is deliberately submitted before the Direct
+    // SparseBind. There is no host observation of `residency` before handoff.
+    let point = submit(
+        device,
+        lane,
+        ordinal,
+        vec![
+            StepPayload::Commands(vec![wait]),
+            StepPayload::SparseBind(vec![bind]),
+            StepPayload::Commands(vec![work]),
+        ],
+    );
+    block(device.wait_completion(&point)).unwrap();
+    assert_color(device, ticket, &point, color);
+    println!("sparse {budget:?} queue residency wait preceded Direct SparseBind");
 }
 
 fn write_read(
