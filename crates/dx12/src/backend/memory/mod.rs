@@ -15,6 +15,10 @@ pub(super) use default_pool::{DefaultAllocationLease, DefaultResourcePool};
 #[path = "../../tests/backend/memory/committed_residency_gpu.rs"]
 mod committed_residency_tests;
 
+#[cfg(all(test, feature = "hardware-tests"))]
+#[path = "../../tests/backend/memory/cpu_heap_residency_pending_gpu.rs"]
+mod cpu_heap_residency_pending_tests;
+
 use super::{Dx12, Dx12Buffer, Dx12Device, Dx12DeviceState, Dx12Texture, texture};
 use fluxel_rhi_core::api::{self, Error, MemorySnapshot, Result, Support};
 use fluxel_rhi_core::backend::{

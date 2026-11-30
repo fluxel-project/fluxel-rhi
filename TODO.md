@@ -297,12 +297,17 @@ pool allocation for the same buffer and texture descriptors ordinarily served
 by the pool. Admission rejects CPU-visible buffer classes and transient
 textures, plus pool-backed, placed, reserved, shared and imported resources.
 
-For explicit upload and readback heaps, hold a map lease on one placed buffer
-and verify that every residency transition rejects before native handoff. Map
-disjoint ranges simultaneously and reject overlapping ranges across different
-buffer handles. Verify that mapping rejects after the last successful eviction
-and during a pending asynchronous page-in, then succeeds after native fence
-completion. Cover failed transitions, cancelled waits, and device loss.
+**Verified explicit upload and readback heap residency:** Distinct placed
+buffers can map disjoint physical ranges concurrently. Aliasing ranges reject,
+and a single remaining lease blocks every residency change while the support
+query still reports heap eligibility. After final eviction, maps reject until
+restoration. Upload bytes and GPU-produced readback bytes are preserved after
+synchronous restoration and real page-ins under both budget policies.
+Controlled pending fences verify mapping exclusion after cancelling a pending
+`map_buffer_after` and releasing the receipt. Injected transition failures
+preserve the original reference count. Native device removal fails accepted
+residency points and rejects direct and completion-gated mapping and new
+residency requests for both heap classes.
 
 **Deferred CPU-visible committed resources.** GPU upload, custom and ordinary
 committed upload or readback buffers use per-buffer map state independent of

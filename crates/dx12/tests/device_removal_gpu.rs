@@ -21,6 +21,8 @@ mod native_queue_gate;
 mod support;
 use support::block;
 
+#[path = "device_removal_gpu/cpu_visible_heaps.rs"]
+mod cpu_visible_heaps;
 #[path = "device_removal_gpu/descriptors.rs"]
 mod descriptors;
 #[path = "device_removal_gpu/pipelines.rs"]
@@ -89,6 +91,7 @@ fn native_removal_wakes_pending_completion_and_rejects_new_work() {
     };
     let pipelines = pipelines::Pipelines::prepare(&device);
     let descriptors = descriptors::prepare(&device);
+    let cpu_visible_heaps = cpu_visible_heaps::prepare(&device);
 
     let fresh = packet(
         &device,
@@ -157,4 +160,7 @@ fn native_removal_wakes_pending_completion_and_rejects_new_work() {
     ));
     pipelines.assert_removed(&device);
     descriptors.assert_removed(&device, &mut cx);
+    for heap in cpu_visible_heaps.iter().flatten() {
+        heap.assert_removed(&device);
+    }
 }
