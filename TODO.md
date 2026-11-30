@@ -443,8 +443,7 @@ shader model 6.3 or later, or precompiled DXIL libraries. HLSL is compiled as
 a DXIL library during pipeline creation. Each selected export must match the
 declared stage in the linked artifact.
 `dxr_tlas_array_gpu` verifies HLSL and stripped-DXIL ray generation, miss and
-closest-hit exports from the same library in a real pipeline. The remaining
-library acceptance below covers the other dispatch and shader-table shapes.
+closest-hit exports from the same library in a real pipeline.
 
 **Deferred:** Per-stage specialization is unavailable for immutable DXIL;
 the HLSL library compiles as a unit and the existing descriptor offers no
@@ -453,17 +452,19 @@ defined policy for variants of one library shared across exports. Ray state
 objects cannot be written to the existing native graphics and compute PSO
 cache. Revisit with a native state-object persistence path.
 
-**Acceptance:** Create matching pipelines from HLSL and DXIL, exercise multiple
-exports of one library, and compare ray generation, miss, hit, and callable
-readback. Reject wrong-stage exports, a non-library DXIL artifact, an
-unsupported library model, and ray shaders on a DXR-disabled device. Cover raygen
-readback at recursion depth zero, nested trace at a positive depth, and an
-out-of-range depth in both support and creation. For zero-stride optional tables,
-dispatch at distinct indices and read back the same record's output. Reject
-zero stride for raygen and optional regions smaller than one identifier.
-Read back a value at the end of a maximum-sized local constant block. Reject
-overlap with a global CBV range or compute immediate and a block above the
-record limit.
+**Shader table verification:** `ray_shader_table_gpu` compares HLSL and DXIL
+callable readback at recursion depth zero and nested hit/miss at depth two.
+The dispatch uses distinct callable, miss and hit indices that share one
+record per zero-stride section. Support queries and recording reject zero
+raygen stride and optional sections smaller than an identifier. Support and
+creation reject out-of-range recursion, wrong-stage exports, and a non-library
+DXIL artifact. Shader creation rejects an unsupported library model. A
+separate readback verifies the final DWORD of a 4064-byte local constant block;
+support and creation reject oversized blocks and overlap with either a global
+CBV or compute immediate range.
+
+**Remaining acceptance:** Run the ray shader admission test on a DXR-disabled
+DX12 adapter. The Radeon 780M and available software adapter report DXR support.
 
 ### DX12 runtime and partially bound TLAS arrays
 
