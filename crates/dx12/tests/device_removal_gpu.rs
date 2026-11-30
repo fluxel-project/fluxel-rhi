@@ -27,6 +27,8 @@ mod cpu_visible_heaps;
 mod descriptors;
 #[path = "device_removal_gpu/pipelines.rs"]
 mod pipelines;
+#[path = "device_removal_gpu/readback.rs"]
+mod readback;
 
 #[track_caller]
 fn assert_lost<T>(result: Result<T>, operation: &str) {
@@ -102,6 +104,7 @@ fn native_removal_wakes_pending_completion_and_rejects_new_work() {
     let mut gate = native_queue_gate::Gate::new(&device);
     let mut encoder = device.encoder(lane).unwrap();
     gate.record_wait(&device, &mut encoder);
+    let readback = readback::prepare(&device, lane, &mut encoder);
     let gated = packet(&device, lane, encoder.finish().unwrap(), 98_950);
     // SAFETY: the gate and the command list refer to this device and live
     // through the wait. The packet uses one graphics-lane step.
@@ -163,4 +166,5 @@ fn native_removal_wakes_pending_completion_and_rejects_new_work() {
     for heap in cpu_visible_heaps.iter().flatten() {
         heap.assert_removed(&device);
     }
+    readback.assert_removed(&device, point);
 }

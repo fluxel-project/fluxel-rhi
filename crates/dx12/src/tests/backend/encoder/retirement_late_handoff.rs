@@ -132,7 +132,7 @@ fn late_handoff_child() -> bool {
             .create_buffer(&BufferDesc {
                 label: None,
                 size: 4,
-                usage: BufferUsage::COPY_DST,
+                usage: BufferUsage::COPY_DST | BufferUsage::COPY_SRC,
                 memory: MemoryClass::Device,
             })
             .unwrap()
@@ -145,9 +145,53 @@ fn late_handoff_child() -> bool {
     direct_encoder
         .write_buffer(&direct_buffer, 0, &[1; 4])
         .unwrap();
+    direct_encoder
+        .transition_resources(&[ResourceTransition::Buffer(BufferBarrier {
+            target: BufferSlice {
+                buffer: &direct_buffer,
+                range: 0..4,
+            },
+            usage: StateTransition {
+                from: BufferUses {
+                    stages: StageMask::EMPTY,
+                    accesses: AccessMask::EMPTY,
+                },
+                to: BufferUses {
+                    stages: StageMask::COPY,
+                    accesses: AccessMask::COPY_READ,
+                },
+            },
+            ownership: None,
+        })])
+        .unwrap();
+    let direct_ticket = direct_encoder
+        .readback_buffer(&direct_buffer, 0..4)
+        .unwrap();
     let mut compute_encoder = device.encoder(compute).unwrap();
     compute_encoder
         .write_buffer(&compute_buffer, 0, &[2; 4])
+        .unwrap();
+    compute_encoder
+        .transition_resources(&[ResourceTransition::Buffer(BufferBarrier {
+            target: BufferSlice {
+                buffer: &compute_buffer,
+                range: 0..4,
+            },
+            usage: StateTransition {
+                from: BufferUses {
+                    stages: StageMask::EMPTY,
+                    accesses: AccessMask::EMPTY,
+                },
+                to: BufferUses {
+                    stages: StageMask::COPY,
+                    accesses: AccessMask::COPY_READ,
+                },
+            },
+            ownership: None,
+        })])
+        .unwrap();
+    let compute_ticket = compute_encoder
+        .readback_buffer(&compute_buffer, 0..4)
         .unwrap();
     let id = PlanId {
         device: device.id(),
@@ -224,6 +268,15 @@ fn late_handoff_child() -> bool {
         uncertain.native.checkpoints[0].covers.lane_frontiers,
         vec![(direct, plan.step(0))]
     );
+    let direct_checkpoint = uncertain.native.checkpoints[0].point.clone();
+    assert!(matches!(
+        device.readback_status(&direct_ticket),
+        Ok(CompletionState::Pending)
+    ));
+    assert!(matches!(
+        device.readback_status(&compute_ticket),
+        Ok(CompletionState::Failed(Error::Backend(message))) if message.contains("late direct")
+    ));
     drop(direct_buffer);
     drop(compute_buffer);
 
@@ -243,6 +296,19 @@ fn late_handoff_child() -> bool {
 
     gate.release();
     drop(gate);
+    block(device.wait_completion(&direct_checkpoint)).unwrap();
+    let direct_bytes = block(device.read_private(direct_ticket)).unwrap().bytes;
+    assert_eq!(direct_bytes, [1; 4]);
+    assert!(matches!(
+        device.readback_status(&compute_ticket),
+        Ok(CompletionState::Failed(Error::Backend(message))) if message.contains("late direct")
+    ));
+    // `read_private` returns this terminal failure before entering the native
+    // map path, so the uncertain Compute staging allocation is never mapped.
+    assert!(matches!(
+        block(device.read_private(compute_ticket)),
+        Err(Error::Backend(message)) if message.contains("late direct")
+    ));
     let deadline = Instant::now() + Duration::from_secs(5);
     while direct_weak.upgrade().is_some() {
         assert!(

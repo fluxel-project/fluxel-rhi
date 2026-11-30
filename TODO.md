@@ -1151,16 +1151,20 @@ buffer and texture write shares a native page at offsets zero and 512
 respectively and reads back both payloads. Compute-lane depth upload fails
 before the writer runs.
 
-Verify that a pending completion times out and becomes positive completion
-evidence only after the native fence reaches it. Read back identity,
-rearranged, and constant sampled components, and reject sampled-only views as
-storage or attachments.
-Verify that a pending or failed completion prevents readback mapping, and
-that a DX12 readback ticket and a direct read lease cannot map the same
-buffer concurrently.
-Exercise mapping after a caller-supplied completion on a DX12 readback
-buffer. Cancel a pending wait before mapping, verify that a failed point
-does not open a lease, and remap after explicit release.
+Native queue gating verifies that both zero and finite completion waits time
+out while the same point stays pending. The point covers exact private staging
+bytes after release. Discarded recordings fail their tickets. A packet refused
+before native handoff remains retryable, and completing unrelated work leaves
+its private ticket pending. After a later handoff failure, the covered Direct
+ticket reads back its bytes while the unproven Compute ticket remains failed.
+Shared readback uses a caller-supplied covering point. Canceling
+`map_buffer_after` leaves no map lease, a live read lease prevents ticket
+mapping, and a fresh ticket reads identical bytes after explicit lease
+release. Device removal fails timed waits, issued and unissued private tickets,
+and completion-gated shared mapping before native access.
+
+Read back identity, rearranged, and constant sampled components, and reject
+sampled-only views as storage or attachments.
 Verify a fully initialized device buffer through an encoder upload and a
 covering readback. Reject a mismatched encoder, missing copy usage, or data
 that does not cover the whole buffer before allocating it.
@@ -1670,14 +1674,8 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   Reject cache and pool requests outside those profiles. In particular, a
   discrete device-local readback heap has no supported native counterpart.
   UMA topology alone does not make a default-heap buffer mappable.
-- **N02, VERIFYING — safe completion-bound mapping.** DX12 private staging
-  tickets record the copied range and the first covering backend signal on the
-  issuing lane. Verify pending status before submission and before fence
-  completion, exact readback bytes, discarded recordings, rejected packets,
-  and covered versus uncertain work after a later handoff failure. Confirm
-  that an unrelated completion cannot authorize mapping a pending private
-  ticket. Shared readback buffers retain explicit caller-provided coverage
-  and exclusion from later writes because the ticket cannot own those hazards.
+- **N02, VERIFIED — safe completion-bound mapping.** See the
+  [verified DX12 completion and readback scope](#dx12-upload-completion-and-texture-transfer-verification).
 - **N03, VERIFYING — retryable DX12 partial submission.** DX12 returns the
   unissued suffix when a step fails its clean boundary check for a stale
   present lease or unavailable lane fence values. Check emergency completion

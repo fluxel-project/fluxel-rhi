@@ -175,3 +175,7 @@ pub(super) fn map(ticket: Dx12Readback) -> Result<ReadbackData> {
         slice_pitch: size,
     })
 }
+
+#[cfg(all(test, feature = "hardware-tests"))]
+#[path = "../tests/backend/readback_gpu.rs"]
+mod readback_tests;
