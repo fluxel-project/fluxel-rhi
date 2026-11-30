@@ -197,12 +197,14 @@ oversized extents on each axis before allocation. Cover valid 2D arrays and 3D
 textures, the packed array tail restriction below Tier 4, and creation and
 allocation on a removed device.
 
-Exercise an entirely packed sparse texture on hardware that reports a zero
-standard tile shape. Check that the reported grid is empty, mip zero begins
-the packed tail, and a full-tail bind permits a write and readback. Verify that
-unmapping the tail and mapping a Tier 4 array slice affect only the requested
-range. Below Tier 4, verify that an array with a fully packed single-slice
-probe receives a structured unsupported error.
+The Radeon 780M verified the entirely packed BC1 and 3D storage routes and
+per-slice binding of a Tier 4 array tail after the native metadata fix.
+Exercise the entirely packed shape on a device that returns a zero standard
+tile shape. Check that the reported grid is empty, mip zero begins the packed
+tail, and a full-tail bind permits a write and readback. Check independent
+unmapping and both slices of the Tier 4 array. Below Tier 4, verify that an
+array with a fully packed single-slice probe receives a structured unsupported
+error.
 
 **Rejected for DX12 reserved textures:** `Depth24PlusStencil8`,
 `Depth32FloatStencil8`, and `Stencil8`. The [D3D12 DXGI format tables](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/hardware-support-for-direct3d-12-1-formats)
@@ -470,10 +472,12 @@ mapping. An unbounded declaration requires a matching runtime capacity.
 DXR libraries check the same span against the selected export's RDAT resource
 list, including when optional compiler reflection is stripped.
 
-**Acceptance:** Read back distinguishable results from multiple populated TLAS
-slots for fixed and runtime arrays, including nonuniform indexing and holes.
-Verify capacity and shader layout rejection, and TLAS/BLAS retention through
-submission completion. Qualify each supported shader route separately.
+**Verified:** `ray_query_gpu` reads distinguishable fixed and unbounded DXIL
+array slots and a null-descriptor miss on a Radeon 780M. The array cases drop
+caller-held TLAS and BLAS handles before submission.
+
+**Remaining acceptance:** Verify capacity and shader-layout rejection and
+qualify the WGSL, HLSL source, and DXR library routes separately.
 
 ### DX12 holes in texture descriptor arrays
 
@@ -990,18 +994,13 @@ volume image strides, the exact final row, and rejection on the legacy path.
 
 Scalar comparison samplers use the existing RHI layout and sampler descriptors.
 The DX12 bind group checks the native sampler mode against the declared mode.
-Rendering integration needs GPU evidence for a sampled depth view and a
-comparison sampler in the same bind group.
+`comparison_sampler_gpu` reads passing and failing references from a sampled
+depth view and comparison sampler in the same bind group. It exercises
+scalar, fixed, runtime, and partially bound descriptor admission.
 
-**Acceptance:** Read back a depth-comparison result with distinct passing and
-failing references, and verify that mismatched sampler modes are rejected.
-Exercise fixed and runtime sampler arrays, including partially bound arrays
-whose shaders access only initialized entries. Verify mode mismatches are
-rejected before descriptor table writes.
-For ordinary samplers, exercise each linear filter and anisotropy against a
-nonfiltering layout, both in scalar entries and in populated array entries.
-Verify that filtering layouts accept ordinary point samplers and that
-comparison layouts accept both point and linear comparison samplers.
+**Remaining acceptance:** Read back a shader sampling from initialized entries
+of a partially bound array. Isolate each ordinary linear filter axis in mode
+rejection tests and verify rejected entries never reach a native table write.
 
 ### P7-LOWERING-PROFILE — expose cost-bearing lowering facts to RenderGraph
 
@@ -1053,14 +1052,13 @@ verify unchanged state restoration after multiple splits.
 **Status:** The example frame helper constructs a small plan per invocation and
 waits for device idle after each frame. It is a smoke path and does not measure
 cached-plan reuse, completion-frontier retirement, or overlapping frames.
+The DX12 `frames_in_flight_gpu` fixture submits three frames from a single
+cached plan before waiting. It records CPU and GPU timings and verifies each
+buffer's initial and recycled value after its covering checkpoint.
 
-**Acceptance:** Add one bounded RG-like execution workload that reuses a
-compiled plan, submits 2–3 frames before waiting, keeps distinct completion
-points, retires a recycled resource only after its covering completion, and
-records CPU submit and GPU timings. Do not migrate all numbered examples to
-this harness.
-
-Inject retirement registration failure on one DX12 lane and verify that
+**Remaining acceptance:** Verify distinct native fence values for the frames
+and extend to independently retiring lanes. Inject retirement registration
+failure on one DX12 lane and verify that
 work on the other lane still retires autonomously at its own fence.
 Fail a later handoff after a lane signal. Verify earlier owners retire at
 that signal and later unsignaled owners stay quarantined, including sparse
