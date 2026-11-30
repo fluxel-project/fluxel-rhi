@@ -10,6 +10,21 @@ use support::block as block_on;
 
 #[test]
 fn stencil_clear_write_and_reference_control_color() {
+    check_stencil_layers(TextureFormat::Depth24PlusStencil8);
+}
+
+#[test]
+fn stencil8_clear_replace_and_readonly_comparison_use_distinct_array_layers() {
+    check_stencil_layers(TextureFormat::Stencil8);
+}
+
+fn check_stencil_layers(format: TextureFormat) {
+    let stencil_only = format == TextureFormat::Stencil8;
+    let aspects = if stencil_only {
+        TextureAspects::STENCIL
+    } else {
+        TextureAspects::DEPTH | TextureAspects::STENCIL
+    };
     let d = block_on(Dx12Instance::new().unwrap().open_default()).unwrap();
     let lane = d
         .lanes()
@@ -98,7 +113,7 @@ fn stencil_clear_write_and_reference_control_color() {
             conservative: false,
         },
         depth_stencil: Some(DepthStencilState {
-            format: TextureFormat::Depth24PlusStencil8,
+            format,
             depth_write_enabled: false,
             depth_compare: CompareFunction::Always,
             stencil_front: face,
@@ -118,7 +133,7 @@ fn stencil_clear_write_and_reference_control_color() {
         cache: None,
     }))
     .unwrap();
-    let depth_pipeline = block_on(d.raster_pipeline(RasterPipelineDesc {
+    let stencil_write_desc = RasterPipelineDesc {
         label: None,
         layout: layout.clone(),
         vertex: PipelineStage {
@@ -154,7 +169,7 @@ fn stencil_clear_write_and_reference_control_color() {
             conservative: false,
         },
         depth_stencil: Some(DepthStencilState {
-            format: TextureFormat::Depth24PlusStencil8,
+            format,
             depth_write_enabled: false,
             depth_compare: CompareFunction::Always,
             stencil_front: StencilFaceState {
@@ -180,8 +195,70 @@ fn stencil_clear_write_and_reference_control_color() {
         },
         multiview: None,
         cache: None,
-    }))
-    .unwrap();
+    };
+    if stencil_only {
+        let depth = stencil_write_desc.depth_stencil.unwrap();
+        for (label, invalid) in [
+            (
+                "depth writes",
+                DepthStencilState {
+                    depth_write_enabled: true,
+                    ..depth
+                },
+            ),
+            (
+                "depth comparison",
+                DepthStencilState {
+                    depth_compare: CompareFunction::Less,
+                    ..depth
+                },
+            ),
+            (
+                "constant depth bias",
+                DepthStencilState {
+                    depth_bias_constant: 1,
+                    ..depth
+                },
+            ),
+            (
+                "slope depth bias",
+                DepthStencilState {
+                    depth_bias_slope_scale: 1.0,
+                    ..depth
+                },
+            ),
+            (
+                "depth bias clamp",
+                DepthStencilState {
+                    depth_bias_clamp: 1.0,
+                    ..depth
+                },
+            ),
+        ] {
+            let desc = RasterPipelineDesc {
+                depth_stencil: Some(invalid),
+                ..stencil_write_desc.clone()
+            };
+            let expected = d.raster_pipeline_support(&desc).unwrap_err();
+            assert_eq!(
+                block_on(d.raster_pipeline(desc)).err(),
+                Some(expected),
+                "{label}"
+            );
+        }
+        assert!(
+            block_on(d.raster_pipeline_with_dynamic_depth_bias(
+                stencil_write_desc.clone(),
+                DynamicDepthBias {
+                    constant: 1,
+                    slope_scale: 0.0,
+                    clamp: 0.0
+                },
+            ))
+            .is_err()
+        );
+    }
+    let depth_pipeline = block_on(d.raster_pipeline(stencil_write_desc)).unwrap();
     let color = d
         .create_texture(&TextureDesc {
             label: None,
@@ -201,7 +278,7 @@ fn stencil_clear_write_and_reference_control_color() {
             dimension: TextureDimension::D2,
             extent: [16, 16, 1],
             array_layers: 2,
-            format: TextureFormat::Depth24PlusStencil8,
+            format,
             mip_levels: 1,
             samples: 1,
             usage: TextureUsage::RENDER_ATTACHMENT,
@@ -226,11 +303,7 @@ fn stencil_clear_write_and_reference_control_color() {
             .collect::<Vec<_>>()
     };
     let colors = views(&color, TextureFormat::Rgba8Unorm, TextureAspects::COLOR);
-    let depths = views(
-        &depth,
-        TextureFormat::Depth24PlusStencil8,
-        TextureAspects::DEPTH | TextureAspects::STENCIL,
-    );
+    let depths = views(&depth, format, aspects);
     let vertex = d
         .create_buffer(&BufferDesc {
             label: None,
@@ -291,29 +364,38 @@ fn stencil_clear_write_and_reference_control_color() {
         (ImageLayout::Undefined, ImageLayout::ColorAttachment),
     )])
     .unwrap();
-    e.transition_resources(&[ResourceTransition::Texture(TextureBarrier {
-        target: Subresources {
-            texture: &depth,
-            aspects: TextureAspects::DEPTH | TextureAspects::STENCIL,
-            mips: 0..1,
-            layers: 0..2,
+    let stencil_write = TextureUses {
+        stages: StageMask::FRAGMENT,
+        accesses: if stencil_only {
+            AccessMask::STENCIL_WRITE
+        } else {
+            AccessMask::DEPTH_WRITE
         },
-        usage: StateTransition {
-            from: empty,
-            to: TextureUses {
-                stages: StageMask::FRAGMENT,
-                accesses: AccessMask::DEPTH_WRITE,
+    };
+    let stencil_barrier = |from, to, layouts| {
+        ResourceTransition::Texture(TextureBarrier {
+            target: Subresources {
+                texture: &depth,
+                aspects,
+                mips: 0..1,
+                layers: 0..2,
             },
-        },
-        layout: Some((ImageLayout::Undefined, ImageLayout::DepthStencilAttachment)),
-        ownership: None,
-    })])
+            usage: StateTransition { from, to },
+            layout: Some(layouts),
+            ownership: None,
+        })
+    };
+    e.transition_resources(&[stencil_barrier(
+        empty,
+        stencil_write,
+        (ImageLayout::Undefined, ImageLayout::DepthStencilAttachment),
+    )])
     .unwrap();
     // Clear both stencil layers, then replace only the second layer's triangle with reference 7.
     for layer in 0..2 {
         let attachment = DepthStencilAttachment {
             view: AttachmentView::Texture(&depths[layer]),
-            depth: Some((LoadOp::Clear(1.0), StoreOp::Store)),
+            depth: (!stencil_only).then_some((LoadOp::Clear(1.0), StoreOp::Store)),
             stencil: Some((LoadOp::Clear(0), StoreOp::Store)),
             depth_read_only: false,
             stencil_read_only: false,
@@ -343,6 +425,20 @@ fn stencil_clear_write_and_reference_control_color() {
         }
         pass.finish().unwrap();
     }
+    if stencil_only {
+        e.transition_resources(&[stencil_barrier(
+            stencil_write,
+            TextureUses {
+                stages: StageMask::FRAGMENT,
+                accesses: AccessMask::STENCIL_READ,
+            },
+            (
+                ImageLayout::DepthStencilAttachment,
+                ImageLayout::DepthReadOnly,
+            ),
+        )])
+        .unwrap();
+    }
     for layer in 0..2 {
         let attachments = [Some(ColorAttachment {
             view: AttachmentView::Texture(&colors[layer]),
@@ -352,10 +448,10 @@ fn stencil_clear_write_and_reference_control_color() {
         })];
         let depth_attachment = DepthStencilAttachment {
             view: AttachmentView::Texture(&depths[layer]),
-            depth: Some((LoadOp::Load, StoreOp::Store)),
+            depth: (!stencil_only).then_some((LoadOp::Load, StoreOp::Store)),
             stencil: Some((LoadOp::Load, StoreOp::Store)),
             depth_read_only: false,
-            stencil_read_only: false,
+            stencil_read_only: stencil_only,
         };
         let mut pass = e
             .begin_raster(&RasterPassDesc {
@@ -456,6 +552,11 @@ fn stencil_clear_write_and_reference_control_color() {
     // SAFETY: the awaited completion point covers the readback.
     let bytes = unsafe { block_on(d.read_after(ticket, &point)).unwrap().bytes };
     let center = 8 * 256 + 8 * 4;
+    println!(
+        "{format:?}: clear layer center {:?}, replace layer center {:?}",
+        &bytes[center..center + 4],
+        &bytes[4096 + center..4096 + center + 4],
+    );
     assert_eq!(
         &bytes[center..center + 4],
         &[0, 0, 0, 255],

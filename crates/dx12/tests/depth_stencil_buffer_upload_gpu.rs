@@ -21,6 +21,12 @@ fn depth_stencil_plane_buffer_upload() {
         }
     }
 }
+
+#[test]
+fn stencil8_plane_buffer_upload() {
+    check(TextureFormat::Stencil8, TextureAspects::STENCIL, 4);
+}
+
 fn check(format: TextureFormat, aspect: TextureAspects, index: u64) {
     let d = block(Dx12Instance::new().unwrap().open_default()).unwrap();
     let lane = d

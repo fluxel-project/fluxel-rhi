@@ -341,14 +341,16 @@ These routes reject wrong UAV format and dimension. The artifact's
 declared operation remains the caller's contract because PSV0 has no
 per-operation 32-bit atomic flag.
 
-**Remaining acceptance.**
-
-For `Stencil8`, verify stencil attachment clear and stencil operations,
-sampled unsigned readback, copy and upload, MSAA admission, and read-only
-stencil views across arrays. Confirm that depth view, transition, load,
-clear, write and bias requests fail. Revisit shared `Stencil8` imports in
-D7.4 when the producer can certify the hidden native depth plane's state
-and preserve it across the ownership handoff.
+**Stencil8 evidence:** Radeon 780M ran stencil clear and replace across
+two layers, read-only stencil comparison, CPU and buffer upload, stencil
+plane copies, and unsigned sampled and raw-byte readbacks. Native DSV and
+stencil SRV facts agree with D2 and D2Array sample-count admission. A 4×
+array SRV returned distinct markers from each sample of two selected
+layers. Public depth views, depth-plane transitions and transfers, depth
+load and clear, depth writes and comparison, and static and dynamic depth
+bias are refused. Revisit shared `Stencil8` imports in D7.4 when the
+producer can certify the hidden native depth plane's state and preserve it
+across the ownership handoff.
 
 **64-bit image formats.** The native DX12 compute route qualifies R64Uint
 atomic add and unsigned min/max independently of storage-buffer or workgroup
