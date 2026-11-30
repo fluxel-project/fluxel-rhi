@@ -197,3 +197,8 @@ required-features = ["examples", "dx12"]
 name = "27_sampler_feedback"
 path = "examples/27_sampler_feedback/main.rs"
 required-features = ["examples", "dx12"]
+
+[[example]]
+name = "28_classic_raster"
+path = "examples/28_classic_raster/main.rs"
+required-features = ["examples", "dx12"]

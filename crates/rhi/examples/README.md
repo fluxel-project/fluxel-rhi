@@ -231,6 +231,9 @@ those advanced examples; this does not change the WGSL baseline for 01–15.
 27. **27 sampler feedback** — Writes DX12 min-mip feedback from HLSL and
     decodes one written and one untouched texel for readback. Run with
     `cargo run -p fluxel-rhi --features examples,dx12 --example 27_sampler_feedback`.
+28. **28 classic raster** — Tessellates a triangular patch and transforms
+    its geometry-stage output, then reads back the shaded result. Run with
+    `cargo run -p fluxel-rhi --features examples,dx12 --example 28_classic_raster`.
 
 Follow the public coordinate contract in [the workspace architecture
 document](../DESIGN.md#shared-design-rules) when interpreting a vertical flip
