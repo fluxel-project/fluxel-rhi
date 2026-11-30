@@ -634,13 +634,14 @@ direct arrays and structures containing an array at any nesting depth.
 
 **Verified:** `wgsl_immediate_gpu` reads back a matrix element, padded nested
 members, and the outer tail after partial DWORD updates on a Radeon 780M.
-It also checks shader creation errors for all three array placements and
-pipeline rejection when the compute immediate range is too short.
+It verifies independent vertex and fragment values in overlapping byte ranges.
+Creation negatives cover all three array placements, a short stage range,
+the 64-byte standard block limit, the DX12 root cost boundary, and an overlap
+with the reserved uniform register.
 
-**Remaining acceptance:** Cover per-stage ranges, root-signature budget, and
-reserved register overlaps. Evaluate array lowering separately for native
-HLSL/DXIL or compatibility push constants when the root-constant ABI preserves
-offsets and indexing.
+**Deferred:** Native HLSL/DXIL and compatibility push-constant arrays require
+a consumer and evidence that the root-constant ABI preserves offsets and
+indexing. Standard WGSL immediate store types exclude arrays.
 
 ### DX12 WGSL composite pointer access
 
@@ -1046,12 +1047,12 @@ verify unchanged state restoration after multiple splits.
 **Status:** Example 13 completes the DX12 presentation smoke. Its first
 RenderDoc replay contains only the black clear. The expected scene includes
 a starfield and ships. A delayed capture with all resources retained timed
-out.
+out. An isolated real-GPU readback runs the same 513 secondary packets and
+produces the expected scene in a matching 1280×720 BGRA8 attachment.
 
-**Acceptance:** Read back the real GPU output of the current secondary
-workload and inspect the starfield and ship geometry. Use that output to
-distinguish the live bundle route from replay behavior before changing the
-example or backend. Keep the windowed presentation evidence separately.
+**Remaining acceptance:** Capture the live swapchain color for this scene
+through a route that supports the native bundles. Preserve the verified
+offscreen render and presentation smoke as separate evidence.
 
 ### P4-AS-ARRAY-VK — Vulkan fixed acceleration-structure arrays
 
@@ -1267,13 +1268,10 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   capability remains separately gated and does not extend WGSL. Reopen only
   after a standardized scalar route, frontend support, exact lowering, and
   boundary-value evidence exist. Do not add private WGSL syntax.
-- **R12, VERIFYING — standard WGSL immediates.** Validate the source type
-  before DX12 lowering. Standard WGSL excludes arrays, including arrays
-  inside nested structures. For eligible matrices and array-free structures,
-  verify byte offsets, indexing, partial writes, stage ranges and the
-  root-signature budget. Track any array experiment under its native or
-  compatibility input route. See [inline constants](#dx12-wgsl-inline-constants)
-  and the [WGSL variable declaration rules](https://www.w3.org/TR/2026/CRD-WGSL-20261106/#var-decls).
+- **R12, VERIFIED — standard WGSL immediates.** The real-GPU evidence and
+  the condition for reopening deferred native array work are recorded in
+  [inline constants](#dx12-wgsl-inline-constants). See the
+  [WGSL variable declaration rules](https://www.w3.org/TR/2026/CRD-WGSL-20261106/#var-decls).
 - **R13, DEFERRED — unrestricted WGSL pointer parameters.** The blocking
   condition is compiler/frontend and lowering support, rather than absence of
   a language extension. Current routes cannot preserve general address-space,
