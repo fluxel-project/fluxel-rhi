@@ -1674,18 +1674,19 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   cross-adapter heap and fence semantics, and a two-adapter workload. A dynamic
   backend dispatcher is `OUT_OF_SCOPE`: it would weaken typed device identity
   and introduce runtime dispatch into the public RHI model.
-- **N01, VERIFYING — CPU-visible DX12 buffers.** Explicit standard upload
-  and readback placement and the OPTIONS16-gated GPU upload heap route are
-  implemented. Verify the actual heap type, CPU write lease, direct GPU reads
-  and readback, and early rejection for unsupported devices, GPU write usage,
-  and read mapping. The GPU upload route keeps the native generic-read state.
-  Shared-handle import and export of GPU upload heaps are unsupported because
-  D3D12 prohibits shared flags for this heap type.
-  Verify custom placement against the node's equivalent upload, readback and
-  GPU upload heap profiles, including a coherent UMA write-back upload.
-  Reject cache and pool requests outside those profiles. In particular, a
-  discrete device-local readback heap has no supported native counterpart.
-  UMA topology alone does not make a default-heap buffer mappable.
+- **N01, LIMITED — CPU-visible DX12 buffers.** Radeon 780M verifies the
+  native DEFAULT, UPLOAD, READBACK, GPU_UPLOAD and CUSTOM allocation types,
+  the CPU write lease and exact GPU copy/readback, and refusal of incompatible
+  mapping modes and GPU write usage. On noncoherent UMA, CUSTOM matches the
+  node's write-combined upload and write-back readback profiles. Both pool
+  requests resolve to L0. The Microsoft Basic Render Driver separately verifies
+  coherent UMA write-back upload in software. Shared-handle import and export
+  of GPU upload heaps remain unsupported because D3D12 prohibits shared flags.
+  Reuse the native-profile fixture on a cache-coherent physical UMA adapter
+  for write-back upload, on a discrete adapter for L1 upload and device-local
+  readback refusal, and on an adapter with OPTIONS16 GPU uploads unavailable
+  for the capability refusal. On any admitted route, verify the native heap
+  properties and exact GPU readback. A default heap remains unmappable on UMA.
 - **N02, VERIFIED — safe completion-bound mapping.** See the
   [verified DX12 completion and readback scope](#dx12-upload-completion-and-texture-transfer-verification).
 - **N03, VERIFYING — retryable DX12 partial submission.** DX12 returns the

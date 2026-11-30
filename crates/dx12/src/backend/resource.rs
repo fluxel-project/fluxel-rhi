@@ -7,9 +7,12 @@
 use super::memory::AllocationRoute;
 use super::*;
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_HEAP_TYPE, D3D12_HEAP_TYPE_CUSTOM, D3D12_HEAP_TYPE_GPU_UPLOAD, D3D12_HEAP_TYPE_READBACK,
-    D3D12_HEAP_TYPE_UPLOAD,
+    D3D12_HEAP_TYPE, D3D12_HEAP_TYPE_GPU_UPLOAD, D3D12_HEAP_TYPE_READBACK, D3D12_HEAP_TYPE_UPLOAD,
 };
+
+#[cfg(all(test, feature = "hardware-tests"))]
+#[path = "../tests/backend/cpu_visible_placement.rs"]
+mod cpu_visible_placement;
 
 impl fluxel_rhi_core::backend::ResourceBackend for Dx12 {
     fn check_resource_device(device: &Dx12Device) -> Result<()> {

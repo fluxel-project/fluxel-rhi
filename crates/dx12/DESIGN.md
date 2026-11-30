@@ -244,14 +244,15 @@ produce failed tickets. Caller-supplied completion and write exclusion are
 still required for direct mapping of shared readback buffers.
 An explicit GPU upload placement uses a committed `GPU_UPLOAD` heap when
 `OPTIONS16.GPUUploadHeapSupported` is true. It shares the host-write and
-GPU-read contract of an upload buffer, including the fixed `GENERIC_READ`
-state. The placement specifies the allocation route. The runtime controls
-actual residency.
+GPU-read contract of an upload buffer and requests `GENERIC_READ` at
+creation. DX12 may start these buffers in `COMMON` and promote them for
+permitted reads. The runtime controls actual residency.
 Explicit custom placement matches the requested cache policy and pool against
 the node's equivalent upload, readback or GPU upload properties. Unified
 memory uses L0 for both pool choices. Discrete device-local upload uses L1
 under the GPU upload capability. Each custom allocation retains the access
-and state contract of its selected profile.
+contract of its selected profile. See the
+[CPU-visible buffer verification scope](../../TODO.md#core-and-dx12-conflict-delivery-ledger).
 
 `Stencil8` uses a D24S8 allocation and exposes its stencil plane. Textures
 with sampled usage use `R24G8_TYPELESS` and an `X24_TYPELESS_G8_UINT` SRV.
