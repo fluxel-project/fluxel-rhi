@@ -282,3 +282,7 @@ mod hardware_tests;
 #[cfg(all(test, feature = "hardware-tests"))]
 #[path = "../../tests/backend/encoder/residency_retirement_gpu.rs"]
 mod residency_tests;
+
+#[cfg(all(test, feature = "hardware-tests"))]
+#[path = "../../tests/backend/encoder/committed_residency_retirement_gpu.rs"]
+mod committed_residency_tests;

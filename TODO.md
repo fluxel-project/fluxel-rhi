@@ -287,13 +287,15 @@ Core tests verify refusal of foreign points and a disabled queue-wait
 capability before backend handoff. Native refusal on an adapter without
 `ID3D12Device3` remains open until one is available.
 
-For committed resource residency, exercise a locally committed default buffer
-and texture, including contents after eviction and restoration, private fence
-queue waits, and resource destruction during an accepted enqueue. Verify that
-pool-backed, explicitly placed, reserved, imported, and CPU-visible resources
-fail the committed residency query. Verify that explicit committed creation
-bypasses pool allocation for shapes normally served by the default pool and
-rejects CPU-visible buffer classes and transient textures.
+**Verified committed resource residency:** Locally committed buffers and
+textures preserve exact contents after synchronous restoration and under both
+asynchronous budget policies. Public queue waits restore contents without a
+host residency wait. Accepted enqueues remain observable after the resource
+and receipt are dropped. A controlled pending fence verifies that quarantine
+keeps the native pageable alive through completion. Explicit creation bypasses
+pool allocation for the same buffer and texture descriptors ordinarily served
+by the pool. Admission rejects CPU-visible buffer classes and transient
+textures, plus pool-backed, placed, reserved, shared and imported resources.
 
 For explicit upload and readback heaps, hold a map lease on one placed buffer
 and verify that every residency transition rejects before native handoff. Map
