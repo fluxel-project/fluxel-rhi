@@ -198,9 +198,11 @@ fn run(index_only: bool) {
             .collect::<Vec<_>>(),
     )
     .unwrap();
-    e.write_buffer(&index, 0, &[0, 0, 1, 0, 2, 0, 0, 0])
+    // The sentinel distinguishes a view starting at byte two from the whole buffer.
+    e.write_buffer(&index, 0, &[7, 0, 0, 0, 1, 0, 2, 0])
         .unwrap();
-    e.write_buffer(&other_index, 0, &[0; 8]).unwrap();
+    e.write_buffer(&other_index, 0, &[7, 0, 0, 0, 0, 0, 0, 0])
+        .unwrap();
     let empty = TextureUses {
         stages: StageMask::EMPTY,
         accesses: AccessMask::EMPTY,
@@ -247,7 +249,7 @@ fn run(index_only: bool) {
     secondary
         .set_index_buffer(
             if index_only { &other_index } else { &index },
-            0..6,
+            2..8,
             IndexFormat::Uint16,
         )
         .unwrap();
@@ -278,7 +280,7 @@ fn run(index_only: bool) {
         .unwrap();
     pass.set_pipeline(&pipeline).unwrap();
     pass.set_vertex_buffer(0, &vertex, 0..72).unwrap();
-    pass.set_index_buffer(&index, 0..6, IndexFormat::Uint16)
+    pass.set_index_buffer(&index, 2..8, IndexFormat::Uint16)
         .unwrap();
     pass.viewport(Viewport {
         x: 0.,

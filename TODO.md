@@ -151,10 +151,14 @@ serialized cache unchanged for both valid and mistyped WGSL overrides.
 Creation rejects the mistyped override and leaves its cache unchanged.
 Creating the valid variant populates the native PSO cache.
 
-**Index buffer views:** Verify that DX12 support, direct recording and
-bundles agree on INDEX usage, element alignment, byte range, and the native
-32-bit view size. Include an aligned Uint16 range whose start is rejected
-for Uint32 and a valid range ending at the buffer boundary.
+**Verified index buffer views:** `index_buffer_view_gpu` checks query,
+direct recording, and bundle parity for usage, device identity, element
+alignment, and byte range. The same byte range starting at byte two admits
+Uint16 and rejects Uint32. Both formats admit an aligned range ending at
+the buffer boundary. `secondary_vertex_restore_gpu` reads back direct and
+bundle draws from a nonzero boundary-ending view. The shared native-size
+validator is tested at each format's greatest aligned 32-bit byte length
+and rejects a 4 GiB view without allocating it.
 
 **Ray dispatch support:** Match the DX12 support query with trace recording
 for valid shader tables and for missing SHADER_TABLE usage, misaligned
