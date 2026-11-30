@@ -2,6 +2,30 @@
 use super::*;
 
 #[test]
+fn typed_uav_load_and_store_require_their_own_format_bits() {
+    use api::StorageAccess::{Atomic, Read, ReadWrite, Write};
+
+    let mut facts = D3D12_FEATURE_DATA_FORMAT_SUPPORT {
+        Support1: D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW,
+        Support2: D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE,
+        ..Default::default()
+    };
+    assert!(typed_storage_access(&facts, None));
+    assert!(typed_storage_access(&facts, Some(Write)));
+    for access in [Read, ReadWrite, Atomic] {
+        assert!(!typed_storage_access(&facts, Some(access)));
+    }
+    facts.Support2 = D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD;
+    assert!(typed_storage_access(&facts, Some(Read)));
+    assert!(!typed_storage_access(&facts, Some(Write)));
+    facts.Support2 |= D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE;
+    assert!(typed_storage_access(&facts, Some(ReadWrite)));
+    assert!(typed_storage_access(&facts, Some(Atomic)));
+    facts.Support1 = D3D12_FORMAT_SUPPORT1_NONE;
+    assert!(!typed_storage_access(&facts, None));
+}
+
+#[test]
 fn float_filterability_requires_single_sample_load_and_filter_support() {
     let load = D3D12_FORMAT_SUPPORT1_SHADER_LOAD;
     let filter = D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE;

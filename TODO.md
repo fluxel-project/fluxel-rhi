@@ -268,12 +268,19 @@ A unit test checks the native load and filter support bits independently.
 Run the existing bind-group refusal and load case on an adapter that exposes
 one of these single-sample formats with shader load but without linear filtering.
 
+**Storage binding evidence:** `storage_texture_admission_gpu` compares
+native typed-UAV load/store bits, `storage_texture_binding_support`,
+single-entry layout creation, and bind-group creation across D2 and D2Array.
+The hardware matrix includes BGRA8, rejects cube storage views, and checks
+that RGBA8 and BGRA8 allocations admit linear storage and sRGB sampled views.
+An HLSL BGRA8 UAV store reads back the expected physical BGRA byte order.
+R32Uint atomic layouts require compute-only visibility. Shader route checks
+distinguish WGSL add and native HLSL exchange/compare-exchange.
+The unit fixture verifies native store-only and load-only bits separately.
+For actual store-only admission, rerun on a DX12 adapter with one of the
+selected formats reporting typed store without typed load.
+
 **Remaining acceptance.**
-Compare `storage_texture_binding_support` with single-entry layout creation
-for read, write, read-write and atomic access. Include typed store-only
-formats, BGRA storage, sRGB view formats, D2Array and unsupported cube storage
-views. Exercise atomic stage restrictions and keep operation-specific checks
-on the shader route.
 Compare `CommandEncoder::resolve_support` with actual DX12 recording for the
 same source and destination regions. Cover incompatible formats, usage,
 sample count, aspects, lane, extent and subresource, plus full and partial
