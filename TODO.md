@@ -835,15 +835,13 @@ mutable aliases and helper calls before claiming broader coverage.
 
 ### DX12 pass-local timestamps
 
-**Status:** Graphics and compute passes can record timestamps at an
-explicit command position. Encoder timestamps, pass-local timestamps and
-resolves share query slot and native lane ordering rules.
-
-**Acceptance:** Write before, between and after pass commands, resolve the
-slots, and confirm their ticks on the producer lane. Cover graphics and
-compute queues, invalid slots and reset and reuse.
-Verify normalized durations use only the valid counter bits, handle one
-wrap, and reject the reserved invalid value before counter arithmetic.
+**Verified:** `query_gpu` reads back encoder and pass timestamps from the
+graphics and dedicated compute queues. The measured intervals cover raster
+begin, an explicit pass command position, and raster end, as well as compute
+timestamps around two dispatches. Both queues resolve on the producer lane
+and reject out-of-range slots. The compute queue resets and reuses the same
+slots after completion. Core tests verify normalization with valid counter
+bits, one wrap, and reserved-sample rejection before timestamp arithmetic.
 
 ### DX12 WGSL sample-frequency shading
 

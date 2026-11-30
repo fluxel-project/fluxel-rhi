@@ -4,6 +4,10 @@ use fluxel_rhi_core::api::*;
 use fluxel_rhi_dx12::Dx12Instance;
 use std::sync::Arc;
 
+#[path = "query_gpu/pass_timestamps.rs"]
+mod pass_timestamps;
+use pass_timestamps::{assert_samples, compute_pass_timestamps, submit_readback};
+
 fn query_to_copy(
     e: &mut CommandEncoder<fluxel_rhi_dx12::Dx12>,
     buffer: &Buffer<fluxel_rhi_dx12::Dx12>,
@@ -35,7 +39,8 @@ use support::block as block_on;
 
 #[test]
 fn timestamps_and_pipeline_statistics_measure_explicit_intervals() {
-    const TIMESTAMP_BYTES: u64 = 2 * QueryKind::Timestamp.result_stride();
+    const TIMESTAMP_COUNT: u32 = 5;
+    const TIMESTAMP_BYTES: u64 = TIMESTAMP_COUNT as u64 * QueryKind::Timestamp.result_stride();
     const STATISTICS_BYTES: u64 = QueryKind::PipelineStatistics.result_stride();
     const RESULT_BYTES: u64 = TIMESTAMP_BYTES + 2 * STATISTICS_BYTES;
     let d = block_on(Dx12Instance::new().unwrap().open_default()).unwrap();
@@ -55,12 +60,13 @@ fn timestamps_and_pipeline_statistics_measure_explicit_intervals() {
         .unwrap()
         .id;
     let ts = d.queries(QueryKind::Timestamp).unwrap();
+    assert!(caps.timestamp_raster_pass);
     assert!(ts.timestamp_frequency(lane).unwrap() > 0);
     let stats = d.queries(QueryKind::PipelineStatistics).unwrap();
     let tq = ts
         .create(&QueryDesc {
             kind: QueryKind::Timestamp,
-            count: 2,
+            count: TIMESTAMP_COUNT,
         })
         .unwrap();
     let sq = stats
@@ -260,7 +266,7 @@ fn timestamps_and_pipeline_statistics_measure_explicit_intervals() {
     let colors = [Some(ColorAttachment {
         view: AttachmentView::Texture(&view),
         resolve_target: None,
-        load: LoadOp::Clear(ClearColor::Float([0.0, 0.0, 0.0, 1.0])),
+        load: LoadOp::Clear(ClearColor::Float([0.0; 4])),
         store: StoreOp::Store,
     })];
     let draw = |e: &mut CommandEncoder<_>, timestamped: bool, instances| {
@@ -278,8 +284,8 @@ fn timestamps_and_pipeline_statistics_measure_explicit_intervals() {
                 multiview_mask: None,
                 timestamp_writes: timestamped.then_some(PassTimestampWrites {
                     set: &tq,
-                    begin: Some(0),
-                    end: Some(1),
+                    begin: Some(1),
+                    end: Some(3),
                 }),
                 occlusion_query_set: None,
                 secondary_inheritance: None,
@@ -303,6 +309,13 @@ fn timestamps_and_pipeline_statistics_measure_explicit_intervals() {
         .unwrap();
         pass.set_pipeline(&pipeline).unwrap();
         pass.set_vertex_buffer(0, &vertex, 0..72).unwrap();
+        if timestamped {
+            assert_eq!(
+                ts.raster_timestamp(&mut pass, &tq, TIMESTAMP_COUNT),
+                Err(Error::InvalidRange)
+            );
+            ts.raster_timestamp(&mut pass, &tq, 2).unwrap();
+        }
         pass.draw(0..3, 0..instances).unwrap();
         pass.finish().unwrap();
     };
@@ -316,58 +329,25 @@ fn timestamps_and_pipeline_statistics_measure_explicit_intervals() {
     draw(&mut e, false, 2);
     dispatch(&mut e, 2);
     stats.begin_statistics(&mut e, &sq, 0).unwrap();
+    ts.timestamp(&mut e, &tq, 0).unwrap();
     draw(&mut e, true, 1);
+    ts.timestamp(&mut e, &tq, 4).unwrap();
     stats.end_statistics(&mut e).unwrap();
     stats.begin_statistics(&mut e, &sq, 1).unwrap();
     dispatch(&mut e, 3);
     stats.end_statistics(&mut e).unwrap();
     draw(&mut e, false, 4);
     dispatch(&mut e, 5);
-    ts.resolve(&mut e, &tq, 0..2, &dst, 0).unwrap();
+    ts.resolve(&mut e, &tq, 0..TIMESTAMP_COUNT, &dst, 0)
+        .unwrap();
     stats
         .resolve(&mut e, &sq, 0..2, &dst, TIMESTAMP_BYTES)
         .unwrap();
     query_to_copy(&mut e, &dst, RESULT_BYTES);
     let ticket = e.readback_buffer(&dst, 0..RESULT_BYTES).unwrap();
-    let work = e.finish().unwrap();
-    let id = PlanId {
-        device: d.id(),
-        ordinal: 755311,
-    };
-    // SAFETY: the single step and recorded work share the device and lane.
-    let plan = unsafe {
-        SubmissionPlan::from_compiled(
-            id,
-            Arc::from([StepDesc {
-                lane,
-                kind: StepKind::Commands,
-                waits: vec![],
-            }]),
-        )
-    };
-    let step = plan.step(0);
-    // SAFETY: work is submitted once in its matching plan.
-    let outcome = unsafe {
-        d.queue().submit(SubmitPacket {
-            plan,
-            steps: vec![BoundStep {
-                step,
-                payload: StepPayload::Commands(vec![work]),
-            }],
-            completion: CompletionRequest::End,
-        })
-    };
-    let point = match outcome {
-        SubmitOutcome::Accepted(r) => r.checkpoints.into_iter().next().unwrap().point,
-        _ => panic!("submission rejected"),
-    };
-    block_on(d.wait_completion(&point)).unwrap();
-    // SAFETY: the awaited point covers this readback ticket.
-    let bytes = unsafe { block_on(d.read_after(ticket, &point)).unwrap().bytes };
-    let first = u64::from_ne_bytes(bytes[0..8].try_into().unwrap());
-    let second = u64::from_ne_bytes(bytes[8..16].try_into().unwrap());
-    assert!(first > 0 && second >= first, "{first}, {second}");
+    let bytes = submit_readback(&d, lane, e, ticket, 755311);
     assert_eq!(bytes.len() as u64, RESULT_BYTES);
+    assert_samples(&ts, lane, &bytes[..TIMESTAMP_BYTES as usize]);
     let decode_slot = |slot: u64| -> [u64; 11] {
         let start = (TIMESTAMP_BYTES + slot * STATISTICS_BYTES) as usize;
         std::array::from_fn(|field| {
@@ -382,6 +362,7 @@ fn timestamps_and_pipeline_statistics_measure_explicit_intervals() {
     let compute_counts = decode_slot(1);
     assert_eq!(compute_counts, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12]);
     println!("direct-list intervals: raster {raster_counts:?}, compute {compute_counts:?}");
+    compute_pass_timestamps(&d, &compute_pipeline);
 }
 
 #[test]

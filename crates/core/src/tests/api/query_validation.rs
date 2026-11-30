@@ -6,6 +6,7 @@ thread_local! {
     static CALLS: Cell<u32> = const { Cell::new(0) };
     static QUERY_SUPPORTED_CALLS: Cell<u32> = const { Cell::new(0) };
     static PASS_STATISTICS_FIELDS_CALLS: Cell<u32> = const { Cell::new(0) };
+    static INVALID_TIMESTAMP: Cell<Option<u64>> = const { Cell::new(None) };
 }
 fn called() {
     CALLS.with(|c| c.set(c.get() + 1));
@@ -15,6 +16,11 @@ fn calls() -> u32 {
 }
 
 impl QueryBackend for NativeShared {
+    fn timestamp_result_format(_: &Arc<()>) -> TimestampResultFormat {
+        TimestampResultFormat {
+            invalid_value: INVALID_TIMESTAMP.with(Cell::get),
+        }
+    }
     fn query_supported(_: &Arc<()>, _: QueryKind) -> bool {
         QUERY_SUPPORTED_CALLS.with(|calls| calls.set(calls.get() + 1));
         true
@@ -250,6 +256,57 @@ fn timestamp_result_format_preserves_zero_and_detects_reserved_slot() {
         None
     );
 }
+
+#[test]
+fn timestamp_elapsed_uses_valid_bits_and_rejects_reserved_samples_before_arithmetic() {
+    let clock = TimestampClock {
+        period_ns: 2.5,
+        valid_bits: 8,
+    };
+    assert_eq!(clock.elapsed_ns(0x72fe, 0x1103), Some(12.5));
+    assert_eq!(clock.elapsed_ns(0x0120, 0xab22), Some(5.0));
+    assert_eq!(
+        TimestampClock {
+            valid_bits: 64,
+            ..clock
+        }
+        .elapsed_ns(u64::MAX, 1),
+        Some(5.0)
+    );
+
+    let id = DeviceId::allocate().unwrap();
+    let lane = LaneId {
+        device: id,
+        ordinal: 0,
+    };
+    let caps = DeviceCapabilities {
+        timestamp: true,
+        lanes: Arc::from([LaneInfo {
+            id: lane,
+            class: LaneClass::Graphics,
+            routes: vec![],
+        }]),
+        ..Default::default()
+    };
+    // SAFETY: the mock device and its lane belong to this freshly allocated ID.
+    let device = unsafe { Device::<NativeShared>::from_native(id, Arc::new(()), caps) };
+    let timestamps = device.queries(QueryKind::Timestamp).unwrap();
+    INVALID_TIMESTAMP.with(|sentinel| sentinel.set(Some(u64::MAX)));
+    assert_eq!(
+        timestamps.elapsed_timestamp_ns(lane, u64::MAX, 1),
+        Err(Error::InvalidState)
+    );
+    assert_eq!(
+        timestamps.elapsed_timestamp_ns(lane, 1, u64::MAX),
+        Err(Error::InvalidState)
+    );
+    INVALID_TIMESTAMP.with(|sentinel| sentinel.set(None));
+    assert_eq!(
+        timestamps.elapsed_timestamp_ns(lane, 0, 1),
+        Err(Error::Unsupported("timestamp clock"))
+    );
+}
+
 #[test]
 fn query_domain_and_bounds_are_checked_before_backend() {
     CALLS.with(|c| c.set(0));
