@@ -563,15 +563,6 @@ register, a fixed span beyond layout capacity, an unbounded span on a fixed
 layout, and oversized bind-group arrays. DXIL support and creation report the
 same errors, and HLSL creation reports those errors after linking.
 
-### DX12 holes in texture descriptor arrays
-
-Exercise fixed arrays with holes and runtime arrays shorter than the native
-descriptor range. Cover sampled type, view dimension, and multisampling,
-plus exact typed storage format and dimension. Check the native descriptor
-type and draw or dispatch under GPU validation. Read back a populated slot
-after a hole and confirm that recording retains its resource through
-completion.
-
 ### DX12 storage buffer binding admission
 
 Exercise static and dynamic storage bindings with raw and structured views.
@@ -1223,6 +1214,12 @@ requiring GPU or presentation behavior needs real Apple-target evidence.
 - The fixed, fully-bound compute WGSL DX12 storage-buffer and uniform-buffer
   non-uniform routes are resolved. Runtime/partial arrays, dynamic offsets,
   non-compute stages, and mismatched shader/layout metadata remain unavailable.
+- DX12 texture descriptor array holes are covered by native descriptor checks
+  for sampled type, view dimension, multisampling, and typed storage formats.
+  GPU-based validation and readback cover fixed and short runtime arrays,
+  accessed D2 sampled and D2/D2Array storage slots after holes, and recording
+  retention after caller handles are dropped. The shaders access populated
+  slots only.
 - First-pass test-suite consolidation across the RHI crates is complete. The
   inventories and review record are in the local Temp archive; no backend
   capability change was part of that work.

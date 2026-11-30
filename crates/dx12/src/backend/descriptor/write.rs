@@ -11,6 +11,10 @@ use windows::Win32::Graphics::{
     Dxgi::Common::{DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_UNKNOWN},
 };
 
+#[cfg(test)]
+#[path = "../../tests/backend/null_texture_descriptors.rs"]
+mod tests;
+
 /// Initializes an inaccessible array element without retaining a resource.
 /// Null views match the binding's native type. Shaders must not access holes.
 pub(super) fn write_hole(
@@ -29,20 +33,7 @@ pub(super) fn write_hole(
             dimension,
             multisampled,
         } => {
-            use api::TextureFormat as F;
-            let format = match sample {
-                api::TextureSampleType::Float => F::Rgba8Unorm,
-                api::TextureSampleType::Depth | api::TextureSampleType::UnfilterableFloat => {
-                    F::R32Float
-                }
-                api::TextureSampleType::Sint => F::R32Sint,
-                api::TextureSampleType::Uint => F::R32Uint,
-            };
-            let desc = super::super::texture::sampled_color_desc(
-                &null_texture_view(format, dimension),
-                multisampled,
-                D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-            );
+            let desc = null_sampled_desc(sample, dimension, multisampled);
             // SAFETY: the null SRV has the shader's numeric type and dimension,
             // and `view` belongs to the reserved descriptor range.
             unsafe {
@@ -56,8 +47,7 @@ pub(super) fn write_hole(
         api::BindingType::StorageTexture {
             format, dimension, ..
         } => {
-            let desc =
-                super::super::texture::storage_color_desc(&null_texture_view(format, dimension), 1);
+            let desc = null_storage_desc(format, dimension);
             // SAFETY: layout admission qualified the UAV's format and dimension.
             // The null UAV has no resource or counter to retain.
             unsafe {
@@ -149,6 +139,32 @@ pub(super) fn write_hole(
             }
         }
     }
+}
+
+fn null_sampled_desc(
+    sample: api::TextureSampleType,
+    dimension: api::TextureViewDimension,
+    multisampled: bool,
+) -> D3D12_SHADER_RESOURCE_VIEW_DESC {
+    use api::TextureFormat as F;
+    let format = match sample {
+        api::TextureSampleType::Float => F::Rgba8Unorm,
+        api::TextureSampleType::Depth | api::TextureSampleType::UnfilterableFloat => F::R32Float,
+        api::TextureSampleType::Sint => F::R32Sint,
+        api::TextureSampleType::Uint => F::R32Uint,
+    };
+    super::super::texture::sampled_color_desc(
+        &null_texture_view(format, dimension),
+        multisampled,
+        D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+    )
+}
+
+fn null_storage_desc(
+    format: api::TextureFormat,
+    dimension: api::TextureViewDimension,
+) -> D3D12_UNORDERED_ACCESS_VIEW_DESC {
+    super::super::texture::storage_color_desc(&null_texture_view(format, dimension), 1)
 }
 
 fn null_texture_view(
