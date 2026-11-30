@@ -114,11 +114,10 @@ creation for all six sampled dimensions. Multisampling is admitted for 2D
 and 2D arrays only, with GPU readback for both. Single-sample cube and
 cube-array layouts are admitted.
 
-**Remaining texture view support:**
-For cube views, compare query and creation for the typed SRV format's native
-cube support. Read back samples from selected depth cube faces and from a
-cube-array view with a nonzero first face. Cover the zero-based single cube
-and a depth/stencil view that requests both aspects as a sampled cube.
+**Verified sampled depth cube views:** `depth_srv_admission_gpu` compares the
+typed SRV's native cube support with query and creation, rejects combined
+depth/stencil sampled cube views, and reads distinct depths from all six
+faces of a zero-based cube and both cubes of an array beginning at layer one.
 
 **Pipeline attachment support:** Compare the DX12 query with raster and mesh
 pipeline creation for exact multisample counts across all occupied color slots

@@ -213,15 +213,16 @@ fn depth_cube_uses_plane_cube_support_with_layered_allocation() {
                     aspects: TextureAspects::DEPTH | TextureAspects::STENCIL,
                     ..desc
                 };
-                assert!(
-                    device
-                        .texture_view_usage_support(&texture, &combined, usage)
-                        .is_err()
+                let error = Error::Unsupported("DX12 sampled cube view needs one aspect");
+                assert_eq!(
+                    device.texture_view_usage_support(&texture, &combined, usage),
+                    Err(error.clone())
                 );
-                assert!(
+                assert_eq!(
                     device
                         .create_texture_view_with_usage(&texture, &combined, usage)
-                        .is_err()
+                        .err(),
+                    Some(error)
                 );
             }
         }
