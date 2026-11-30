@@ -1110,10 +1110,10 @@ submission admission check device health before allocating or issuing work.
 an injected terminal signal failure reports the issued mapping without a
 checkpoint. The isolated Radeon 780M fixture drops the public handles and
 proves that the quarantined device, texture and heap owners all remain alive.
-Verify a nonzero 3D attachment slice at a nonzero mip through drawing,
-float clears and integer clears. Read back adjacent slices to check
-isolation. Reject volume resolve destinations. Reopen 2D MSAA resolve to
-a volume slice only with a specified resolve-and-copy path and workload.
+**Verified 3D attachment slices:** `volume_attachment_gpu` draws and clears
+floating-point and integer colors in slice 2 of mip 1, then reads back the
+entire mip to check the other slices were preserved. Standalone resolve
+support and execution, and raster-pass resolve, reject a volume destination.
 Check the requested sample count and the reported alternatives against texture
 creation for the same format, dimension, mip count, and usage.
 Compare storage layout admission with actual typed UAV view creation for
