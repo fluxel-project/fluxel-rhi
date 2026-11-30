@@ -221,6 +221,10 @@ those advanced examples; this does not change the WGSL baseline for 01–15.
     words, then clears predication and verifies which copy reached the
     readback buffer. Run with
     `cargo run -p fluxel-rhi --features examples,dx12 --example 24_predication`.
+25. **25 sample positions** — Programs two 4× MSAA sample-location patterns
+    on one DX12 device, resolves both draws, and verifies that their edge
+    coverage differs in readback. Run with
+    `cargo run -p fluxel-rhi --features examples,dx12 --example 25_sample_positions`.
 
 Follow the public coordinate contract in [the workspace architecture
 document](../DESIGN.md#shared-design-rules) when interpreting a vertical flip

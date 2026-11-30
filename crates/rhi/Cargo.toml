@@ -182,3 +182,8 @@ required-features = ["examples"]
 name = "24_predication"
 path = "examples/24_predication/main.rs"
 required-features = ["examples", "dx12"]
+
+[[example]]
+name = "25_sample_positions"
+path = "examples/25_sample_positions/main.rs"
+required-features = ["examples", "dx12"]
