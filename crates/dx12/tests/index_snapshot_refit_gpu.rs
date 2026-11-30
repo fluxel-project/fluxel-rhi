@@ -9,25 +9,39 @@ use std::sync::Arc;
 mod support;
 use support::block;
 
-const QUERY: &[u8] = br#"
-@group(0) @binding(0) var scene: acceleration_structure;
-@group(0) @binding(1) var output: texture_storage_2d<rgba8unorm, write>;
-@compute @workgroup_size(1) fn main() {
-  var query: ray_query;
-  rayQueryInitialize(&query, scene, RayDesc(1u, 255u, 0.0, 10.0, vec3<f32>(0.0, 0.0, -1.0), vec3<f32>(0.0, 0.0, 1.0)));
-  while (rayQueryProceed(&query)) {}
-  let hit = rayQueryGetCommittedIntersection(&query);
-  textureStore(output, vec2<i32>(0, 0), select(vec4<f32>(0.0, 1.0, 0.0, 1.0), vec4<f32>(1.0, 0.0, 0.0, 1.0), hit.kind == 1u));
-}
-"#;
+#[path = "index_snapshot_refit/submission.rs"]
+mod submission;
+#[path = "index_snapshot_refit/timing.rs"]
+mod timing;
+#[path = "index_snapshot_refit/traversal.rs"]
+mod traversal;
+use traversal::query_and_readback;
 
 #[test]
 fn indexed_blas_refit_uses_captured_u16_and_u32_indices() {
-    run(IndexFormat::Uint16);
-    run(IndexFormat::Uint32);
+    run(IndexFormat::Uint16, Case::SameQueue);
+    run(IndexFormat::Uint32, Case::SameQueue);
 }
 
-fn run(format: IndexFormat) {
+#[test]
+fn indexed_blas_refit_rejects_a_different_snapshot() {
+    run(IndexFormat::Uint16, Case::DifferentSnapshot);
+}
+
+#[test]
+fn indexed_blas_refit_waits_for_the_snapshot_on_another_queue() {
+    run(IndexFormat::Uint16, Case::CrossQueue);
+    run(IndexFormat::Uint32, Case::CrossQueue);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Case {
+    SameQueue,
+    DifferentSnapshot,
+    CrossQueue,
+}
+
+fn run(format: IndexFormat, case: Case) {
     let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
     if !device.capabilities().ray_query {
         eprintln!("SKIP: ray query unavailable");
@@ -38,12 +52,25 @@ fn run(format: IndexFormat) {
         eprintln!("SKIP: indexed BLAS snapshots unavailable");
         return;
     }
-    let lane = device
+    let direct = device
         .lanes()
         .iter()
         .find(|lane| lane.class == LaneClass::Graphics)
         .unwrap()
         .id;
+    let compute = if case == Case::CrossQueue {
+        let Some(lane) = device
+            .lanes()
+            .iter()
+            .find(|lane| lane.class == LaneClass::Compute)
+        else {
+            eprintln!("SKIP: DX12 compute queue unavailable");
+            return;
+        };
+        Some(lane.id)
+    } else {
+        None
+    };
     let buffer = |size, usage| {
         device
             .create_buffer(&BufferDesc {
@@ -69,10 +96,7 @@ fn run(format: IndexFormat) {
         count: 3,
         format,
     };
-    let mut encoder = device.encoder(lane).unwrap();
-    encoder
-        .write_buffer(&vertices, 0, &triangle_pair(4.0))
-        .unwrap();
+    let mut encoder = device.encoder(direct).unwrap();
     encoder
         .write_buffer(&indices, 0, &index_bytes(format, [0, 1, 2]))
         .unwrap();
@@ -95,12 +119,32 @@ fn run(format: IndexFormat) {
     let accel_write = state(StageMask::ACCELERATION, AccessMask::ACCEL_WRITE);
     let copy_read = state(StageMask::COPY, AccessMask::COPY_READ);
     encoder
-        .transition_resources(&[
-            transition(&vertices, 72, empty, accel_read),
-            transition(&indices, 3 * index_width, empty, copy_read),
-        ])
+        .transition_resources(&[transition(&indices, 3 * index_width, empty, copy_read)])
         .unwrap();
-    let snapshot = ray.snapshot_indices(&mut encoder, &index_source).unwrap();
+    let (snapshot, timing) = timing::capture(&device, &ray, direct, &mut encoder, &index_source);
+    assert_eq!(snapshot.byte_len(), 3 * index_width);
+    let producer = if let Some(compute) = compute {
+        // Keep the public source buffer on its original queue. Only the private
+        // snapshot crosses the dependency to the consumer.
+        encoder
+            .transition_resources(&[transition(&indices, 3 * index_width, copy_read, empty)])
+            .unwrap();
+        encoder
+            .write_buffer(&indices, 0, &index_bytes(format, [3, 4, 5]))
+            .unwrap();
+        let work = encoder.finish().unwrap();
+        encoder = device.encoder(compute).unwrap();
+        Some((direct, work))
+    } else {
+        None
+    };
+    let lane = compute.unwrap_or(direct);
+    encoder
+        .write_buffer(&vertices, 0, &triangle_pair(4.0))
+        .unwrap();
+    encoder
+        .transition_resources(&[transition(&vertices, 72, empty, accel_read)])
+        .unwrap();
     let blas_desc = AccelerationDesc {
         input: AccelerationInput::Blas(vec![AccelerationGeometry::SnapshotTriangles {
             vertices: vertices.clone(),
@@ -126,23 +170,70 @@ fn run(format: IndexFormat) {
             accel_write,
         )])
         .unwrap();
-    // The captured [0,1,2] initially addresses the triangle at x=4, so it
-    // misses the later ray from x=0.  The original index buffer is then
-    // changed to [3,4,5], which continues to select the x=4 triangle.
+    // The captured [0,1,2] initially addresses the triangle at x=4. The
+    // overwritten source [3,4,5] continues to address that location after refit.
     ray.build(&mut encoder, &blas, &blas_scratch, &blas_desc)
         .unwrap();
     encoder
-        .transition_resources(&[
-            transition(&vertices, 72, accel_read, empty),
-            transition(&indices, 3 * index_width, copy_read, empty),
-        ])
+        .transition_resources(&[transition(&vertices, 72, accel_read, empty)])
         .unwrap();
     encoder
         .write_buffer(&vertices, 0, &triangle_pair(0.0))
         .unwrap();
-    encoder
-        .write_buffer(&indices, 0, &index_bytes(format, [3, 4, 5]))
-        .unwrap();
+    if producer.is_none() {
+        encoder
+            .transition_resources(&[transition(&indices, 3 * index_width, copy_read, empty)])
+            .unwrap();
+        encoder
+            .write_buffer(&indices, 0, &index_bytes(format, [3, 4, 5]))
+            .unwrap();
+    }
+    if case == Case::DifferentSnapshot {
+        encoder
+            .transition_resources(&[transition(&indices, 3 * index_width, empty, copy_read)])
+            .unwrap();
+        let other_snapshot = ray.snapshot_indices(&mut encoder, &index_source).unwrap();
+        let incompatible = AccelerationDesc {
+            input: AccelerationInput::Blas(vec![AccelerationGeometry::SnapshotTriangles {
+                vertices: vertices.clone(),
+                vertex_offset: 0,
+                vertex_count: 6,
+                vertex_format: VertexFormat::Float32(3),
+                stride: 12,
+                indices: other_snapshot,
+                opaque: true,
+                transform: None,
+            }]),
+            fast_trace: true,
+            allow_update: true,
+        };
+        encoder
+            .transition_resources(&[
+                transition(&vertices, 72, empty, accel_read),
+                transition(
+                    &blas_scratch,
+                    blas_sizes.scratch_bytes,
+                    accel_write,
+                    accel_write,
+                ),
+                ResourceTransition::Acceleration {
+                    target: &blas,
+                    before: AccessScope {
+                        stages: StageMask::ACCELERATION,
+                        accesses: AccessMask::ACCEL_WRITE,
+                    },
+                    after: AccessScope {
+                        stages: StageMask::ACCELERATION,
+                        accesses: AccessMask::ACCEL_READ | AccessMask::ACCEL_WRITE,
+                    },
+                },
+            ])
+            .unwrap();
+        ray.update(&mut encoder, &blas, &blas_scratch, &incompatible)
+            .unwrap();
+        submit_rejected(&device, lane, encoder.finish().unwrap());
+        return;
+    }
     encoder
         .transition_resources(&[
             transition(&vertices, 72, empty, accel_read),
@@ -224,196 +315,18 @@ fn run(format: IndexFormat) {
             },
         }])
         .unwrap();
-    query_and_readback(&device, lane, encoder, &tlas);
-}
-
-fn query_and_readback(
-    device: &Device<Dx12>,
-    lane: LaneId,
-    mut encoder: CommandEncoder<Dx12>,
-    tlas: &AccelerationStructure<Dx12>,
-) {
-    let texture = device
-        .create_texture(&TextureDesc {
-            label: None,
-            dimension: TextureDimension::D2,
-            extent: [1, 1, 1],
-            array_layers: 1,
-            format: TextureFormat::Rgba8Unorm,
-            mip_levels: 1,
-            samples: 1,
-            usage: TextureUsage::STORAGE_BINDING | TextureUsage::COPY_SRC,
-            view_formats: vec![],
-        })
-        .unwrap();
-    let view = device
-        .create_view(
-            &texture,
-            &TextureViewDesc {
-                format: TextureFormat::Rgba8Unorm,
-                dimension: TextureViewDimension::D2,
-                aspects: TextureAspects::COLOR,
-                mips: 0..1,
-                layers: 0..1,
-            },
-        )
-        .unwrap();
-    let layout = device
-        .create_bind_group_layout(&BindGroupLayoutDesc {
-            label: None,
-            entries: vec![
-                BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: vec![ShaderStage::Compute],
-                    ty: BindingType::AccelerationStructure,
-                    count: BindingCount::One,
-                    partially_bound: false,
-                    nonuniform_indexing: false,
-                },
-                BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: vec![ShaderStage::Compute],
-                    ty: BindingType::StorageTexture {
-                        format: TextureFormat::Rgba8Unorm,
-                        dimension: TextureViewDimension::D2,
-                        access: StorageAccess::Write,
-                    },
-                    count: BindingCount::One,
-                    partially_bound: false,
-                    nonuniform_indexing: false,
-                },
-            ],
-        })
-        .unwrap();
-    let group = device
-        .create_bind_group(&BindGroupDesc {
-            label: None,
-            layout: &layout,
-            entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: BindingResource::Acceleration(tlas),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: BindingResource::TextureView(&view),
-                },
-            ],
-        })
-        .unwrap();
-    let pipeline_layout = device
-        .create_pipeline_layout(&PipelineLayoutDesc {
-            label: None,
-            groups: &[&layout],
-            push_constants: &[],
-        })
-        .unwrap();
-    let shader = block(device.shader(ShaderDesc {
-        label: None,
-        format: ShaderFormat::Wgsl,
-        bytes: Arc::from(QUERY),
-        entries: vec![ShaderEntryPoint {
-            name: "main".into(),
-            stage: ShaderStage::Compute,
-            workgroup_size: Some([1, 1, 1]),
-        }],
-        required_features: vec![SHADER_FEATURE_RAY_QUERY.into()],
-    }))
-    .unwrap();
-    let pipeline = block(
-        device
-            .compute()
-            .unwrap()
-            .create_pipeline(ComputePipelineDesc {
-                label: None,
-                layout: pipeline_layout,
-                compute: PipelineStage {
-                    module: shader,
-                    entry: "main".into(),
-                    constants: vec![],
-                },
-                cache: None,
-                required_subgroup_size: None,
-            }),
-    )
-    .unwrap();
-    let readback = device
-        .create_buffer(&BufferDesc {
-            label: None,
-            size: 256,
-            usage: BufferUsage::COPY_DST | BufferUsage::MAP_READ,
-            memory: MemoryClass::Readback,
-        })
-        .unwrap();
-    let range = || Subresources {
-        texture: &texture,
-        aspects: TextureAspects::COLOR,
-        mips: 0..1,
-        layers: 0..1,
-    };
-    encoder
-        .transition_resources(&[ResourceTransition::Texture(TextureBarrier {
-            target: range(),
-            usage: StateTransition {
-                from: TextureUses {
-                    stages: StageMask::EMPTY,
-                    accesses: AccessMask::EMPTY,
-                },
-                to: TextureUses {
-                    stages: StageMask::COMPUTE,
-                    accesses: AccessMask::SHADER_WRITE,
-                },
-            },
-            layout: Some((ImageLayout::Undefined, ImageLayout::General)),
-            ownership: None,
-        })])
-        .unwrap();
-    let mut pass = device.compute().unwrap().begin(&mut encoder).unwrap();
-    pass.set_pipeline(&pipeline).unwrap();
-    pass.set_bind_group(0, &group, &[]).unwrap();
-    pass.dispatch([1, 1, 1]).unwrap();
-    pass.finish().unwrap();
-    encoder
-        .transition_resources(&[ResourceTransition::Texture(TextureBarrier {
-            target: range(),
-            usage: StateTransition {
-                from: TextureUses {
-                    stages: StageMask::COMPUTE,
-                    accesses: AccessMask::SHADER_WRITE,
-                },
-                to: TextureUses {
-                    stages: StageMask::COPY,
-                    accesses: AccessMask::COPY_READ,
-                },
-            },
-            layout: Some((ImageLayout::General, ImageLayout::CopySrc)),
-            ownership: None,
-        })])
-        .unwrap();
-    encoder
-        .texture_to_buffer(
-            TextureRegion {
-                texture: &texture,
-                mip: 0,
-                origin: [0, 0, 0],
-                extent: [1, 1, 1],
-                aspect: TextureAspects::COLOR,
-            },
-            &readback,
-            TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: 256,
-                rows_per_image: 1,
-            },
-        )
-        .unwrap();
-    let ticket = encoder.readback_buffer(&readback, 0..256).unwrap();
-    let work = encoder.finish().unwrap();
-    let point = submit(device, lane, work);
-    block(device.wait_completion(&point)).unwrap();
-    // SAFETY: the submitted completion covers this readback ticket.
-    let bytes = unsafe { block(device.read_after(ticket, &point)).unwrap().bytes };
-    assert_eq!(&bytes[..4], &[255, 0, 0, 255]);
+    drop(blas_desc);
+    drop(tlas_desc);
+    drop((
+        vertices,
+        index_source,
+        indices,
+        snapshot,
+        blas,
+        blas_scratch,
+        tlas_scratch,
+    ));
+    query_and_readback(&device, lane, encoder, tlas, producer, timing);
 }
 
 fn triangle_pair(first_x: f32) -> Vec<u8> {
@@ -450,12 +363,12 @@ fn index_bytes(format: IndexFormat, values: [u32; 3]) -> Vec<u8> {
     }
 }
 
-fn submit(device: &Device<Dx12>, lane: LaneId, work: RecordedWork<Dx12>) -> CompletionPoint<Dx12> {
+fn submit_rejected(device: &Device<Dx12>, lane: LaneId, work: RecordedWork<Dx12>) {
     let plan = unsafe {
         SubmissionPlan::from_compiled(
             PlanId {
                 device: device.id(),
-                ordinal: 181_802,
+                ordinal: 181_803,
             },
             Arc::from([StepDesc {
                 lane,
@@ -465,7 +378,7 @@ fn submit(device: &Device<Dx12>, lane: LaneId, work: RecordedWork<Dx12>) -> Comp
         )
     };
     let step = plan.step(0);
-    match unsafe {
+    let outcome = unsafe {
         device.queue().submit(SubmitPacket {
             plan,
             steps: vec![BoundStep {
@@ -474,8 +387,12 @@ fn submit(device: &Device<Dx12>, lane: LaneId, work: RecordedWork<Dx12>) -> Comp
             }],
             completion: CompletionRequest::End,
         })
-    } {
-        SubmitOutcome::Accepted(receipt) => receipt.checkpoints.into_iter().next().unwrap().point,
-        _ => panic!("snapshot-refit submission rejected"),
-    }
+    };
+    assert!(matches!(
+        outcome,
+        SubmitOutcome::Rejected {
+            error: Error::InvalidState,
+            ..
+        }
+    ));
 }

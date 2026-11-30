@@ -1295,16 +1295,17 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   where its fields are available. Do not advertise a DX12 boundary snapshot
   derived from interval totals. Acceptance covers query interval/readback and
   every claimed pass-statistics field.
-- **R18, VERIFYING — indexed BLAS refit.** Core records an explicit GPU copy
+- **R18, VERIFIED — indexed BLAS refit.** Core records an explicit GPU copy
   into an opaque immutable snapshot. DX12 checks initialization at submission
   and requires the snapshot from the initial build for every refit. The graph
   supplies source state and ordering. Ordinary mutable indexed input remains
   available for builds. Reopen mutable-input refit only with an independently
   provable immutability contract. `index_snapshot_refit_gpu` verifies both index
-  widths in one ordered packet by overwriting the source indices, moving the
-  captured triangle, and reading back the new hit. Remaining acceptance covers
-  different-snapshot rejection, cross-queue ordering, owner lifetime, and the
-  measured copy cost.
+  widths on one queue and with an explicit Graphics-to-Compute dependency. It
+  overwrites the source indices, moves the captured triangle, drops the caller's
+  resource handles before submit, and reads back the new hit. Submission rejects
+  refit with a different snapshot. GPU timestamps bracket the 6- and 12-byte
+  copies and their private resource transitions.
 - **R19, VERIFYING — GPU-generated TLAS instances.** Core exposes the logical
   record layout, explicit pack, and its dispatch and byte costs. DX12 retains
   the typed BLAS table and uses a zero traversal mask for invalid records,
