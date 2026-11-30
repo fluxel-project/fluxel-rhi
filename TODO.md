@@ -882,11 +882,16 @@ invalid aliasing, and undersized storage.
 
 ### DX12 conservative rasterization
 
-**Status:** Device capability reporting and graphics/mesh pipeline admission
-use the D3D12 conservative rasterization feature and filled triangle rules.
+**Status:** `conservative_raster_gpu` verifies that Radeon 780M fills a
+partially overlapped pixel whose center is outside the ordinary triangle.
+Ordinary coverage is a subset of conservative coverage. Support queries and
+creation agree on rejecting point lists, line lists, line strips, and
+wireframe. Graphics/mesh pipeline admission shares the filled triangle rules.
 
-**Acceptance:** Verify coverage on a supporting GPU. Check early rejection
-for point/line topology, wireframe, and a device without support.
+**Remaining acceptance:** The available hardware and software adapters all
+report support. Run the existing capability-false case on a DX12 adapter that
+reports conservative rasterization unavailable and verify a compatible
+ordinary pipeline is admitted while the conservative variant is rejected.
 
 ### DX12 surface attachment formats and HDR
 
