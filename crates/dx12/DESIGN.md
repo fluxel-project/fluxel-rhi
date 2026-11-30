@@ -831,12 +831,14 @@ DXC use the same selected shader model.
 
 Native F16 declarations require Shader Model 6.2 and
 `D3D12_OPTIONS4.Native16BitShaderOpsSupported`. DXC receives
-`-enable-16bit-types` for declared generated and direct HLSL. DXIL
-callers declare their bytecode's use of native F16. WGSL can use F16
-arithmetic, workgroup data, raw storage, shader interfaces and finite
-F16 overrides. WGSL uniform and push constant layouts containing F16
-are rejected because the current HLSL constant layout cannot express
-all two-byte member offsets.
+`-enable-16bit-types` for declared generated and direct HLSL. A DXIL
+native 16-bit requirement flag also qualifies the artifact against the
+device. WGSL can use F16 arithmetic, workgroup data, raw storage, shader
+interfaces and finite F16 overrides. Uniforms and standard immediates
+use the byte-offset lowering described above. Compatibility
+`var<push_constant>` retains its 32-bit scalar and vector layout.
+The standard WGSL F32 packing, unpacking, and quantization builtins are
+available independently of the native F16 type feature.
 
 Native shader F64 requires Shader Model 6 and
 `D3D12_OPTIONS.DoublePrecisionFloatShaderOps`. DXIL carries the same

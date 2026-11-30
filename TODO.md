@@ -773,14 +773,22 @@ their WGSL offsets, with explicit updates at DWORD granularity. WGSL
 uniforms containing F16 read CBV words at byte offsets from WGSL types.
 Uniform binding arrays use the existing fixed, fully bound compute route.
 
-**Acceptance:** Verify WGSL arithmetic, storage, workgroup data and raster
-interfaces with exact half values and readback. Cover finite F16 overrides,
-invalid scalar widths, unsupported devices and insufficient HLSL profiles.
-Verify uniform and immediate two-byte offsets, adjacent halves, padded
-matrices, nested aggregates, dynamic indices, and divergent fixed uniform
-binding-array selection. Cover a two-byte scalar binding, dynamic CBVs,
-the 64 KiB limit, and rejection of an explicit layout with a shorter logical
-range than the WGSL type requires.
+**Verified:** Radeon 780M readback covers arithmetic, workgroup exchange,
+raw storage, finite overrides, and flat and interpolated raster interfaces.
+Shader admission rejects insufficient HLSL profiles and invalid override
+types and values. WGSL's standard F32 pack, unpack, and quantization
+builtins execute without the F16 extension.
+
+GPU tests cover adjacent halves, padded matrices, nested types, dynamic
+indices, fixed divergent uniform arrays, and DWORD immediate updates.
+Uniform readback covers dynamic CBVs, an exact two-byte scalar binding,
+and the last halfword of an exact 64 KiB binding. A shorter logical layout
+and a shader uniform exceeding the 64 KiB limit are refused.
+
+**Remaining device evidence:** Both local adapters support native 16-bit
+operations. The unavailable feature gate is covered by parser tests.
+Exercise device and shader rejection on a target without OPTIONS4 native
+16-bit support when one is available.
 
 ### DX12 packed 4×8 integer dot products
 
@@ -1382,10 +1390,10 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   collectives do not derive wave identity/count or memory ordering. Each new
   operation needs a standardized language route, a matching DX12 operation,
   and readback evidence.
-- **R09, VERIFYING — WGSL F16 ABI in uniforms and immediates.** DXC has
-  compiled nested and padded matrices, whole aggregates, and F16 reads
-  through divergent fixed CBV arrays. Run the half-precision GPU acceptance
-  cases above, including partial DWORD updates for immediates.
+- **R09, VERIFIED — WGSL F16 ABI in uniforms and immediates.** See the
+  [native half-precision shader verification](#dx12-native-half-precision-shader-values)
+  for the GPU checks, logical binding boundaries, and remaining device
+  evidence.
 - **R10, UNSUPPORTED — WGSL I16/U16.** Fluxel accepts standard WGSL and
   standardized WGSL extensions. It will not import a backend-specific shader
   language extension for these types. Native HLSL/DXIL 16-bit integers remain

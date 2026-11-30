@@ -88,6 +88,10 @@ pub(super) fn uses_packed_dot(module: &naga::Module) -> bool {
 pub(super) fn validation_capabilities(desc: &api::ShaderDesc) -> naga::valid::Capabilities {
     let mut caps = naga::valid::Capabilities::MULTISAMPLED_SHADING
         | naga::valid::Capabilities::DUAL_SOURCE_BLENDING
+        // This gates standard f32 pack/unpack/quantize builtins, not the
+        // WGSL f16 extension. DXC provides the corresponding operations on
+        // every DX12 shader-model route we admit.
+        | naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32
         | naga::valid::Capabilities::UNIFORM_BUFFER_ARRAY_NON_UNIFORM_INDEXING
         | naga::valid::Capabilities::SAMPLER_NON_UNIFORM_INDEXING
         | naga::valid::Capabilities::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING
