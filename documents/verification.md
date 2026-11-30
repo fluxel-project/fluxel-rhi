@@ -24,10 +24,10 @@ cargo build -p fluxel-rhi --features examples,vulkan --examples
 
 ## Numbered-example coverage
 
-The manifest contains two distinct example groups: the portable/basic scenes
-01–15 and the native-advanced scenes 16–23.  The latter deliberately exercise
-native ray tracing, mesh shading, sparse resources, GPU-counted drawing, or
-multi-queue operations; they are not a second spelling of the basic suite.
+The shared example manifest covers portable scenes 01–15 and native-advanced
+scenes 16–23. The advanced group exercises ray tracing, mesh shading, sparse
+resources, GPU-counted drawing, or multi-queue operations. DX12 additionally
+offers headless readback examples 24–28.
 
 The table is a historical recorded-smoke index, not a current-candidate
 acceptance matrix. `Pass` means the named historical route completed the
@@ -41,13 +41,22 @@ because another configuration succeeds.
 
 ### DX12
 
-**Coverage:** Basic 01–15 — Pass; native-advanced 16–23 — Pass.
+**Coverage:** Basic 01–15 — Pass; native-advanced 16–23 — Pass; DX12 headless
+24–28 — Pass.
 
-**Evidence and limits:** Windows pre-commit `examples-layout-2026-10-26`
-smoke built and ran 23 entries for two frames. Its source identity is
-incomplete; a local evidence index later associated source/binary hashes with
-`abc2aa6789d4ef7face323cb07a2a26fba239c0d`. This is neither a rerun of the
-present candidate nor a visual result.
+**Evidence and limits:** Windows candidate `cbc567a` built and ran all 28
+entries on a Radeon 780M with driver `32.0.31056.16`. The D3D12 debug layer
+reported zero errors. The headless examples verified conditional copies,
+programmable sample coverage, coarse shading, decoded feedback, and the
+classic raster stages through GPU readback. Inspected application readbacks
+cover nine shared scenes, including three fixed time points for example 19.
+Surface and visual acceptance remain tracked separately from process exit.
+
+The DX12 `comparison_sampler_gpu` fixture verifies passing and failing
+references with a sampled depth view. Fixed partially bound and runtime
+sampler-array shaders access initialized slots and distinguish sampler modes
+in GPU readback. Descriptor admission exercises scalar and array filtering
+and comparison modes.
 
 ### Vulkan
 

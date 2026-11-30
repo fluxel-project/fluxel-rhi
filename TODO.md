@@ -473,13 +473,13 @@ DXR libraries check the same span against the selected export's RDAT resource
 list, including when optional compiler reflection is stripped.
 
 **Verified:** `ray_query_gpu` reads distinguishable fixed and runtime array
-slots through nonuniform DXIL and WGSL selection on a Radeon 780M. The DXIL
-partial array gives a null-descriptor miss. Array cases drop caller-held TLAS
-and BLAS handles before submission. An invalid nonfinal runtime binding is
-rejected at layout creation.
+slots through nonuniform DXIL, WGSL, and HLSL source selection on a Radeon
+780M. The DXIL partial array gives a null-descriptor miss. Array cases drop
+caller-held TLAS and BLAS handles before submission. Layout creation rejects
+nonfinal runtime bindings, zero capacity, and incomplete native mappings.
 
-**Remaining acceptance:** Verify out-of-capacity and incompatible shader
-register spans. Qualify the HLSL source and DXR library routes separately.
+**Remaining acceptance:** Verify resources or shaders that exceed the
+declared capacity and qualify the DXR library route separately.
 
 ### DX12 holes in texture descriptor arrays
 
@@ -991,20 +991,6 @@ path succeed and that a read or read-write layout is refused.
 Run direct color copies in both directions using texel-aligned offset and
 pitch on a device that reports the feature. Check block alignment, array and
 volume image strides, the exact final row, and rejection on the legacy path.
-
-### DX12 comparison sampler integration
-
-Scalar comparison samplers use the existing RHI layout and sampler descriptors.
-The DX12 bind group checks the native sampler mode against the declared mode.
-`comparison_sampler_gpu` reads passing and failing references from a sampled
-depth view and comparison sampler in the same bind group. Its fixed partial
-array shader reads an initialized entry with a second slot left empty. It
-exercises scalar, fixed, runtime, and partially bound descriptor admission,
-including each linear filter axis. Native table allocation and writes follow
-the sampler preflight in bind-group creation.
-
-**Remaining acceptance:** Read back initialized entries through a runtime
-sampler-array shader.
 
 ### P7-LOWERING-PROFILE — expose cost-bearing lowering facts to RenderGraph
 

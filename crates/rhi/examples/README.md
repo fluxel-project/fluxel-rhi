@@ -55,7 +55,8 @@ Compilation alone does not establish runtime or visual conformance.
 - **Windows DX12 / Vulkan / WGL:** All 15 examples per route completed three
   frames; shared execution GPU fixtures checked exact buffer readback. New
   desktop visual captures were blocked by the Windows lock screen; invalid
-  lock-screen images are not acceptance evidence.
+  lock-screen images are not acceptance evidence. See the newer
+  [DX12 verification record](../../../documents/verification.md#dx12).
 - **Desktop browser WebGPU / WebGL2:** All 15 examples per route completed
   three frames with inspected screenshots on the AMD hardware adapter.
   Capability fallbacks remain explicit.
