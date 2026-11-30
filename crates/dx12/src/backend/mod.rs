@@ -87,8 +87,9 @@ pub struct Dx12;
 impl Dx12 {
     /// Creates a typed surface for a live Win32 window owned by the caller.
     /// # Safety
-    /// The raw window handle must remain valid until the returned surface and
-    /// every image lease from it have been retired.
+    /// A live Win32 handle must remain valid through the call, the returned
+    /// surface, and every image lease from it. An unrecognized platform tag
+    /// or an invalid HWND is rejected before surface creation.
     pub unsafe fn surface_from_raw_window_handle(
         device: &api::Device<Self>,
         handle: raw_window_handle::RawWindowHandle,

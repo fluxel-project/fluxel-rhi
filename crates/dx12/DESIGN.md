@@ -37,11 +37,12 @@ owns a flip-model swapchain generation and its RTVs, and issues `Present` only
 when the acquired image lease is handed off. Host window lifetime and window
 policy remain outside the crate.
 
-Before opening a device, `Instance::probe_surface` accepts a borrowed Win32
-window handle and an adapter from that instance. DXGI can report whether
-the adapter lists the current monitor among its outputs. This information
-is advisory on hybrid systems. Device-bound surface configuration uses
-the actual D3D12 queue and HWND to qualify the swapchain.
+Before opening a device, `Instance::probe_surface` borrows a live Win32
+window handle and accepts an adapter from that instance. An explicit native
+rejection of feature level 11_0 produces `Incompatible`. Output observations
+remain `Unknown` and distinguish a reported match, an absent match, and an
+unavailable observation. Device-bound surface configuration qualifies the
+swapchain with the actual D3D12 queue and live HWND.
 
 ## Layers
 

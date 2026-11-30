@@ -23,14 +23,8 @@ impl SurfaceProbeBackend for Dx12 {
 
         let hwnd = surface::live_hwnd(target.as_raw())?;
         let adapter = adapter_at(instance, id.ordinal)?;
-        match probe_d3d12(&adapter) {
-            Ok(()) => {}
-            Err(error) if error.code() == DXGI_ERROR_UNSUPPORTED => {
-                return Ok(SurfaceCompatibility::Incompatible(
-                    "D3D12 feature level 11_0",
-                ));
-            }
-            Err(error) => return Err(native_error(error)),
+        if let Err(error) = probe_d3d12(&adapter) {
+            return feature_level_failure(error);
         }
 
         // SAFETY: the host's borrowed WindowHandle keeps this HWND valid.
@@ -59,3 +53,17 @@ impl SurfaceProbeBackend for Dx12 {
         Ok(SurfaceCompatibility::Unknown(OutputNotReportedOnAdapter))
     }
 }
+
+fn feature_level_failure(error: windows::core::Error) -> Result<SurfaceCompatibility> {
+    if error.code() == DXGI_ERROR_UNSUPPORTED {
+        Ok(SurfaceCompatibility::Incompatible(
+            "D3D12 feature level 11_0",
+        ))
+    } else {
+        Err(native_error(error))
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/backend/device/surface_probe.rs"]
+mod tests;

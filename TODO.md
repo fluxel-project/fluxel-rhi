@@ -1437,13 +1437,20 @@ logical retirement. RHI executes the supplied transitions, waits and signals,
 retains native objects needed for issued work, and reports completion or
 device loss. Frame pacing and recovery belong to Renderer and Host.
 
-- **R01, VERIFYING — pre-device surface compatibility probe.** DX12 now
-  borrows a Win32 window through `Instance::probe_surface`. An explicit D3D12
-  feature-level rejection yields incompatible. Output enumeration provides an
-  affinity hint with unknown compatibility. DXGI validates the live route
-  during device-bound surface creation and configuration. Verify missing or
-  changed output, invalid and foreign inputs, hybrid adapters, and post-open
-  revalidation.
+- **R01, LIMITED — pre-device surface compatibility probe.** Radeon 780M
+  reports an attached output for a live window and unavailable output when
+  the same window moves off-screen. The device-bound Surface observes the
+  off-screen state and configures, acquires, and presents when the window
+  returns. WARP reports no attached output and still presents through its own
+  device-bound Surface. Tests reject foreign instance IDs, stale adapter
+  ordinals, invalid HWNDs, and other platform tags. Native-code classification
+  verifies explicit feature-level refusal separately from device removal
+  and temporary unavailability.
+  The hardware fixture exercises a second monitor when one is attached.
+  Verify the physical hybrid route with render and display on different
+  adapters, a stale factory after an actual topology change, and native
+  feature-level refusal on an adapter that rejects level 11_0. Record exact
+  probe hints and the subsequent live Surface configuration result.
 - **R02, VERIFYING — error correlation and terminal device loss.** Verify
   DX12 failure reports identify the plan, operation, step and lane where
   applicable, payloads already handed off, and exact checkpoints for the

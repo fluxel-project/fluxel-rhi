@@ -112,8 +112,8 @@ pub(crate) fn live_hwnd(handle: RawWindowHandle) -> Result<HWND> {
     }
 }
 
-// SAFETY: the caller supplies a live Win32 window handle and keeps its host
-// window alive until this surface and all outstanding images have retired.
+// SAFETY: the caller keeps a live Win32 window alive through this call and
+// until the returned surface and all outstanding images have retired.
 pub(crate) unsafe fn create_surface(
     device: &api::Device<Dx12>,
     handle: RawWindowHandle,
