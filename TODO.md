@@ -95,14 +95,17 @@ eight descriptor shapes. It includes typed and typeless formats, 1D/2D/3D,
 non-power-of-two extents accept the reported mip limit and reject the next
 level. Multisampled allocations report and admit one mip and reject two.
 
+**Verified multisample attachment view admission:** `msaa_counts_gpu`
+compares base and reinterpreted RGBA8/BGRA8 views in both directions against
+native render-target flags and quality levels for each requested sample count.
+`msaa_sample_gpu` clears through a 4x sRGB attachment view and reads the
+encoded value through the linear view of the same texture.
+
 **Remaining texture mip and view support:**
 Check the native `MIP` flag against the actual allocation format, including
 typeless allocations used for reinterpreted color and sampled depth. When
 the device reports no mip support, the one-level descriptor must report a
 ceiling of one and the multi-level request must fail before allocation.
-For multisampled color attachments, compare texture and view support with
-creation for the base and reinterpreted formats. Check native multisampled
-render target support and the requested sample count for the view format.
 For sampled texture layouts, reject multisampled 1D, 3D, cube and cube-array
 bindings in both support and creation. Keep 2D and 2D-array multisampled
 layouts and single-sample cube layouts covered by positive cases.

@@ -4,6 +4,8 @@
 use fluxel_rhi_core::api::*;
 use fluxel_rhi_dx12::{Dx12, Dx12Instance};
 
+#[path = "msaa_counts_gpu/attachment_views.rs"]
+mod attachment_views;
 #[path = "support/mod.rs"]
 mod support;
 use support::block;
