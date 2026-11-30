@@ -1397,8 +1397,8 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
 - **R24d, VERIFYING — programmable sample positions.** The graphics encoder
   executes explicit sample patterns and validates pass and PSO counts. Tier 2
   hardware verified single-pixel and 2×2 edge coverage and full depth copy
-  followed by native MIN/MAX resolve. Add permanent tests, Tier 1 hardware
-  coverage, and combined depth/stencil plane and format coverage. Depth
+  followed by native MIN/MAX resolve in `sample_positions_gpu`. Tier 1 hardware
+  and combined depth/stencil plane and format coverage remain open. Depth
   AVERAGE is deferred. AMD Radeon 780M returned the minimum sample for
   mixed-sample D32 pixels after native copy, even with a clean debug-layer
   run. Reopen with a direct-vs-copied AVERAGE probe and an independent driver
