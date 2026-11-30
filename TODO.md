@@ -1101,9 +1101,10 @@ device. The waiting task is woken with `DeviceLost`, status reports failure, and
 encoder creation, idle waiting and fresh submission reject the removed device.
 The rejected submission returns the original packet. Encoder, idle and
 submission admission check device health before allocating or issuing work.
-Inject a terminal signal failure after a sparse-only handoff and verify
-that dropping public device and resource handles preserves quarantined
-texture and heap owners.
+**Verified sparse-only quarantine:** A native graphics-queue sparse bind with
+an injected terminal signal failure reports the issued mapping without a
+checkpoint. The isolated Radeon 780M fixture drops the public handles and
+proves that the quarantined device, texture and heap owners all remain alive.
 Verify explicit sampled, storage and attachment usage against actual
 descriptor binding and attachment admission. Cover a sampled mip chain
 paired with single-mip storage views, and separate sampled depth/stencil

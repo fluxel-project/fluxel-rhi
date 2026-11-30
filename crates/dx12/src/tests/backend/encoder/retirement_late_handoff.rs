@@ -9,16 +9,30 @@ const CHILD_SKIPPED: i32 = 43;
 
 #[test]
 fn late_handoff_keeps_later_normal_and_sparse_owners_quarantined() {
+    run_isolated(
+        "late_handoff_keeps_later_normal_and_sparse_owners_quarantined",
+        late_handoff_child,
+    );
+}
+
+#[test]
+fn sparse_only_terminal_signal_failure_keeps_device_texture_and_heap() {
+    run_isolated(
+        "sparse_only_terminal_signal_failure_keeps_device_texture_and_heap",
+        sparse_only_child,
+    );
+}
+
+fn run_isolated(name: &str, fixture: fn() -> bool) {
     if env::var_os(CHILD_ENV).is_some() {
-        std::process::exit(if late_handoff_child() {
+        std::process::exit(if fixture() {
             CHILD_VERIFIED
         } else {
             CHILD_SKIPPED
         });
     }
     let (_, module) = module_path!().split_once("::").expect("test module path");
-    let child_test =
-        format!("{module}::late_handoff_keeps_later_normal_and_sparse_owners_quarantined");
+    let child_test = format!("{module}::{name}");
     let mut child = Command::new(env::current_exe().expect("current test executable"))
         .args(["--exact", &child_test, "--nocapture", "--test-threads=1"])
         .env(CHILD_ENV, "1")
@@ -39,32 +53,19 @@ fn late_handoff_keeps_later_normal_and_sparse_owners_quarantined() {
         thread::sleep(Duration::from_millis(10));
     };
     match status.code() {
-        Some(CHILD_VERIFIED) => eprintln!("Verified late-handoff owner isolation in child"),
+        Some(CHILD_VERIFIED) => eprintln!("Verified {name} in child"),
         Some(CHILD_SKIPPED) => eprintln!("SKIP: late-handoff sparse fixture was unavailable"),
         _ => panic!("late-handoff child did not verify the case: {status}"),
     }
 }
 
-fn late_handoff_child() -> bool {
-    use crate::backend::encoder::submit::Dx12SubmissionOperation;
-
-    let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+fn sparse_bind_fixture(
+    device: &Device<crate::backend::Dx12>,
+) -> Option<SparseBind<crate::backend::Dx12>> {
     let Some(sparse) = device.sparse() else {
         eprintln!("SKIP: DX12 sparse resources are unsupported");
-        return false;
+        return None;
     };
-    let direct = device
-        .lanes()
-        .iter()
-        .find(|lane| lane.class == LaneClass::Graphics)
-        .unwrap()
-        .id;
-    let compute = device
-        .lanes()
-        .iter()
-        .find(|lane| lane.class == LaneClass::Compute)
-        .unwrap()
-        .id;
     let texture = match sparse.texture(&TextureDesc {
         label: None,
         dimension: TextureDimension::D2,
@@ -79,21 +80,21 @@ fn late_handoff_child() -> bool {
         Ok(texture) => texture,
         Err(Error::Unsupported(reason)) => {
             eprintln!("SKIP: sparse Rgba8 mapping unavailable: {reason}");
-            return false;
+            return None;
         }
         Err(error) => panic!("create sparse texture: {error:?}"),
     };
     let tiling = sparse.tiling(&texture).expect("sparse tiling");
     let Some(&grid) = tiling.standard_mip_grids.first() else {
         eprintln!("SKIP: sparse Rgba8 fixture has no standard tile grid");
-        return false;
+        return None;
     };
     let tile_count = u64::from(grid[0]) * u64::from(grid[1]) * u64::from(grid[2]);
     let allocation = sparse
         .allocation(tile_count * tiling.tile_bytes)
         .expect("sparse allocation");
-    let sparse_bind = SparseBind {
-        resource: texture.clone(),
+    Some(SparseBind {
+        resource: texture,
         tiles: vec![SparseTile {
             aspect: None,
             mip: 0,
@@ -103,7 +104,28 @@ fn late_handoff_child() -> bool {
         }],
         allocation: Some(allocation),
         allocation_offset: 0,
+    })
+}
+
+fn late_handoff_child() -> bool {
+    use crate::backend::encoder::submit::Dx12SubmissionOperation;
+
+    let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    let Some(sparse_bind) = sparse_bind_fixture(&device) else {
+        return false;
     };
+    let direct = device
+        .lanes()
+        .iter()
+        .find(|lane| lane.class == LaneClass::Graphics)
+        .unwrap()
+        .id;
+    let compute = device
+        .lanes()
+        .iter()
+        .find(|lane| lane.class == LaneClass::Compute)
+        .unwrap()
+        .id;
     let mut gate = hold_native_queue(&device, false);
     let make_buffer = || {
         device
@@ -204,8 +226,6 @@ fn late_handoff_child() -> bool {
     );
     drop(direct_buffer);
     drop(compute_buffer);
-    drop(texture);
-    drop(sparse);
 
     let native = unsafe { device.native_ref() };
     assert_eq!(native.0.in_flight.lock().unwrap().len(), 1);
@@ -242,5 +262,91 @@ fn late_handoff_child() -> bool {
     // The child deliberately exits with the two `u64::MAX` quarantines live.
     // This is the production isolation contract; the parent subprocess test
     // bounds those owners to this executable without inventing a cleanup API.
+    true
+}
+
+fn sparse_only_child() -> bool {
+    use crate::backend::encoder::submit::Dx12SubmissionOperation;
+
+    let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    let Some(bind) = sparse_bind_fixture(&device) else {
+        return false;
+    };
+    let lane = device
+        .lanes()
+        .iter()
+        .find(|lane| lane.class == LaneClass::Graphics)
+        .unwrap()
+        .id;
+    // SAFETY: these native references belong to live handles on this device.
+    // Only weak references are retained past handoff.
+    let (device_owner, texture_owner, allocation_owner) = unsafe {
+        (
+            Arc::downgrade(&device.native_ref().0),
+            Arc::downgrade(&bind.resource.native_ref().0),
+            Arc::downgrade(&bind.allocation.as_ref().unwrap().native_ref().0),
+        )
+    };
+    // SAFETY: the plan binds one native mapping, on the owning graphics lane.
+    let plan = unsafe {
+        SubmissionPlan::from_compiled(
+            PlanId {
+                device: device.id(),
+                ordinal: 99_947,
+            },
+            Arc::from([StepDesc {
+                lane,
+                kind: StepKind::SparseBind,
+                waits: vec![],
+            }]),
+        )
+    };
+    let step = plan.step(0);
+    super::super::inject_late_direct_signal_failure_after(1);
+    // SAFETY: the bind is the first mapping of these tiles and all inputs
+    // belong to the otherwise unused device. No other queue uses this memory.
+    let result = unsafe {
+        device.queue().submit(SubmitPacket {
+            plan,
+            steps: vec![BoundStep {
+                step,
+                payload: StepPayload::SparseBind(vec![bind]),
+            }],
+            completion: CompletionRequest::None,
+        })
+    };
+    let SubmitOutcome::Indeterminate { error, uncertain } = result else {
+        panic!("terminal sparse signal failure must be indeterminate");
+    };
+    assert!(matches!(error, Error::Backend(message) if message.contains("late direct")));
+    assert_eq!(
+        uncertain.native.operation,
+        Dx12SubmissionOperation::QueueSignal
+    );
+    assert_eq!(uncertain.native.lane, lane);
+    assert_eq!(uncertain.native.step, None);
+    assert_eq!(uncertain.native.issued_steps, vec![step]);
+    assert!(uncertain.native.checkpoints.is_empty());
+    drop(uncertain);
+    drop(device);
+
+    // Inspect the texture and heap before upgrading the device weak reference,
+    // so these checks do not introduce a replacement owner during handle drop.
+    assert!(
+        texture_owner.upgrade().is_some(),
+        "sparse texture owner was lost"
+    );
+    assert!(
+        allocation_owner.upgrade().is_some(),
+        "sparse heap owner was lost"
+    );
+    let device_state = device_owner
+        .upgrade()
+        .expect("sparse device owner was lost");
+    let sparse = device_state.sparse_in_flight.lock().unwrap();
+    assert_eq!(sparse.len(), 1);
+    assert_eq!(sparse[0].0, u64::MAX);
+    assert_eq!(sparse[0].1.len(), 1);
+    assert_eq!(device_state.abandoned_fence_events.lock().unwrap().len(), 1);
     true
 }
