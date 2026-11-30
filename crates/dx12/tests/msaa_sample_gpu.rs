@@ -6,6 +6,50 @@ use std::sync::Arc;
 #[path = "support/mod.rs"]
 mod support;
 use support::block;
+
+#[test]
+fn multisample_sampled_binding_layouts_admit_only_2d_and_2d_array() {
+    use TextureViewDimension::{Cube, CubeArray, D1, D2, D2Array, D3};
+
+    let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    for dimension in [D1, D2, D2Array, D3, Cube, CubeArray] {
+        for multisampled in [false, true] {
+            let desc = BindGroupLayoutDesc {
+                label: None,
+                entries: vec![BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: vec![ShaderStage::Compute],
+                    ty: BindingType::SampledTexture {
+                        sample: TextureSampleType::Float,
+                        dimension,
+                        multisampled,
+                    },
+                    count: BindingCount::One,
+                    partially_bound: false,
+                    nonuniform_indexing: false,
+                }],
+            };
+            let expected = if !multisampled || matches!(dimension, D2 | D2Array) {
+                Ok(())
+            } else {
+                Err(Error::Unsupported(
+                    "DX12 multisampled texture binding dimension",
+                ))
+            };
+            assert_eq!(
+                device.bind_group_layout_support(&desc),
+                expected,
+                "{dimension:?}, multisampled={multisampled}"
+            );
+            assert_eq!(
+                device.create_bind_group_layout(&desc).map(drop),
+                expected,
+                "{dimension:?}, multisampled={multisampled}"
+            );
+        }
+    }
+}
+
 fn run_multisample_view_readback(
     view_dimension: TextureViewDimension,
     array_layers: u32,

@@ -109,10 +109,12 @@ The fixture also asserts one reported level and rejects a two-level request
 when an otherwise eligible allocation lacks the native flag. That branch
 still needs a device or format exposing this combination.
 
+**Verified sampled layout dimensions:** `msaa_sample_gpu` checks support and
+creation for all six sampled dimensions. Multisampling is admitted for 2D
+and 2D arrays only, with GPU readback for both. Single-sample cube and
+cube-array layouts are admitted.
+
 **Remaining texture view support:**
-For sampled texture layouts, reject multisampled 1D, 3D, cube and cube-array
-bindings in both support and creation. Keep 2D and 2D-array multisampled
-layouts and single-sample cube layouts covered by positive cases.
 For cube views, compare query and creation for the typed SRV format's native
 cube support. Read back samples from selected depth cube faces and from a
 cube-array view with a nonzero first face. Cover the zero-based single cube
