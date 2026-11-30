@@ -1094,11 +1094,12 @@ Verify complete staged texture initialization across multiple mips, including
 all array layers and a volume with shrinking depth. Check that malformed
 input cannot yield a submittable partially initialized texture. Verify that
 an imported texture retains its descriptor when exposed as a Core texture.
-Verify first-use metadata initialization when a compute queue transitions an
-undefined placed color texture without writing it, then hands it off for its
-first graphics blit. The graphics encoder path passes the mipmap example
-with native validation. The cross-queue case needs a real copy-free producer
-and a queue ownership handoff fixture.
+**Verified first-use metadata:** `placed_texture_handoff_gpu` records a
+barrier-only compute producer, a paired ownership transfer through
+`Common`, and a GPU wait. Graphics activates the placed target and explicitly
+transitions it from `Undefined` before its first blit. Radeon 780M readback
+matches every pixel with clean native validation. Omitting the explicit
+initialization produced D3D12 message 1422 despite matching pixels.
 On an isolated DX12 device, verify native removal wakes a pending completion
 with `DeviceLost`. Check that new encoders, idle waits, and submissions reject
 the removed device before allocating command objects or issuing queue work.

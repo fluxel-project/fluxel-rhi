@@ -142,6 +142,12 @@ initialize newly backed native attachments in their attachment state before
 leaving them in the resolve state. The same initialization applies to a
 transition from `Undefined` to `CopyDst` for native color render targets used
 by blit lowering. Transitions that preserve content keep the existing texels.
+For a copy-free compute producer, a barrier can move a placed color subresource
+to `CopyDst` without initializing it. The caller can release it to `Common`
+and order the graphics acquire with a GPU wait. Before the first blit, the
+graphics encoder activates the placed target through the caller's aliasing
+barrier and lowers the explicit first-use `Undefined` to `CopyDst` transition.
+The backend does not infer a discard from the ownership transfer.
 
 Explicit default heaps support synchronous `MakeResident` and `Evict` on the
 physical heap. A new heap starts with one residency reference. Placed resources
