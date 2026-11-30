@@ -256,7 +256,9 @@ fn run() -> fluxel_rhi::api::Result<()> {
     utils::block_on(device.wait_completion(&point))?;
     let bytes = unsafe { utils::block_on(device.read_after(ticket, &point))?.bytes };
     let pixel = &bytes[16 * 256 + 16 * 4..16 * 256 + 16 * 4 + 4];
-    if pixel[0] < 65 || pixel[1] != 64 || pixel[2] != 0 || pixel[3] != 255 {
+    // The domain interpolation produces approximately 194 before the geometry
+    // stage halves it. Bound both sides to distinguish that transform.
+    if !(90..=104).contains(&pixel[0]) || pixel[1..] != [64, 0, 255] {
         return Err(Error::Backend(format!(
             "classic-stage readback mismatch: {pixel:?}"
         )));
