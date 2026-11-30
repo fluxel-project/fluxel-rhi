@@ -401,9 +401,13 @@ numerical and contention evidence.
 [D3D12 atomic operation specification](https://microsoft.github.io/DirectX-Specs/d3d/HLSL_SM_6_6_Int64_and_Float_Atomics.html)
 
 **Memory qualifiers.** Direct HLSL and DXIL retain native resource qualifiers
-such as HLSL `globallycoherent`. Verify cross-workgroup visibility with the
-shader's own barriers and the caller's explicit queue and resource
-synchronization. SPIR-V Coherent and Volatile remain unavailable on DX12.
+such as HLSL `globallycoherent`. On Radeon 780M, `globally_coherent_gpu`
+verifies that the last of 64 workgroups reads every marker in the same
+dispatch after producers publish through a device-memory barrier and
+atomic ticket. The HLSL and stripped DXIL paths each pass with two input
+seeds. Resource transitions and queue completion cover uploads and
+readback at the dispatch boundary. SPIR-V Coherent and Volatile remain
+unavailable on DX12.
 Reopen only with an artifact route that defines equivalent access,
 scope, and ordering and can prove those semantics in readback.
 
