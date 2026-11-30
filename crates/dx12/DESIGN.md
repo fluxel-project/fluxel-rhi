@@ -818,7 +818,11 @@ outside this layout path.
 WGSL composite pointer access uses Naga's standard member and index
 lowering for pointers accepted by its frontend. The WGSL shader route
 can explicitly qualify the `pointer_composite_access` requirement.
-The vendored frontend rejects `unrestricted_pointer_parameters`.
+The source-level `requires` directive documents the use of this
+[WGSL language extension](https://www.w3.org/TR/WGSL/#language-extensions-sec)
+and is optional on the supporting route. Direct HLSL and DXIL reject the
+WGSL requirement. The vendored frontend rejects
+`unrestricted_pointer_parameters`.
 
 For WGSL packed 4×8 integer dot products, DX12 selects the native signed
 or unsigned HLSL intrinsic when the device supports Shader Model 6.4.

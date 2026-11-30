@@ -692,10 +692,16 @@ indexing. Standard WGSL immediate store types exclude arrays.
 the existing HLSL lowering consumes the resulting member or index access.
 The vendored frontend does not implement unrestricted pointer parameters.
 
-**Acceptance:** Verify implicit member and array dereference with a GPU
-readback, including storage access through a pointer expression. Reopen
-unrestricted arguments when frontend validation and HLSL lowering can
-preserve resource identity, offsets and aliasing semantics across calls.
+**Verified:** `wgsl_pointer_composite_gpu` reads and updates different
+nested storage array elements using implicit member and index dereference.
+Radeon 780M readback verifies all selected words, adjacent sentinels, and
+an ordinary function-local pointer argument. The test covers the optional
+WGSL source directive, refusal of the WGSL requirement on HLSL/DXIL, and
+WGSL compiler refusal of unrestricted storage pointer parameters.
+
+**Deferred:** Reopen unrestricted arguments when frontend validation and
+HLSL lowering preserve resource identity, offsets and aliasing semantics
+across calls.
 
 ### DX12 native 16-bit integer shaders
 
