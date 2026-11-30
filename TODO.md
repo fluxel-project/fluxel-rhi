@@ -119,11 +119,12 @@ typed SRV's native cube support with query and creation, rejects combined
 depth/stencil sampled cube views, and reads distinct depths from all six
 faces of a zero-based cube and both cubes of an array beginning at layer one.
 
-**Pipeline attachment support:** Compare the DX12 query with raster and mesh
-pipeline creation for exact multisample counts across all occupied color slots
-and the depth/stencil target. Include a format that rejects the requested count,
-unsupported blending, an oversized sample mask, and alpha-to-coverage with one
-sample. Use compatible shaders so the comparison isolates attachment admission.
+**Verified pipeline attachment support:** `pipeline_attachment_admission_gpu`
+compares the standalone query, raster support and creation, and mesh support
+and creation. Radeon 780M admits 1x, 2x, 4x and 8x for RGBA8 and RGBA16Float
+at color slots zero and two with D24S8. The same paths reject 32x for
+RGBA32Float, blending on the integer target in slot two, an oversized sample
+mask and alpha-to-coverage with one sample.
 
 **Raster pipeline support:** Compare descriptor support with ordinary raster
 pipeline creation for same-device inputs, invalid strip state, multiview
