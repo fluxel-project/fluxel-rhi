@@ -1381,8 +1381,9 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   maps support explicit clear, paired UAV binding, state transitions, and
   decode. Tier 1.0 GPU readback verified cleared values and explicit mip-zero
   writes through HLSL 2D and precompiled DXIL 2D-array compute shaders.
-  Add permanent coverage for these paths, raster writes, tier restrictions,
-  binding lifetime, and unsupported devices. DXR library bindings and
+  The `sampler_feedback_gpu` target covers clear, decode, and HLSL 2D writes.
+  Add permanent DXIL array, raster write, tier restriction, binding lifetime,
+  and unsupported-device coverage. DXR library bindings and
   arrays of feedback descriptors are deferred. Reopen with a concrete
   workload and native metadata validation for the corresponding layout,
   including descriptor range and stage checks. Layout inference requires a
