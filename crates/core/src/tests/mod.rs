@@ -26,6 +26,8 @@ mod interop_capabilities;
 mod mesh_validation;
 #[path = "api/multiqueue_validation.rs"]
 mod multiqueue_validation;
+#[path = "api/pipeline_layout_inspection.rs"]
+mod pipeline_layout_inspection;
 #[path = "api/query_validation.rs"]
 mod query_validation;
 #[path = "api/ray_validation.rs"]

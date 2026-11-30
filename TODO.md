@@ -490,15 +490,19 @@ and standalone DXIL infer unambiguous native bindings. Storage-buffer
 reflection uses no static minimum byte size. Bind-group creation still
 qualifies the supplied view.
 
-**Acceptance:** Query cloned pipelines and reconstruct compatible bind groups
-from the returned metadata. Check that native imports omit unavailable
-metadata and absent indices return no bind-group layout.
-Build and execute raster and compute pipelines with inferred layouts. Check
-shared bindings across stages, omitted inactive resources, group gaps,
-filterability defaults, array capacities, and conflicting declarations.
-Exercise reflected raw and structured native storage buffers with unknown
-minimum sizes. Verify that valid nonempty views can be bound and that empty
-or invalid ranges are rejected before descriptor writes.
+**Evidence:** The Core layout tests drop the original raster, compute, mesh
+and ray pipelines, then reconstruct bind groups from their clones and check
+the captured push-constant range. Absent group indices and native imports
+omit unavailable metadata. DX12's inferred WGSL raster fixture merges
+vertex and fragment bindings, leaves inactive group slots empty, and draws
+through the captured layout. The compute fixture checks sample versus load
+filterability, runtime capacities, invalid arrays, and conflicting inferred
+types or counts. It dispatches with inferred groups and reads descriptor
+element 1. The native fixture dispatches raw and structured storage views
+with unknown minimum sizes through HLSL and standalone DXIL and refuses
+empty and misaligned ranges. The installed DXC also reflects and executes
+the stripped raw DXIL fixture. Reflection availability depends on the
+artifact and DXC runtime.
 
 ### DX12 ray pipeline shader libraries
 
