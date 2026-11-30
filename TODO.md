@@ -321,11 +321,16 @@ with native OPTIONS8. Radeon 780M accepts both color spaces at that extent.
 Rerun on an adapter without unaligned BC allocation support to exercise
 the hardware-gated rejection.
 
+**RGBA8/BGRA8 view evidence:** `storage_texture_admission_gpu` covers both
+base formats in each declared linear/sRGB pair. Storage-only allocations
+report only the linear default view. Mixed allocations report both views.
+The fixture compares default and explicit view queries with creation,
+binds the default linear UAV, and rejects sRGB UAVs and multi-mip UAVs.
+On Radeon 780M, a default sRGB SRV over physical mips 1 and 2 reads back
+distinct uploaded markers through WGSL. Readback confirms sRGB RGB
+decoding, physical RGBA/BGRA channel order, and unchanged alpha.
+
 **Remaining acceptance.**
-For RGBA8 and BGRA8 linear/sRGB pairs, compare the reported view formats
-with default view creation for storage-only and mixed sampled/storage
-usage. Check that explicit UAV requests qualify only the linear variant
-and that a mixed-use sRGB sampled view can span multiple mips.
 Compare each advertised R32 texture atomic operation with its compute
 binding layout. Exercise a format support result with an atomic bit but
 without typed load or store and verify that it cannot enable the operation.

@@ -11,6 +11,8 @@ use windows::{
 
 #[path = "storage_texture_admission_gpu/bgra.rs"]
 mod bgra;
+#[path = "storage_texture_admission_gpu/srgb.rs"]
+mod srgb;
 #[path = "support/mod.rs"]
 mod support;
 use support::block;
@@ -80,7 +82,7 @@ fn check_format(device: &Device<Dx12>, format: TextureFormat, load: bool, store:
 }
 
 #[test]
-fn srgb_and_cube_storage_layouts_are_rejected_but_srgb_can_be_sampled() {
+fn srgb_and_cube_storage_layouts_are_rejected() {
     let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
     for format in [TextureFormat::Rgba8UnormSrgb, TextureFormat::Bgra8UnormSrgb] {
         for access in [
@@ -129,46 +131,6 @@ fn srgb_and_cube_storage_layouts_are_rejected_but_srgb_can_be_sampled() {
             TextureUsage::STORAGE_BINDING,
             expected,
         );
-    }
-
-    for (linear, srgb) in [
-        (TextureFormat::Rgba8Unorm, TextureFormat::Rgba8UnormSrgb),
-        (TextureFormat::Bgra8Unorm, TextureFormat::Bgra8UnormSrgb),
-    ] {
-        let desc = TextureDesc {
-            view_formats: vec![srgb],
-            usage: TextureUsage::TEXTURE_BINDING | TextureUsage::STORAGE_BINDING,
-            ..texture_desc(linear, 1)
-        };
-        if let Support::Unsupported(reason) = device.texture_support(&desc) {
-            eprintln!("SKIP: {linear:?} sampled/storage allocation unavailable: {reason}");
-            continue;
-        }
-        let texture = device.create_texture(&desc).unwrap();
-        let unorm_view = view_desc(linear, TextureViewDimension::D2, 0..1);
-        let srgb_view = view_desc(srgb, TextureViewDimension::D2, 0..1);
-        check_view(
-            &device,
-            &texture,
-            &unorm_view,
-            TextureUsage::STORAGE_BINDING,
-            true,
-        );
-        check_view(
-            &device,
-            &texture,
-            &srgb_view,
-            TextureUsage::TEXTURE_BINDING,
-            true,
-        );
-        check_view(
-            &device,
-            &texture,
-            &srgb_view,
-            TextureUsage::STORAGE_BINDING,
-            false,
-        );
-        println!("{linear:?}: linear storage / sRGB sampled views accepted; sRGB UAV refused");
     }
 }
 
