@@ -983,18 +983,14 @@ after source release and verify the measured destination size.
 
 ### DX12 acceleration structure clone
 
-**Status:** Core records direct DX12 clones into a caller-provided allocation.
-The backend requires matching BLAS/TLAS kinds, disjoint ranges, and capacity
-at least equal to the source allocation. Submission checks that a source
-build or copy precedes the clone and transfers the accepted refit shape and
-TLAS dependencies. The graph supplies all queue ordering and barriers.
-
-**Acceptance:** Cover BLAS and TLAS clones after builds in the same recording
-and across submissions. Trace the destination after releasing the source and
-compare hit/miss results. Cover a clone of a clone, a compatible refit after
-cloning, a rejected submission and retry, and a later source rebuild with
-different BLAS owners. Reject unbuilt sources, mismatched kinds, wrong devices,
-invalid aliasing, and undersized storage.
+**Verified:** The DX12 clone fixtures exercise BLAS and TLAS copies in the
+same recording and across submissions. A clone of a clone remains traversable
+after source release and accepts a compatible refit that moves the hit. A
+source TLAS rebuilt with a different BLAS changes its own traversal while the
+clone retains and traverses the original child after caller handles are dropped.
+Unbuilt sources reject submission, and the original returned packet succeeds
+after its source build. Recording rejects mismatched kinds, wrong-device
+objects, overlapping storage, and undersized destinations.
 
 ### DX12 conservative rasterization
 
