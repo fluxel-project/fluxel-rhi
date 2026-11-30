@@ -10,6 +10,8 @@ use windows::{
 
 #[path = "depth_srv_admission_gpu/cube.rs"]
 mod cube;
+#[path = "depth_srv_admission_gpu/roles.rs"]
+mod roles;
 #[path = "support/mod.rs"]
 mod support;
 use support::block;

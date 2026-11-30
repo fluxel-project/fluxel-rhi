@@ -420,17 +420,22 @@ can query exact tuples and run readback for layout, stride and saturation.
 
 ### DX12 view descriptor roles
 
-For a combined depth/stencil texture, verify that a default single-plane
-view creates an SRV when sampled usage is present and a combined default
-view creates a DSV when attachment usage is present. Reject a sampled-only
-combined view or attachment-only single-plane view before allocation.
-Qualify explicit sampled roles independently of default view creation.
+`depth_srv_admission_gpu` checks D24S8 and D32S8 across sampled-only,
+attachment-only, and mixed allocations. The default single-plane view
+binds as an SRV when sampled usage is present. The combined default view
+records as a DSV when attachment usage is present. A sampled-only combined
+view or attachment-only single-plane view is refused before descriptor
+allocation. Explicit sampled and attachment roles have independent
+query and creation coverage. `depth_sample_gpu` and
+`stencil_plane_sample_gpu` read back actual samples.
 `cube_sample_gpu` reads all six distinct faces of a nonaligned single cube
 through WGSL, HLSL source, and DXIL. Its HLSL array route reads two distinguishable
 cubes from both aligned and nonaligned starts. Both dimensions reject incomplete
 cubes and out-of-bounds ranges in support queries and creation.
-Verify that copy-only textures still allocate and copy, report an empty
-compatible view format list, and reject default view queries and creation.
+`copy_only_view_gpu` verifies that RGBA8 source-only, destination-only,
+and bidirectional copy allocations report an empty compatible view list
+and reject both default and explicit descriptor roles. A CPU upload,
+texture copy, and padded buffer readback preserve all sixteen pixels.
 
 ### DX12 buffer-texture copy footprints
 
