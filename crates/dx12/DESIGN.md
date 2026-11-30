@@ -846,8 +846,11 @@ description. Texture pixel formats and Input Assembler formats have their
 own capabilities.
 
 Native HLSL and DXIL signed and unsigned 64-bit computation require
-Shader Model 6 and `D3D12_OPTIONS1.Int64ShaderOps`. Atomic operations and
-64-bit resource formats keep separate admission.
+Shader Model 6 and `D3D12_OPTIONS1.Int64ShaderOps`. A native Int64 feature
+flag in DXIL carries the same requirement when the caller omits it.
+This check also covers compiled direct HLSL before creating a native
+pipeline. Atomic operations and 64-bit resource formats keep separate
+admission.
 
 Native HLSL and DXIL can declare exact 16-bit integer types with the
 Shader Model 6.2 and OPTIONS4 native 16-bit gate. HLSL requests the

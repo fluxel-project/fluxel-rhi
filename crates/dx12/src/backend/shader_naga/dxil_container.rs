@@ -118,38 +118,122 @@ pub(in crate::backend) fn validate_typed_int64_atomics(bytes: &[u8]) -> Result<(
 /// operations, so its final DXIL is allowed to omit the shader flag. A
 /// precompiled artifact which retains the native flag must still satisfy the
 /// same Shader Model and OPTIONS4 requirements when it omitted the declaration.
+#[cfg(test)]
 pub(in crate::backend) fn validate_native_16bit_dxil(
     bytes: &[u8],
     maximum_model: u16,
     native_16bit_supported: bool,
     declared: bool,
 ) -> Result<()> {
-    use windows::Win32::Graphics::Direct3D12::D3D_SHADER_REQUIRES_NATIVE_16BIT_OPS;
+    validate_native_arithmetic_dxil(
+        bytes,
+        maximum_model,
+        native_16bit_supported,
+        true,
+        NativeArithmeticRequirements {
+            check_native_16bit: true,
+            declared_native_16bit: declared,
+            check_int64: false,
+            declared_int64: false,
+        },
+    )
+}
 
+/// Qualify native Int64 DXIL against the opened adapter facts.
+///
+/// A caller may declare the generic Int64 requirement even when optimization
+/// removes every wide operation. A precompiled artifact retaining the native
+/// flag still requires the same device capability when the caller omitted it.
+pub(in crate::backend) fn validate_native_int64_dxil(
+    bytes: &[u8],
+    maximum_model: u16,
+    native_int64_supported: bool,
+    declared: bool,
+) -> Result<()> {
+    validate_native_arithmetic_dxil(
+        bytes,
+        maximum_model,
+        true,
+        native_int64_supported,
+        NativeArithmeticRequirements {
+            check_native_16bit: false,
+            declared_native_16bit: false,
+            check_int64: true,
+            declared_int64: declared,
+        },
+    )
+}
+
+/// Declared requirements which must survive otherwise optimized-away code.
+#[derive(Clone, Copy)]
+pub(in crate::backend) struct NativeArithmeticRequirements {
+    pub(in crate::backend) check_native_16bit: bool,
+    pub(in crate::backend) declared_native_16bit: bool,
+    pub(in crate::backend) check_int64: bool,
+    pub(in crate::backend) declared_int64: bool,
+}
+
+/// Qualify native arithmetic requirements in one SFI0 parse.
+///
+pub(in crate::backend) fn validate_native_arithmetic_dxil(
+    bytes: &[u8],
+    maximum_model: u16,
+    native_16bit_supported: bool,
+    native_int64_supported: bool,
+    requirements: NativeArithmeticRequirements,
+) -> Result<()> {
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D_SHADER_REQUIRES_INT64_OPS, D3D_SHADER_REQUIRES_NATIVE_16BIT_OPS,
+    };
     let (program, flags) = match parts(bytes, *b"SFI0") {
         Ok(parts) => parts,
         // Preserve ordinary DXIL admission when no native feature can be read.
-        Err(_) if !declared => return Ok(()),
+        Err(_) if !requirements.declared_native_16bit && !requirements.declared_int64 => {
+            return Ok(());
+        }
         Err(error) => return Err(error),
     };
-    let flagged = flags.filter(|flags| flags.len() >= 8).is_some_and(|flags| {
-        word(flags, 0).is_ok_and(|flags| flags & D3D_SHADER_REQUIRES_NATIVE_16BIT_OPS != 0)
-    });
-    if !declared && !flagged {
+    let flags = flags
+        .filter(|flags| flags.len() >= 8)
+        .and_then(|flags| word(flags, 0).ok())
+        .unwrap_or_default();
+    let native_16bit = requirements.declared_native_16bit
+        || requirements.check_native_16bit && flags & D3D_SHADER_REQUIRES_NATIVE_16BIT_OPS != 0;
+    let native_int64 = requirements.declared_int64
+        || requirements.check_int64 && flags & D3D_SHADER_REQUIRES_INT64_OPS != 0;
+    if !native_16bit && !native_int64 {
         return Ok(());
     }
-    if !native_16bit_supported {
+    let model = shader_model(word(program, 0)?);
+    if native_16bit && !native_16bit_supported {
         return Err(Error::Unsupported("DX12 native 16-bit shader operations"));
     }
-    let model = shader_model(word(program, 0)?);
-    if model < 62 {
+    if native_16bit && model < 62 {
         return Err(Error::Unsupported(
             "DX12 native 16-bit DXIL requires shader model 6.2 or newer",
         ));
     }
-    if model > maximum_model {
+    if native_int64 && !native_int64_supported {
+        return Err(Error::Unsupported("DX12 native Int64 shader operations"));
+    }
+    if native_int64 && model < 60 {
         return Err(Error::Unsupported(
-            "DX12 native 16-bit DXIL exceeds the device shader model",
+            "DX12 native Int64 DXIL requires shader model 6.0 or newer",
+        ));
+    }
+    if model > maximum_model {
+        if native_16bit && !native_int64 {
+            return Err(Error::Unsupported(
+                "DX12 native 16-bit DXIL exceeds the device shader model",
+            ));
+        }
+        if native_int64 && !native_16bit {
+            return Err(Error::Unsupported(
+                "DX12 native Int64 DXIL exceeds the device shader model",
+            ));
+        }
+        return Err(Error::Unsupported(
+            "DX12 native arithmetic DXIL exceeds the device shader model",
         ));
     }
     Ok(())

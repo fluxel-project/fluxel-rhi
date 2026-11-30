@@ -3,9 +3,10 @@
 use fluxel_rhi_core::api::{self, Error, Result};
 
 use super::{binding::storage_format, diagnostics, validation_capabilities};
-use crate::backend::{Dx12, Dx12ShaderSource};
+use crate::backend::{Dx12, Dx12Device, Dx12ShaderSource};
 
 pub(in crate::backend) fn reflect(
+    device: &Dx12Device,
     stage: api::ShaderStage,
     entry: &api::PipelineStage<Dx12>,
     runtime_arrays: &[api::RuntimeBindingCapacity],
@@ -36,6 +37,10 @@ pub(in crate::backend) fn reflect(
                 api::ShaderDiagnosticSource::Hlsl,
                 super::requires_native_16bit(desc),
             )?;
+            // Inference must not create a layout from an artifact the opened
+            // adapter could never execute. This mirrors direct PSO admission
+            // without making reflection a resource-management policy.
+            super::validate_compiled_native_arithmetic_dxil(device, &compiled.bytes)?;
             return super::native_layout_reflection::reflect(
                 &compiled.bytes,
                 stage,

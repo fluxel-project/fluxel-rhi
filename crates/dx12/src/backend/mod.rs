@@ -352,12 +352,12 @@ impl Backend for Dx12 {
 
 impl fluxel_rhi_core::backend::ShaderBackend for Dx12 {
     fn reflect_stage_layout(
-        _: &Dx12Device,
+        device: &Dx12Device,
         stage: api::ShaderStage,
         entry: &api::PipelineStage<Self>,
         runtime_arrays: &[api::RuntimeBindingCapacity],
     ) -> Result<Vec<(u32, api::BindGroupLayoutEntry)>> {
-        shader_naga::reflect(stage, entry, runtime_arrays)
+        shader_naga::reflect(device, stage, entry, runtime_arrays)
     }
     fn validate_inferred_pipeline_layout(
         layout: &Dx12PipelineLayout,
@@ -496,6 +496,10 @@ impl fluxel_rhi_core::backend::ShaderBackend for Dx12 {
             return api::ShaderRoute::Unsupported;
         }
         let native_16bit = shader_naga::requires_native_16bit(desc);
+        let native_int64 = desc
+            .required_features
+            .iter()
+            .any(|feature| feature == api::SHADER_FEATURE_INT64);
         if native_16bit
             && (!device.0.native_16bit_shader_ops
                 || desc.entries.is_empty()
@@ -576,11 +580,17 @@ impl fluxel_rhi_core::backend::ShaderBackend for Dx12 {
         match desc.format {
             api::ShaderFormat::Dxil => {
                 if matches!(
-                    shader_naga::validate_native_16bit_dxil(
+                    shader_naga::validate_native_arithmetic_dxil(
                         &desc.bytes,
                         device.0.shader_model,
                         device.0.native_16bit_shader_ops,
-                        native_16bit,
+                        device.0.shader_int64,
+                        shader_naga::NativeArithmeticRequirements {
+                            check_native_16bit: true,
+                            declared_native_16bit: native_16bit,
+                            check_int64: true,
+                            declared_int64: native_int64,
+                        },
                     ),
                     Err(Error::Unsupported(_))
                 ) {
@@ -645,6 +655,11 @@ impl fluxel_rhi_core::backend::ShaderBackend for Dx12 {
             .any(|feature| shader_atomics::memory(feature).is_some());
         let native_16bit = shader_naga::requires_native_16bit(&desc);
         let native_16bit_supported = device.0.native_16bit_shader_ops;
+        let native_int64 = desc
+            .required_features
+            .iter()
+            .any(|feature| feature == api::SHADER_FEATURE_INT64);
+        let native_int64_supported = device.0.shader_int64;
         let requires_r64uint_atomics = desc.required_features.iter().any(|feature| {
             shader_atomics::memory(feature) == Some(shader_atomics::Memory::R64UintTexture)
         });
@@ -667,11 +682,17 @@ impl fluxel_rhi_core::backend::ShaderBackend for Dx12 {
                 Err(Error::Shader("empty DXIL artifact".into()))
             }
             api::ShaderFormat::Dxil => {
-                shader_naga::validate_native_16bit_dxil(
+                shader_naga::validate_native_arithmetic_dxil(
                     &desc.bytes,
                     maximum_shader_model,
                     native_16bit_supported,
-                    native_16bit,
+                    native_int64_supported,
+                    shader_naga::NativeArithmeticRequirements {
+                        check_native_16bit: true,
+                        declared_native_16bit: native_16bit,
+                        check_int64: true,
+                        declared_int64: native_int64,
+                    },
                 )?;
                 if sampler_feedback {
                     shader_naga::validate_sampler_feedback_model(

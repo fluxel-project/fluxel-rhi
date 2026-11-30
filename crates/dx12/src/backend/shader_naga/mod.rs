@@ -18,9 +18,12 @@ mod native_layout_reflection;
 mod sampler_lowering;
 pub(super) use dxc::compile_ray_library;
 pub(super) use dxil_classic::validate_classic_linkage;
+#[cfg(test)]
+use dxil_container::validate_native_16bit_dxil;
 pub(super) use dxil_container::{
-    validate_atomic_dxil, validate_dual_source_outputs, validate_native_16bit_dxil,
-    validate_sampler_feedback_model, validate_typed_int64_atomics,
+    NativeArithmeticRequirements, validate_atomic_dxil, validate_dual_source_outputs,
+    validate_native_arithmetic_dxil, validate_native_int64_dxil, validate_sampler_feedback_model,
+    validate_typed_int64_atomics,
 };
 pub(super) use dxil_library::validate_export as validate_dxil_library_export;
 pub(super) use dxil_mesh::validate as validate_mesh_metadata;
@@ -35,6 +38,7 @@ mod dxc;
 mod validation;
 #[path = "wave_size.rs"]
 mod wave_size;
+use crate::backend::Dx12Device;
 use binding::{validate_binding_type, wgsl_binding_shape};
 use fluxel_rhi_core::api::{self, Error, Result};
 use validation::{requires_f16, texture_atomic_only, validation_capabilities};
@@ -47,6 +51,32 @@ pub(super) fn requires_native_16bit(desc: &api::ShaderDesc) -> bool {
             api::SHADER_FEATURE_F16 | api::SHADER_FEATURE_I16
         )
     })
+}
+
+/// Qualify a just-compiled direct-HLSL artifact before native use.
+///
+/// Direct shader creation already bounded the requested HLSL profile by the
+/// device. Only an adapter lacking native Int64 needs to inspect SFI0: that
+/// feature may be present even when the caller did not declare it.
+pub(in crate::backend) fn validate_compiled_native_arithmetic_dxil(
+    device: &Dx12Device,
+    bytes: &[u8],
+) -> Result<()> {
+    if device.0.shader_int64 {
+        return Ok(());
+    }
+    validate_native_arithmetic_dxil(
+        bytes,
+        device.0.shader_model,
+        true,
+        false,
+        NativeArithmeticRequirements {
+            check_native_16bit: false,
+            declared_native_16bit: false,
+            check_int64: true,
+            declared_int64: false,
+        },
+    )
 }
 
 #[cfg(test)]
@@ -64,6 +94,10 @@ mod diagnostics_tests;
 #[cfg(test)]
 #[path = "../../tests/shader_naga/dxil_native_16bit.rs"]
 mod dxil_native_16bit_tests;
+
+#[cfg(test)]
+#[path = "../../tests/shader_naga/dxil_native_int64.rs"]
+mod dxil_native_int64_tests;
 
 #[cfg(all(test, feature = "hardware-tests"))]
 #[path = "../../tests/shader_naga/hardware.rs"]

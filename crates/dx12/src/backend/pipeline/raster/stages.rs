@@ -86,12 +86,13 @@ impl<'a> AdditionalStages<AdmittedStage<'a>> {
         &self,
         layout: &PipelineLayoutState,
         shader_model: u16,
+        native_int64_supported: bool,
         primitive: api::PrimitiveState,
     ) -> Result<AdditionalStages<CompiledStage>> {
         let compile = |input: &Option<AdmittedStage<'_>>| {
             input
                 .as_ref()
-                .map(|input| stage(input, layout, shader_model))
+                .map(|input| stage(input, layout, shader_model, native_int64_supported))
                 .transpose()
         };
         let stages = AdditionalStages {

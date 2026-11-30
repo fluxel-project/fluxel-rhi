@@ -727,11 +727,21 @@ qualify signed and unsigned 64-bit computation with native Int64ShaderOps.
 Int64 atomics and shader interfaces have separate contracts. Standard WGSL
 currently has no 64-bit integer scalar route, so WGSL lowering is unavailable.
 
-**Acceptance:** Verify wide signed and unsigned arithmetic and buffer
-readback with values exceeding 32 bits, including device and profile rejection.
-Do not expose these native operations through WGSL unless a standardized
-64-bit scalar route, frontend support, exact lowering, and boundary-value
-evidence become available.
+**Verified:** Radeon 780M executes native signed addition, arithmetic
+right shift, unsigned wraparound and logical shift through HLSL and DXIL.
+Whole-buffer readback checks the high words, neighboring fields, and an
+untouched record. The public device requirement matches OPTIONS1 and
+SM 6.0 on the available adapters. Shader admission rejects WGSL Int64
+and unsupported HLSL profiles.
+
+DXIL admission checks the artifact model and Int64 flag even when the
+caller omits a declaration. Compiled HLSL checks the same capability
+before native pipeline creation. The missing-capability path is covered
+by parser tests. Real adapter rejection remains to be exercised on a
+device without Int64ShaderOps.
+
+**Deferred:** Reopen WGSL when a standardized 64-bit scalar route,
+frontend support, exact lowering, and boundary-value evidence are available.
 
 ### DX12 native double-precision shaders
 

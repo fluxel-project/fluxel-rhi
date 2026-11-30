@@ -169,6 +169,13 @@ pub(super) fn create(
                 origin,
                 super::super::shader_naga::requires_native_16bit(source),
             )?;
+            // Direct HLSL does not require callers to declare every native
+            // arithmetic operation. Admit the emitted artifact before it can
+            // reach the PSO, using the opened adapter facts.
+            super::super::shader_naga::validate_compiled_native_arithmetic_dxil(
+                device,
+                &compiled.bytes,
+            )?;
             super::super::shader_naga::validate_dxil_visibility(
                 &compiled.bytes,
                 entry.stage,
