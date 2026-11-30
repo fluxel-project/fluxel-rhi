@@ -113,6 +113,10 @@ mod dxil_native_f64_tests;
 #[path = "../../tests/shader_naga/hardware.rs"]
 mod hardware_tests;
 
+#[cfg(all(test, feature = "hardware-tests"))]
+#[path = "../../tests/shader_naga/packed_dot_gpu.rs"]
+mod packed_dot_gpu_tests;
+
 #[cfg(test)]
 #[path = "../../tests/shader_naga/sampled_texture_nonuniform.rs"]
 mod sampled_texture_nonuniform_tests;

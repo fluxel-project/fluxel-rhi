@@ -825,9 +825,10 @@ WGSL requirement. The vendored frontend rejects
 `unrestricted_pointer_parameters`.
 
 For WGSL packed 4×8 integer dot products, DX12 selects the native signed
-or unsigned HLSL intrinsic when the device supports Shader Model 6.4.
-The Shader Model 6.0 route keeps the equivalent integer lowering. Naga and
-DXC use the same selected shader model.
+or unsigned HLSL intrinsic with a zero accumulator when the device
+supports Shader Model 6.4. The Shader Model 6.0 route extracts the four
+byte lanes with signed or unsigned extension and computes the equivalent
+integer dot product. Naga and DXC use the same selected shader model.
 
 Native F16 declarations require Shader Model 6.2 and
 `D3D12_OPTIONS4.Native16BitShaderOpsSupported`. DXC receives

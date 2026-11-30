@@ -796,9 +796,17 @@ Exercise device and shader rejection on a target without OPTIONS4 native
 on Shader Model 6.4 devices and preserve the software lowering on older
 Shader Model 6 devices.
 
-**Acceptance:** Compare both compiler routes and GPU results for signed
-and unsigned packed operands, including negative bytes and maximum
-unsigned values.
+**Verified:** The DX12 WGSL compiler emits SM 6.0 software code for an
+SM 6.3 target and native signed and unsigned dot intrinsics at SM 6.4.
+Both generated artifacts and the normally selected WGSL compute route
+read back the same exact results on Radeon 780M. Coverage includes
+signed extrema, unsigned maximum, asymmetric lanes, and zero operands.
+Raster coverage exercises signed and unsigned results through WGSL
+pipeline creation and pixel readback.
+
+**Device evidence boundary:** The SM 6.0 artifact was run on the same
+SM 6.4-capable adapter for direct comparison. Retest automatic fallback
+selection if a pre-SM 6.4 adapter is available.
 
 ### DX12 subgroup shader admission
 
