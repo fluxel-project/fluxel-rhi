@@ -580,14 +580,6 @@ bundle replays after the argument handle is dropped and verifies restoration
 of the primary vertex buffer and scissor. Public admission tests cover device
 ownership, usage, alignment, range, and index format.
 
-### DX12 whole-pass statistics semantics
-
-DX12 exposes a native interval total for pipeline statistics on direct command
-lists through `QueryKind::PipelineStatistics`. Core's `PassStatistics`
-requires stage-boundary snapshots. Keep the DX12 boundary domain unavailable
-and verify the direct interval query and compute-lane rejection separately.
-Reopen boundary sampling when a native route can report each required sample.
-
 ### DX12 vertex input format admission
 
 **Status:** Input layout creation and vertex format queries share the D3D12
@@ -1193,6 +1185,10 @@ requiring GPU or presentation behavior needs real Apple-target evidence.
   DXIL uses PSV metadata on vertex, fragment, compute, mesh, and task.
   Stripped compute DXIL executes with its explicit layout without DXC.
   DXR library admission checks the selected RDAT export and shader kind.
+- DX12 `QueryKind::PipelineStatistics` returns direct-list interval totals.
+  Separate raster and compute dispatch intervals passed GPU readback with
+  work outside both intervals. Recording and resolve support reject the
+  query on the dedicated compute lane.
 - First-pass test-suite consolidation across the RHI crates is complete. The
   inventories and review record are in the local Temp archive; no backend
   capability change was part of that work.
@@ -1211,6 +1207,9 @@ equation without a second-source factor passed GPU readback.
 These are outside the current Core + DX12 delivery ledger. Reconsider them
 only when their owner supplies the required semantics and a bounded workload:
 
+- **DX12 stage-boundary statistics.** The native query produces interval
+  totals. DX12 leaves Core's `PassStatistics` domain unavailable. Reopen
+  when a native route can report each required stage boundary separately.
 - **DX12 WGSL buffer array uniformity through helper parameters.** The compiler
   conservatively treats ordinary helper parameters as potentially divergent,
   including an argument derived from `workgroup_id`. The current path requires

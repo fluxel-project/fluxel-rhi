@@ -713,6 +713,13 @@ pass declares a query set, its occlusion slots come from that set.
 An indeterminate handoff quarantines the affected query slots and
 preserves the ordering facts for other slots in the same heap.
 
+On the graphics lane, `QueryKind::PipelineStatistics` returns the native
+11-counter interval total between begin and end on one direct command list.
+It measures raster draws or compute dispatches recorded on that list.
+The dedicated compute lane rejects this query type. The Core
+`PassStatistics` domain requires distinct samples at stage boundaries,
+so DX12 leaves that accessor unavailable.
+
 WGSL layout inference reflects active globals for selected vertex, fragment
 or compute entries. Core combines compatible declarations before applying the
 ordinary layout admission checks. Runtime arrays require a supplied capacity.

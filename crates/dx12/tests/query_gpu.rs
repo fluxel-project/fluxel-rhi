@@ -34,7 +34,10 @@ mod support;
 use support::block as block_on;
 
 #[test]
-fn timestamps_and_triangle_statistics() {
+fn timestamps_and_pipeline_statistics_measure_explicit_intervals() {
+    const TIMESTAMP_BYTES: u64 = 2 * QueryKind::Timestamp.result_stride();
+    const STATISTICS_BYTES: u64 = QueryKind::PipelineStatistics.result_stride();
+    const RESULT_BYTES: u64 = TIMESTAMP_BYTES + 2 * STATISTICS_BYTES;
     let d = block_on(Dx12Instance::new().unwrap().open_default()).unwrap();
     let caps = d.capabilities();
     assert!(caps.storage_buffers);
@@ -63,7 +66,7 @@ fn timestamps_and_triangle_statistics() {
     let sq = stats
         .create(&QueryDesc {
             kind: QueryKind::PipelineStatistics,
-            count: 1,
+            count: 2,
         })
         .unwrap();
     let shader = |bytes: &'static [u8], name: &str, stage| {
@@ -99,7 +102,7 @@ fn timestamps_and_triangle_statistics() {
         .unwrap();
     let pipeline = block_on(d.raster_pipeline(RasterPipelineDesc {
         label: None,
-        layout,
+        layout: layout.clone(),
         vertex: PipelineStage {
             module: vs,
             entry: "vs_main".into(),
@@ -150,6 +153,23 @@ fn timestamps_and_triangle_statistics() {
         cache: None,
     }))
     .unwrap();
+    let compute = d.compute().unwrap();
+    let compute_pipeline = block_on(compute.create_pipeline(ComputePipelineDesc {
+        label: None,
+        layout,
+        compute: PipelineStage {
+            module: shader(
+                include_bytes!("assets/statistics_dispatch.dxil"),
+                "main",
+                ShaderStage::Compute,
+            ),
+            entry: "main".into(),
+            constants: vec![],
+        },
+        cache: None,
+        required_subgroup_size: None,
+    }))
+    .unwrap();
     let texture = d
         .create_texture(&TextureDesc {
             label: None,
@@ -186,7 +206,7 @@ fn timestamps_and_triangle_statistics() {
     let dst = d
         .create_buffer(&BufferDesc {
             label: None,
-            size: 104,
+            size: RESULT_BYTES,
             usage: BufferUsage::QUERY_RESOLVE.union(BufferUsage::COPY_SRC),
             memory: MemoryClass::Device,
         })
@@ -197,80 +217,118 @@ fn timestamps_and_triangle_statistics() {
     ];
     let vertex_bytes: Vec<u8> = vertices.into_iter().flat_map(f32::to_ne_bytes).collect();
     e.write_buffer(&vertex, 0, &vertex_bytes).unwrap();
-    e.transition_resources(&[ResourceTransition::Texture(TextureBarrier {
-        target: Subresources {
-            texture: &texture,
-            aspects: TextureAspects::COLOR,
-            mips: 0..1,
-            layers: 0..1,
-        },
-        usage: StateTransition {
-            from: TextureUses {
-                stages: StageMask::EMPTY,
-                accesses: AccessMask::EMPTY,
+    e.transition_resources(&[
+        ResourceTransition::Buffer(BufferBarrier {
+            target: BufferSlice {
+                buffer: &vertex,
+                range: 0..72,
             },
-            to: TextureUses {
-                stages: StageMask::COLOR_OUTPUT,
-                accesses: AccessMask::COLOR_WRITE,
+            usage: StateTransition {
+                from: BufferUses {
+                    stages: StageMask::EMPTY,
+                    accesses: AccessMask::EMPTY,
+                },
+                to: BufferUses {
+                    stages: StageMask::VERTEX_INPUT,
+                    accesses: AccessMask::VERTEX_READ,
+                },
             },
-        },
-        layout: Some((ImageLayout::Undefined, ImageLayout::ColorAttachment)),
-        ownership: None,
-    })])
+            ownership: None,
+        }),
+        ResourceTransition::Texture(TextureBarrier {
+            target: Subresources {
+                texture: &texture,
+                aspects: TextureAspects::COLOR,
+                mips: 0..1,
+                layers: 0..1,
+            },
+            usage: StateTransition {
+                from: TextureUses {
+                    stages: StageMask::EMPTY,
+                    accesses: AccessMask::EMPTY,
+                },
+                to: TextureUses {
+                    stages: StageMask::COLOR_OUTPUT,
+                    accesses: AccessMask::COLOR_WRITE,
+                },
+            },
+            layout: Some((ImageLayout::Undefined, ImageLayout::ColorAttachment)),
+            ownership: None,
+        }),
+    ])
     .unwrap();
-    stats.begin_statistics(&mut e, &sq, 0).unwrap();
     let colors = [Some(ColorAttachment {
         view: AttachmentView::Texture(&view),
         resolve_target: None,
         load: LoadOp::Clear(ClearColor::Float([0.0, 0.0, 0.0, 1.0])),
         store: StoreOp::Store,
     })];
-    let mut pass = e
-        .begin_raster(&RasterPassDesc {
-            label: None,
-            colors: &colors,
-            depth_stencil: None,
-            render_area: Rect {
-                x: 0,
-                y: 0,
-                width: 16,
-                height: 16,
-            },
-            multiview_mask: None,
-            timestamp_writes: Some(PassTimestampWrites {
-                set: &tq,
-                begin: Some(0),
-                end: Some(1),
-            }),
-            occlusion_query_set: None,
-            secondary_inheritance: None,
+    let draw = |e: &mut CommandEncoder<_>, timestamped: bool, instances| {
+        let mut pass = e
+            .begin_raster(&RasterPassDesc {
+                label: None,
+                colors: &colors,
+                depth_stencil: None,
+                render_area: Rect {
+                    x: 0,
+                    y: 0,
+                    width: 16,
+                    height: 16,
+                },
+                multiview_mask: None,
+                timestamp_writes: timestamped.then_some(PassTimestampWrites {
+                    set: &tq,
+                    begin: Some(0),
+                    end: Some(1),
+                }),
+                occlusion_query_set: None,
+                secondary_inheritance: None,
+            })
+            .unwrap();
+        pass.viewport(Viewport {
+            x: 0.0,
+            y: 0.0,
+            width: 16.0,
+            height: 16.0,
+            min_depth: 0.0,
+            max_depth: 1.0,
         })
         .unwrap();
-    pass.viewport(Viewport {
-        x: 0.0,
-        y: 0.0,
-        width: 16.0,
-        height: 16.0,
-        min_depth: 0.0,
-        max_depth: 1.0,
-    })
-    .unwrap();
-    pass.scissor(Rect {
-        x: 0,
-        y: 0,
-        width: 16,
-        height: 16,
-    })
-    .unwrap();
-    pass.set_pipeline(&pipeline).unwrap();
-    pass.set_vertex_buffer(0, &vertex, 0..72).unwrap();
-    pass.draw(0..3, 0..1).unwrap();
-    pass.finish().unwrap();
+        pass.scissor(Rect {
+            x: 0,
+            y: 0,
+            width: 16,
+            height: 16,
+        })
+        .unwrap();
+        pass.set_pipeline(&pipeline).unwrap();
+        pass.set_vertex_buffer(0, &vertex, 0..72).unwrap();
+        pass.draw(0..3, 0..instances).unwrap();
+        pass.finish().unwrap();
+    };
+    let dispatch = |e: &mut CommandEncoder<_>, groups| {
+        let mut pass = compute.begin(e).unwrap();
+        pass.set_pipeline(&compute_pipeline).unwrap();
+        pass.dispatch([groups, 1, 1]).unwrap();
+        pass.finish().unwrap();
+    };
+
+    draw(&mut e, false, 2);
+    dispatch(&mut e, 2);
+    stats.begin_statistics(&mut e, &sq, 0).unwrap();
+    draw(&mut e, true, 1);
     stats.end_statistics(&mut e).unwrap();
+    stats.begin_statistics(&mut e, &sq, 1).unwrap();
+    dispatch(&mut e, 3);
+    stats.end_statistics(&mut e).unwrap();
+    draw(&mut e, false, 4);
+    dispatch(&mut e, 5);
     ts.resolve(&mut e, &tq, 0..2, &dst, 0).unwrap();
-    stats.resolve(&mut e, &sq, 0..1, &dst, 16).unwrap();
-    query_to_copy(&mut e, &dst, 104);
-    let ticket = e.readback_buffer(&dst, 0..104).unwrap();
+    stats
+        .resolve(&mut e, &sq, 0..2, &dst, TIMESTAMP_BYTES)
+        .unwrap();
+    query_to_copy(&mut e, &dst, RESULT_BYTES);
+    let ticket = e.readback_buffer(&dst, 0..RESULT_BYTES).unwrap();
     let work = e.finish().unwrap();
     let id = PlanId {
         device: d.id(),
@@ -309,12 +367,21 @@ fn timestamps_and_triangle_statistics() {
     let first = u64::from_ne_bytes(bytes[0..8].try_into().unwrap());
     let second = u64::from_ne_bytes(bytes[8..16].try_into().unwrap());
     assert!(first > 0 && second >= first, "{first}, {second}");
-    assert_eq!(u64::from_ne_bytes(bytes[16..24].try_into().unwrap()), 3);
-    assert_eq!(u64::from_ne_bytes(bytes[24..32].try_into().unwrap()), 1);
-    assert_eq!(u64::from_ne_bytes(bytes[32..40].try_into().unwrap()), 3);
-    assert_eq!(u64::from_ne_bytes(bytes[56..64].try_into().unwrap()), 1);
-    assert_eq!(u64::from_ne_bytes(bytes[64..72].try_into().unwrap()), 1);
-    assert!(u64::from_ne_bytes(bytes[72..80].try_into().unwrap()) > 0);
+    assert_eq!(bytes.len() as u64, RESULT_BYTES);
+    let decode_slot = |slot: u64| -> [u64; 11] {
+        let start = (TIMESTAMP_BYTES + slot * STATISTICS_BYTES) as usize;
+        std::array::from_fn(|field| {
+            let field = start + field * 8;
+            u64::from_ne_bytes(bytes[field..field + 8].try_into().unwrap())
+        })
+    };
+    let raster_counts = decode_slot(0);
+    assert_eq!(&raster_counts[..7], &[3, 1, 3, 0, 0, 1, 1]);
+    assert!(raster_counts[7] > 0);
+    assert_eq!(&raster_counts[8..], &[0, 0, 0]);
+    let compute_counts = decode_slot(1);
+    assert_eq!(compute_counts, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12]);
+    println!("direct-list intervals: raster {raster_counts:?}, compute {compute_counts:?}");
 }
 
 #[test]

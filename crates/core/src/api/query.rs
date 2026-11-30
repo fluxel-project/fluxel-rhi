@@ -25,6 +25,9 @@ pub enum QueryKind {
     /// native visibility predicate when only a boolean query is available.
     Occlusion,
     Timestamp,
+    /// Counts pipeline activity over an explicit begin/end interval.
+    /// Resolved slots use [`PipelineStatistics`](struct@PipelineStatistics).
+    /// Queue support is backend-specific.
     PipelineStatistics,
 }
 /// Producer ordering required before resolving query results.

@@ -1,4 +1,5 @@
 //! Direct3D 12 lowering for Fluxel's statically typed execution API.
+#![cfg_attr(windows, doc = include_str!("../tests/statistics_boundary.md"))]
 
 #[cfg(windows)]
 mod backend;

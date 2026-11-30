@@ -27,8 +27,9 @@ because a native mechanism exists.
 
 ## ADR-0019: Define statistics as logical observation, not profiling
 
-**Status:** Future design principle. The current Core API has no portable
-statistics interface; this record does not claim an implemented capability.
+**Status:** Historical design principle for logical `RhiStats`.
+Core also provides explicit GPU query domains with their own capability
+and result contracts.
 
 ## Context
 
@@ -37,10 +38,10 @@ as portable statistics would silently add work or report incomparable values.
 
 ## Decision
 
-RHI statistics report logical object, command, submission, and lifecycle
-observations. They never insert GPU commands or claim native profiling facts.
-Native profiling remains an optional backend/tooling concern with its own
-capability and conversion closure.
+`RhiStats` reports logical object, command, submission, and lifecycle
+observations without inserting GPU commands. Native measurements use
+separate query contracts, including `QueryKind::PipelineStatistics` for
+interval totals and `PassStatistics` for backend-provided boundary samples.
 
 ## Consequences
 
