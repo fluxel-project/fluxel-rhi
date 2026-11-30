@@ -60,12 +60,7 @@ impl fluxel_rhi_core::backend::PipelineBackend for Dx12 {
     ) -> Result<()> {
         let admitted = admission::admit(device, &desc.raster)?;
         let stages = AdditionalStages::admit(device, desc, &admitted)?;
-        stages.compile(
-            admitted.layout,
-            device.0.shader_model,
-            device.0.shader_int64,
-            desc.raster.primitive,
-        )?;
+        stages.compile(admitted.layout, device, desc.raster.primitive)?;
         check_dual_source(device, &admitted)
     }
     fn create_raster_pipeline_with_stages(
@@ -130,14 +125,7 @@ fn check_dual_source(device: &Dx12Device, admitted: &AdmittedRaster<'_>) -> Resu
         let fragment = admitted
             .fragment
             .as_ref()
-            .map(|fragment| {
-                stage(
-                    fragment,
-                    admitted.layout,
-                    device.0.shader_model,
-                    device.0.shader_int64,
-                )
-            })
+            .map(|fragment| stage(fragment, admitted.layout, device))
             .transpose()?;
         super::super::shader_naga::validate_dual_source_outputs(
             fragment.as_ref().map(|(bytes, ..)| bytes.as_slice()),
@@ -165,8 +153,7 @@ fn create_raster(
         .map(|desc| {
             AdditionalStages::admit(device, desc, &admitted)?.compile(
                 admitted.layout,
-                device.0.shader_model,
-                device.0.shader_int64,
+                device,
                 desc.raster.primitive,
             )
         })
@@ -191,22 +178,11 @@ fn create_raster(
     {
         return Err(Error::Unsupported("DX12 Stencil8 has no depth bias"));
     }
-    let (vs, mut raw_storage_bindings, vertex_index_constants, vertex_report) = stage(
-        &vertex,
-        layout,
-        device.0.shader_model,
-        device.0.shader_int64,
-    )?;
+    let (vs, mut raw_storage_bindings, vertex_index_constants, vertex_report) =
+        stage(&vertex, layout, device)?;
     let ps = fragment
         .as_ref()
-        .map(|stage_desc| {
-            stage(
-                stage_desc,
-                layout,
-                device.0.shader_model,
-                device.0.shader_int64,
-            )
-        })
+        .map(|stage_desc| stage(stage_desc, layout, device))
         .transpose()?;
     if let Some(required) = dual_source {
         super::super::shader_naga::validate_dual_source_outputs(
@@ -428,8 +404,7 @@ type CompiledStage = (
 fn stage(
     admitted: &AdmittedStage<'_>,
     layout: &super::layout::PipelineLayoutState,
-    shader_model: u16,
-    native_int64_supported: bool,
+    device: &Dx12Device,
 ) -> Result<CompiledStage> {
     let AdmittedStage {
         desc: s,
@@ -452,7 +427,7 @@ fn stage(
                 &layout.runtime_binding_capacities,
                 &layout.binding_entries,
                 super::super::shader_naga::WgslTarget {
-                    shader_model,
+                    shader_model: device.0.shader_model,
                     required_wave_size: None,
                     push_constants: layout.push_constants.as_ref(),
                 },
@@ -479,14 +454,10 @@ fn stage(
                 api::ShaderDiagnosticSource::Hlsl,
                 super::super::shader_naga::requires_native_16bit(source),
             )?;
-            if !native_int64_supported {
-                super::super::shader_naga::validate_native_int64_dxil(
-                    &compiled.bytes,
-                    shader_model,
-                    native_int64_supported,
-                    false,
-                )?;
-            }
+            super::super::shader_naga::validate_compiled_native_arithmetic_dxil(
+                device,
+                &compiled.bytes,
+            )?;
             super::super::shader_naga::validate_dxil_visibility(&compiled.bytes, need, layout)?;
             Ok((
                 compiled.bytes,

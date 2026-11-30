@@ -839,11 +839,12 @@ are rejected because the current HLSL constant layout cannot express
 all two-byte member offsets.
 
 Native shader F64 requires Shader Model 6 and
-`D3D12_OPTIONS.DoublePrecisionFloatShaderOps`. HLSL and DXIL declarations
-enable the double-precision shader route. The fact covers shader operations
-and native buffer access subject to the shader profile and exact resource
-description. Texture pixel formats and Input Assembler formats have their
-own capabilities.
+`D3D12_OPTIONS.DoublePrecisionFloatShaderOps`. DXIL carries the same
+requirement in its ordinary or extended double-precision feature flags,
+including artifacts compiled from direct HLSL. The fact covers shader
+operations and native buffer access subject to the shader profile and exact
+resource description. Texture pixel formats and Input Assembler formats
+have their own capabilities.
 
 Native HLSL and DXIL signed and unsigned 64-bit computation require
 Shader Model 6 and `D3D12_OPTIONS1.Int64ShaderOps`. A native Int64 feature

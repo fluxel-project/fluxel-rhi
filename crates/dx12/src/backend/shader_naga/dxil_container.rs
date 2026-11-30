@@ -5,6 +5,11 @@ use fluxel_rhi_core::api::{Error, Result};
 // The DXIL container and part headers are specified in DXC's DxilContainer.h.
 const CONTAINER_HEADER_SIZE: usize = 32;
 const PART_HEADER_SIZE: usize = 8;
+// D3D12Shader.h's GetRequiresFlags values are serialized in the SFI0 part.
+// windows-rs exposes these legacy shared constants only through D3D11, so
+// keep their DXIL wire values local rather than enable unrelated bindings.
+pub(super) const DXIL_REQUIRES_DOUBLES: u32 = 0x1;
+pub(super) const DXIL_REQUIRES_11_1_DOUBLE_EXTENSIONS: u32 = 0x20;
 // DXC's DXIL ResourceKind values shared by PSV0 and RDAT.
 pub(super) const FEEDBACK_TEXTURE_2D: u32 = 17;
 pub(super) const FEEDBACK_TEXTURE_2D_ARRAY: u32 = 18;
@@ -130,11 +135,14 @@ pub(in crate::backend) fn validate_native_16bit_dxil(
         maximum_model,
         native_16bit_supported,
         true,
+        true,
         NativeArithmeticRequirements {
             check_native_16bit: true,
             declared_native_16bit: declared,
             check_int64: false,
             declared_int64: false,
+            check_f64: false,
+            declared_f64: false,
         },
     )
 }
@@ -144,6 +152,7 @@ pub(in crate::backend) fn validate_native_16bit_dxil(
 /// A caller may declare the generic Int64 requirement even when optimization
 /// removes every wide operation. A precompiled artifact retaining the native
 /// flag still requires the same device capability when the caller omitted it.
+#[cfg(test)]
 pub(in crate::backend) fn validate_native_int64_dxil(
     bytes: &[u8],
     maximum_model: u16,
@@ -155,11 +164,43 @@ pub(in crate::backend) fn validate_native_int64_dxil(
         maximum_model,
         true,
         native_int64_supported,
+        true,
         NativeArithmeticRequirements {
             check_native_16bit: false,
             declared_native_16bit: false,
             check_int64: true,
             declared_int64: declared,
+            check_f64: false,
+            declared_f64: false,
+        },
+    )
+}
+
+/// Qualify native double-precision DXIL against the opened adapter facts.
+///
+/// `D3D12_FEATURE_DATA_D3D12_OPTIONS::DoublePrecisionFloatShaderOps` covers
+/// both ordinary doubles and the D3D11.1 extended-double flag; D3D12 exposes
+/// no second capability query for the latter.
+#[cfg(test)]
+pub(in crate::backend) fn validate_native_f64_dxil(
+    bytes: &[u8],
+    maximum_model: u16,
+    native_f64_supported: bool,
+    declared: bool,
+) -> Result<()> {
+    validate_native_arithmetic_dxil(
+        bytes,
+        maximum_model,
+        true,
+        true,
+        native_f64_supported,
+        NativeArithmeticRequirements {
+            check_native_16bit: false,
+            declared_native_16bit: false,
+            check_int64: false,
+            declared_int64: false,
+            check_f64: true,
+            declared_f64: declared,
         },
     )
 }
@@ -171,6 +212,8 @@ pub(in crate::backend) struct NativeArithmeticRequirements {
     pub(in crate::backend) declared_native_16bit: bool,
     pub(in crate::backend) check_int64: bool,
     pub(in crate::backend) declared_int64: bool,
+    pub(in crate::backend) check_f64: bool,
+    pub(in crate::backend) declared_f64: bool,
 }
 
 /// Qualify native arithmetic requirements in one SFI0 parse.
@@ -180,6 +223,7 @@ pub(in crate::backend) fn validate_native_arithmetic_dxil(
     maximum_model: u16,
     native_16bit_supported: bool,
     native_int64_supported: bool,
+    native_f64_supported: bool,
     requirements: NativeArithmeticRequirements,
 ) -> Result<()> {
     use windows::Win32::Graphics::Direct3D12::{
@@ -188,7 +232,11 @@ pub(in crate::backend) fn validate_native_arithmetic_dxil(
     let (program, flags) = match parts(bytes, *b"SFI0") {
         Ok(parts) => parts,
         // Preserve ordinary DXIL admission when no native feature can be read.
-        Err(_) if !requirements.declared_native_16bit && !requirements.declared_int64 => {
+        Err(_)
+            if !requirements.declared_native_16bit
+                && !requirements.declared_int64
+                && !requirements.declared_f64 =>
+        {
             return Ok(());
         }
         Err(error) => return Err(error),
@@ -201,7 +249,13 @@ pub(in crate::backend) fn validate_native_arithmetic_dxil(
         || requirements.check_native_16bit && flags & D3D_SHADER_REQUIRES_NATIVE_16BIT_OPS != 0;
     let native_int64 = requirements.declared_int64
         || requirements.check_int64 && flags & D3D_SHADER_REQUIRES_INT64_OPS != 0;
-    if !native_16bit && !native_int64 {
+    let f64 =
+        requirements.declared_f64 || requirements.check_f64 && flags & DXIL_REQUIRES_DOUBLES != 0;
+    // Direct3D 12's one DoublePrecisionFloatShaderOps fact covers this legacy
+    // shader-requirement bit too. Keep it distinct so a retained extended
+    // operation cannot evade artifact admission when DOUBLES is absent.
+    let extended_f64 = requirements.check_f64 && flags & DXIL_REQUIRES_11_1_DOUBLE_EXTENSIONS != 0;
+    if !native_16bit && !native_int64 && !f64 && !extended_f64 {
         return Ok(());
     }
     let model = shader_model(word(program, 0)?);
@@ -221,15 +275,33 @@ pub(in crate::backend) fn validate_native_arithmetic_dxil(
             "DX12 native Int64 DXIL requires shader model 6.0 or newer",
         ));
     }
+    if f64 && !native_f64_supported {
+        return Err(Error::Unsupported(
+            "DX12 double-precision shader operations",
+        ));
+    }
+    if extended_f64 && !native_f64_supported {
+        return Err(Error::Unsupported("DX12 extended double shader operations"));
+    }
+    if (f64 || extended_f64) && model < 60 {
+        return Err(Error::Unsupported(
+            "DX12 double-precision DXIL requires shader model 6.0 or newer",
+        ));
+    }
     if model > maximum_model {
-        if native_16bit && !native_int64 {
+        if native_16bit && !native_int64 && !f64 && !extended_f64 {
             return Err(Error::Unsupported(
                 "DX12 native 16-bit DXIL exceeds the device shader model",
             ));
         }
-        if native_int64 && !native_16bit {
+        if native_int64 && !native_16bit && !f64 && !extended_f64 {
             return Err(Error::Unsupported(
                 "DX12 native Int64 DXIL exceeds the device shader model",
+            ));
+        }
+        if (f64 || extended_f64) && !native_16bit && !native_int64 {
+            return Err(Error::Unsupported(
+                "DX12 double-precision DXIL exceeds the device shader model",
             ));
         }
         return Err(Error::Unsupported(

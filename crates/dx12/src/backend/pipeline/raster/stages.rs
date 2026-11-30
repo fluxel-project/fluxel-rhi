@@ -85,14 +85,13 @@ impl<'a> AdditionalStages<AdmittedStage<'a>> {
     pub(super) fn compile(
         &self,
         layout: &PipelineLayoutState,
-        shader_model: u16,
-        native_int64_supported: bool,
+        device: &Dx12Device,
         primitive: api::PrimitiveState,
     ) -> Result<AdditionalStages<CompiledStage>> {
         let compile = |input: &Option<AdmittedStage<'_>>| {
             input
                 .as_ref()
-                .map(|input| stage(input, layout, shader_model, native_int64_supported))
+                .map(|input| stage(input, layout, device))
                 .transpose()
         };
         let stages = AdditionalStages {
@@ -106,7 +105,7 @@ impl<'a> AdditionalStages<AdmittedStage<'a>> {
             control,
             evaluation,
             geometry,
-            shader_model,
+            device.0.shader_model,
             primitive.conservative,
         )?;
         Ok(stages)

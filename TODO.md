@@ -749,11 +749,20 @@ frontend support, exact lowering, and boundary-value evidence are available.
 native DoublePrecisionFloatShaderOps. Standard WGSL has no 64-bit scalar
 route. Raster interface forms have separate lowering and signature constraints.
 
-**Acceptance:** Verify feature and shader admission plus double arithmetic
-and raw buffer readback with values that distinguish F64 from F32. Keep
-native vertex formats and texture support independently qualified.
-Do not admit WGSL 64-bit bitcasts, buffer layouts, or stage signatures unless
-a standardized scalar route and exact lowering exist.
+**Verified:** Radeon 780M reads back double-precision cancellation,
+multiplication and dynamic division through HLSL and DXIL. The cancellation
+and multiplication fixtures preserve bits that an F32 calculation loses.
+The public device feature is checked against OPTIONS and SM 6.0 on the
+available adapters. The missing-capability branch has parser coverage.
+
+DXIL admission checks the artifact model and double-precision feature
+flags even when the caller omits the declaration. Compiled HLSL applies
+the same capability before native pipeline creation. Double-precision
+arithmetic remains independent of vertex format and texture support.
+
+**Deferred:** WGSL 64-bit bitcasts, buffer layouts, and stage signatures
+remain unavailable until a standardized scalar route and exact lowering
+are available.
 
 ### DX12 native half-precision shader values
 

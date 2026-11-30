@@ -500,6 +500,10 @@ impl fluxel_rhi_core::backend::ShaderBackend for Dx12 {
             .required_features
             .iter()
             .any(|feature| feature == api::SHADER_FEATURE_INT64);
+        let native_f64 = desc
+            .required_features
+            .iter()
+            .any(|feature| feature == api::SHADER_FEATURE_F64);
         if native_16bit
             && (!device.0.native_16bit_shader_ops
                 || desc.entries.is_empty()
@@ -585,11 +589,14 @@ impl fluxel_rhi_core::backend::ShaderBackend for Dx12 {
                         device.0.shader_model,
                         device.0.native_16bit_shader_ops,
                         device.0.shader_int64,
+                        device.0.shader_f64,
                         shader_naga::NativeArithmeticRequirements {
                             check_native_16bit: true,
                             declared_native_16bit: native_16bit,
                             check_int64: true,
                             declared_int64: native_int64,
+                            check_f64: true,
+                            declared_f64: native_f64,
                         },
                     ),
                     Err(Error::Unsupported(_))
@@ -660,6 +667,11 @@ impl fluxel_rhi_core::backend::ShaderBackend for Dx12 {
             .iter()
             .any(|feature| feature == api::SHADER_FEATURE_INT64);
         let native_int64_supported = device.0.shader_int64;
+        let native_f64 = desc
+            .required_features
+            .iter()
+            .any(|feature| feature == api::SHADER_FEATURE_F64);
+        let native_f64_supported = device.0.shader_f64;
         let requires_r64uint_atomics = desc.required_features.iter().any(|feature| {
             shader_atomics::memory(feature) == Some(shader_atomics::Memory::R64UintTexture)
         });
@@ -687,11 +699,14 @@ impl fluxel_rhi_core::backend::ShaderBackend for Dx12 {
                     maximum_shader_model,
                     native_16bit_supported,
                     native_int64_supported,
+                    native_f64_supported,
                     shader_naga::NativeArithmeticRequirements {
                         check_native_16bit: true,
                         declared_native_16bit: native_16bit,
                         check_int64: true,
                         declared_int64: native_int64,
+                        check_f64: true,
+                        declared_f64: native_f64,
                     },
                 )?;
                 if sampler_feedback {
