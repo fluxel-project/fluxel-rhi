@@ -88,10 +88,14 @@ For occlusion, reject a different set from the pass's declared set and
 reject finishing a raster pass with an open query. Verify the ordinary
 begin/end/resolve path with and without an explicit set on the pass.
 
-**Texture mip support:** Match the DX12 reported mip ceiling to creation
-for single-sample and multisampled textures of the same extent. Check a
-non-power-of-two extent and verify multisampling reports and admits one
-mip while rejecting a second mip.
+**Verified texture sample counts and mip ceilings:** `msaa_counts_gpu`
+compares requested counts and advertised alternatives with allocation for
+eight descriptor shapes. It includes typed and typeless formats, 1D/2D/3D,
+2D arrays, storage usage, and a multi-level request. Single-sample
+non-power-of-two extents accept the reported mip limit and reject the next
+level. Multisampled allocations report and admit one mip and reject two.
+
+**Remaining texture mip and view support:**
 Check the native `MIP` flag against the actual allocation format, including
 typeless allocations used for reinterpreted color and sampled depth. When
 the device reports no mip support, the one-level descriptor must report a
@@ -1114,8 +1118,6 @@ proves that the quarantined device, texture and heap owners all remain alive.
 floating-point and integer colors in slice 2 of mip 1, then reads back the
 entire mip to check the other slices were preserved. Standalone resolve
 support and execution, and raster-pass resolve, reject a volume destination.
-Check the requested sample count and the reported alternatives against texture
-creation for the same format, dimension, mip count, and usage.
 Compare storage layout admission with actual typed UAV view creation for
 matching formats and dimensions, and verify missing view roles fail before
 descriptor copies.
