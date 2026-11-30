@@ -17,3 +17,5 @@ mod mrt_blend_stencil;
 mod multi_indirect;
 #[path = "mesh_gpu/storage_view_reservations.rs"]
 mod storage_view_reservations;
+#[path = "mesh_gpu/task_visibility.rs"]
+mod task_visibility;

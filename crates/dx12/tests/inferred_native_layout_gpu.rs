@@ -10,6 +10,7 @@ mod support;
 use support::block;
 
 const HLSL: &str = include_str!("assets/inferred_native_layout/storage.hlsl");
+const STRIPPED_DXIL: &[u8] = include_bytes!("assets/inferred_native_layout/raw_stripped.dxil");
 const VIEW_OFFSET: u64 = 16;
 
 #[derive(Clone, Copy, Debug)]
@@ -80,9 +81,7 @@ fn inferred_native_storage_layouts_execute_without_static_minimum_sizes() {
 fn inferred_layout_executes_stripped_dxil_when_dxc_can_reflect_it() {
     let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
     let desc = ShaderDesc {
-        bytes: Arc::from(
-            include_bytes!("assets/inferred_native_layout/raw_stripped.dxil").as_slice(),
-        ),
+        bytes: Arc::from(STRIPPED_DXIL),
         ..shader_desc(Domain::Raw, false)
     };
     match execute(&device, Domain::Raw, desc, 4) {
@@ -94,17 +93,104 @@ fn inferred_layout_executes_stripped_dxil_when_dxc_can_reflect_it() {
     }
 }
 
-fn execute(device: &Device<Dx12>, domain: Domain, desc: ShaderDesc, ordinal: u64) -> Result<()> {
-    let lane = device
-        .lanes()
-        .iter()
-        .find(|lane| lane.class == LaneClass::Graphics)
-        .unwrap()
-        .id;
-    let format = desc.format;
-    let shader = block(device.shader(desc)).unwrap();
+#[test]
+fn stripped_dxil_executes_with_explicit_layout_and_rejects_wrong_visibility() {
+    let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    let shader = block(device.shader(ShaderDesc {
+        bytes: Arc::from(STRIPPED_DXIL),
+        ..shader_desc(Domain::Raw, false)
+    }))
+    .unwrap();
     let stage = PipelineStage {
-        module: shader.clone(),
+        module: shader,
+        entry: "main".into(),
+        constants: vec![],
+    };
+    if matches!(
+        device.infer_pipeline_layout(&[(ShaderStage::Compute, &stage)], &[], &[]),
+        Err(Error::Unsupported("DXC runtime unavailable"))
+    ) {
+        println!("confirmed DXC runtime unavailable in this process");
+    }
+
+    let make_layout = |input_stage| {
+        let entry = |binding, stage, access| BindGroupLayoutEntry {
+            binding,
+            visibility: vec![stage],
+            ty: BindingType::StorageBuffer {
+                dynamic_offset: false,
+                min_size: 16,
+                access,
+            },
+            count: BindingCount::One,
+            partially_bound: false,
+            nonuniform_indexing: false,
+        };
+        let group = device
+            .create_bind_group_layout(&BindGroupLayoutDesc {
+                label: None,
+                entries: vec![
+                    entry(0, input_stage, StorageAccess::Read),
+                    entry(1, ShaderStage::Compute, StorageAccess::ReadWrite),
+                ],
+            })
+            .unwrap();
+        device
+            .create_pipeline_layout_with_native_registers(
+                &PipelineLayoutDesc {
+                    label: None,
+                    groups: &[&group],
+                    push_constants: &[],
+                },
+                &[
+                    NativeBindingRegister {
+                        group: 0,
+                        binding: 0,
+                        register: 0,
+                    },
+                    NativeBindingRegister {
+                        group: 0,
+                        binding: 1,
+                        register: 1,
+                    },
+                ],
+            )
+            .unwrap()
+    };
+    let rejected = block(
+        device
+            .compute()
+            .unwrap()
+            .create_pipeline(ComputePipelineDesc {
+                label: None,
+                layout: make_layout(ShaderStage::Fragment),
+                compute: stage.clone(),
+                required_subgroup_size: None,
+                cache: None,
+            }),
+    );
+    assert!(matches!(
+        rejected,
+        Err(Error::Shader(message)) if message == "DX12 binding 0:0 is not visible to Compute"
+    ));
+    println!("explicit layout rejected the stripped DXIL input visibility");
+
+    execute_pipeline(
+        &device,
+        Domain::Raw,
+        ShaderFormat::Dxil,
+        stage,
+        make_layout(ShaderStage::Compute),
+        5,
+    )
+    .unwrap();
+}
+
+fn execute(device: &Device<Dx12>, domain: Domain, desc: ShaderDesc, ordinal: u64) -> Result<()> {
+    let format = desc.format;
+    let shader = block(device.shader(desc))?;
+    let stage = PipelineStage {
+        module: shader,
         entry: "main".into(),
         constants: vec![],
     };
@@ -132,7 +218,24 @@ fn execute(device: &Device<Dx12>, domain: Domain, desc: ShaderDesc, ordinal: u64
         ));
     }
     assert!(layout.bind_group_layout(1).is_none());
+    execute_pipeline(device, domain, format, stage, layout, ordinal)
+}
 
+fn execute_pipeline(
+    device: &Device<Dx12>,
+    domain: Domain,
+    format: ShaderFormat,
+    stage: PipelineStage<Dx12>,
+    layout: PipelineLayout<Dx12>,
+    ordinal: u64,
+) -> Result<()> {
+    let lane = device
+        .lanes()
+        .iter()
+        .find(|lane| lane.class == LaneClass::Graphics)
+        .unwrap()
+        .id;
+    let group_layout = layout.bind_group_layout(0).unwrap();
     let buffer = |usage| {
         device
             .create_buffer(&BufferDesc {

@@ -293,3 +293,7 @@ pub(in crate::backend) fn validate_r32_atomic_bindings(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../tests/shader_naga/dxil_visibility.rs"]
+mod tests;

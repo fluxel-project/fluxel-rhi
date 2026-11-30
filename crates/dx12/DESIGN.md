@@ -366,6 +366,14 @@ WGSL pipeline compilation checks each active resource against the selected
 stage's bind-group layout visibility. It checks scalar and array bindings
 before native PSO creation or cache lookup.
 
+For Direct HLSL, the DX12 backend compiles the selected entry and uses its
+program kind and PSV0 register ranges for stage visibility. Precompiled
+single-program DXIL uses the same checks without loading DXC or reading
+optional reflection data. Explicit layouts supply the view types and map
+logical bindings to native registers. DXR library admission validates the
+selected RDAT export and shader kind. Its resource list gives direct uses,
+and visibility across the export's full call graph remains tracked in TODO.
+
 Native compute Int64 atomics use Shader Model 6.6 or newer and require
 Int64 shader operations. Raw and structured UAV buffers use the descriptor
 heap atomic capability from OPTIONS11. Workgroup atomics require the

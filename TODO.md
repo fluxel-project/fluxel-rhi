@@ -563,25 +563,6 @@ register, a fixed span beyond layout capacity, an unbounded span on a fixed
 layout, and oversized bind-group arrays. DXIL support and creation report the
 same errors, and HLSL creation reports those errors after linking.
 
-### DX12 shader binding stage visibility
-
-Compile WGSL raster and compute pipelines with stage-matched layouts and
-with active bindings excluded from the selected entry's stage. Exercise
-sampled textures, storage views, samplers, scalar entries and arrays.
-Inactive bindings may be exclusive to another stage. Repeat negative cases
-with an existing PSO cache. Exercise HLSL selected-entry reflection for
-vertex, fragment, and compute, including array ranges that intersect a
-stage-restricted binding and explicit layouts with ambiguous view formats.
-For single-program DXIL, cover PSV register ranges, including an artifact
-without optional reflection and an environment without DXC. Exercise
-vertex, fragment, compute, mesh, and task visibility, reject a stage kind
-mismatch and malformed PSV length, and check an array's inclusive upper
-register bound. DXIL library admission checks the selected export and its
-shader kind in RDAT. RDAT's per-function resources do not establish the
-transitive resources of an export. Reopen DXR binding visibility when the
-complete internal and external call graph can be qualified without making
-optional DXC reflection a requirement for precompiled artifacts.
-
 ### DX12 secondary indirect draws
 
 **Status:** Secondary recording accepts single and fixed-count indirect draws
@@ -1215,6 +1196,12 @@ requiring GPU or presentation behavior needs real Apple-target evidence.
   accessed D2 sampled and D2/D2Array storage slots after holes, and recording
   retention after caller handles are dropped. The shaders access populated
   slots only.
+- DX12 binding visibility is verified on selected WGSL and HLSL entries,
+  including requests with populated PSO caches, inactive bindings, explicit
+  float sample types, and an array's inclusive upper register. Single-program
+  DXIL uses PSV metadata on vertex, fragment, compute, mesh, and task.
+  Stripped compute DXIL executes with its explicit layout without DXC.
+  DXR library admission checks the selected RDAT export and shader kind.
 - First-pass test-suite consolidation across the RHI crates is complete. The
   inventories and review record are in the local Temp archive; no backend
   capability change was part of that work.
@@ -1232,6 +1219,11 @@ only when their owner supplies the required semantics and a bounded workload:
   that needs parameter propagation and a compiler analysis that handles
   reachable calls, divergent control flow, and mixed uniform/divergent call
   sites. Verify layout admission, emitted HLSL, and GPU output.
+- **DX12 DXR transitive binding visibility.** RDAT's per-function resources
+  establish direct uses only. Reopen when the selected export's internal and
+  external call graph can be qualified without requiring optional DXC reflection
+  for precompiled libraries. Verify visibility across nested calls and reject
+  unresolved resource dependencies before creating the native state object.
 - Metal rasterization-rate maps.
 - Graphics debugger capture controls. A RenderDoc capture session is a tool
   integration. Reconsider an opt-in backend hook only if a debugging workflow
