@@ -276,10 +276,16 @@ fn compute_producer_direct_consumer() {
         })
     };
     let point = match outcome {
-        SubmitOutcome::Accepted(r) => r.checkpoints.into_iter().next().unwrap().point,
+        SubmitOutcome::Accepted(receipt) => receipt
+            .checkpoints
+            .into_iter()
+            .find(|checkpoint| checkpoint.covers.lane_frontiers.as_slice() == [(direct, b)])
+            .expect("direct checkpoint covers the consumer readback")
+            .point,
         _ => panic!("ordinary cross-lane packet rejected"),
     };
     block(d.wait_completion(&point)).unwrap();
+    // SAFETY: the direct checkpoint covers the consumer's readback.
     let bytes = unsafe { block(d.read_after(ticket, &point)).unwrap().bytes };
     for (i, expected) in [0u32, 1, 2, 9].into_iter().enumerate() {
         assert_eq!(
@@ -441,13 +447,20 @@ fn compute_timestamps_and_two_lane_packet_preflight() {
             completion: CompletionRequest::End,
         })
     };
-    let point = match outcome {
-        SubmitOutcome::Accepted(r) => r.checkpoints.into_iter().next().unwrap().point,
+    let receipt = match outcome {
+        SubmitOutcome::Accepted(receipt) => receipt,
         _ => panic!("independent query slots rejected"),
     };
-    block(d.wait_completion(&point)).unwrap();
-    for ticket in [compute_ticket, direct_ticket] {
-        let bytes = unsafe { block(d.read_after(ticket, &point)).unwrap().bytes };
+    for (lane, step, ticket) in [(compute, a, compute_ticket), (direct, b, direct_ticket)] {
+        let point = &receipt
+            .checkpoints
+            .iter()
+            .find(|checkpoint| checkpoint.covers.lane_frontiers.as_slice() == [(lane, step)])
+            .expect("matching lane checkpoint covers its query readback")
+            .point;
+        block(d.wait_completion(point)).unwrap();
+        // SAFETY: each ticket uses the checkpoint of its producing lane.
+        let bytes = unsafe { block(d.read_after(ticket, point)).unwrap().bytes };
         assert!(u64::from_ne_bytes(bytes[..8].try_into().unwrap()) > 0);
     }
 }

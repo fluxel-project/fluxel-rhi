@@ -231,11 +231,21 @@ fn timestamp_slot_moves_within_packet_after_gpu_wait() {
         })
     };
     let point = match outcome {
-        SubmitOutcome::Accepted(r) => r.checkpoints.into_iter().next().unwrap().point,
+        SubmitOutcome::Accepted(receipt) => {
+            assert!(receipt.checkpoints.iter().any(|checkpoint| {
+                checkpoint.covers.lane_frontiers.as_slice() == [(direct, a)]
+            }));
+            receipt
+                .checkpoints
+                .into_iter()
+                .find(|checkpoint| checkpoint.covers.lane_frontiers.as_slice() == [(compute, c)])
+                .expect("end checkpoint covers the compute readback")
+                .point
+        }
         _ => panic!("ordered query submission rejected"),
     };
     block(d.wait_completion(&point)).unwrap();
-    // SAFETY: the end checkpoint covers the readback ticket.
+    // SAFETY: this checkpoint covers the compute step owning the ticket.
     let bytes = unsafe { block(d.read_after(ticket, &point)).unwrap().bytes };
     assert_ne!(u64::from_ne_bytes(bytes[..8].try_into().unwrap()), 0);
 }
