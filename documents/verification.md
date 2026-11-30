@@ -50,7 +50,11 @@ reported zero errors. The headless examples verified conditional copies,
 programmable sample coverage, coarse shading, decoded feedback, and the
 classic raster stages through GPU readback. Inspected application readbacks
 cover nine shared scenes, including three fixed time points for example 19.
-Surface and visual acceptance remain tracked separately from process exit.
+Representative window frames cover the 21 RenderDoc candidates. Examples 13
+and 20 use the original images embedded in their capture files. Example 13
+also has a real-GPU offscreen readback of the same 513 secondary packets.
+Display scanout, HDR output, and additional animation points have separate
+evidence requirements.
 
 The DX12 `comparison_sampler_gpu` fixture verifies passing and failing
 references with a sampled depth view. Fixed partially bound and runtime

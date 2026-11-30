@@ -1042,18 +1042,6 @@ profile that separates ordinary raster recording from split recovery. Only
 then choose direct-indexed state or an explicit split-eligible pass contract;
 verify unchanged state restoration after multiple splits.
 
-### DX12 visual verification for multithreaded recording
-
-**Status:** Example 13 completes the DX12 presentation smoke. Its first
-RenderDoc replay contains only the black clear. The expected scene includes
-a starfield and ships. A delayed capture with all resources retained timed
-out. An isolated real-GPU readback runs the same 513 secondary packets and
-produces the expected scene in a matching 1280×720 BGRA8 attachment.
-
-**Remaining acceptance:** Capture the live swapchain color for this scene
-through a route that supports the native bundles. Preserve the verified
-offscreen render and presentation smoke as separate evidence.
-
 ### P4-AS-ARRAY-VK — Vulkan fixed acceleration-structure arrays
 
 **Status:** Unavailable; the bounded reconstruction failed and temporary
