@@ -472,12 +472,14 @@ mapping. An unbounded declaration requires a matching runtime capacity.
 DXR libraries check the same span against the selected export's RDAT resource
 list, including when optional compiler reflection is stripped.
 
-**Verified:** `ray_query_gpu` reads distinguishable fixed and unbounded DXIL
-array slots and a null-descriptor miss on a Radeon 780M. The array cases drop
-caller-held TLAS and BLAS handles before submission.
+**Verified:** `ray_query_gpu` reads distinguishable fixed and runtime array
+slots through nonuniform DXIL and WGSL selection on a Radeon 780M. The DXIL
+partial array gives a null-descriptor miss. Array cases drop caller-held TLAS
+and BLAS handles before submission. An invalid nonfinal runtime binding is
+rejected at layout creation.
 
-**Remaining acceptance:** Verify capacity and shader-layout rejection and
-qualify the WGSL, HLSL source, and DXR library routes separately.
+**Remaining acceptance:** Verify out-of-capacity and incompatible shader
+register spans. Qualify the HLSL source and DXR library routes separately.
 
 ### DX12 holes in texture descriptor arrays
 
@@ -995,12 +997,14 @@ volume image strides, the exact final row, and rejection on the legacy path.
 Scalar comparison samplers use the existing RHI layout and sampler descriptors.
 The DX12 bind group checks the native sampler mode against the declared mode.
 `comparison_sampler_gpu` reads passing and failing references from a sampled
-depth view and comparison sampler in the same bind group. It exercises
-scalar, fixed, runtime, and partially bound descriptor admission.
+depth view and comparison sampler in the same bind group. Its fixed partial
+array shader reads an initialized entry with a second slot left empty. It
+exercises scalar, fixed, runtime, and partially bound descriptor admission,
+including each linear filter axis. Native table allocation and writes follow
+the sampler preflight in bind-group creation.
 
-**Remaining acceptance:** Read back a shader sampling from initialized entries
-of a partially bound array. Isolate each ordinary linear filter axis in mode
-rejection tests and verify rejected entries never reach a native table write.
+**Remaining acceptance:** Read back initialized entries through a runtime
+sampler-array shader.
 
 ### P7-LOWERING-PROFILE — expose cost-bearing lowering facts to RenderGraph
 
@@ -1054,15 +1058,13 @@ waits for device idle after each frame. It is a smoke path and does not measure
 cached-plan reuse, completion-frontier retirement, or overlapping frames.
 The DX12 `frames_in_flight_gpu` fixture submits three frames from a single
 cached plan before waiting. It records CPU and GPU timings and verifies each
-buffer's initial and recycled value after its covering checkpoint.
+buffer's initial and recycled value after its covering checkpoint. DX12
+backend tests verify distinct native fence values and independently retire
+compute owners after direct retirement registration fails.
 
-**Remaining acceptance:** Verify distinct native fence values for the frames
-and extend to independently retiring lanes. Inject retirement registration
-failure on one DX12 lane and verify that
-work on the other lane still retires autonomously at its own fence.
-Fail a later handoff after a lane signal. Verify earlier owners retire at
-that signal and later unsignaled owners stay quarantined, including sparse
-mapping owners.
+**Remaining acceptance:** Fail a later handoff after a lane signal. Verify that
+earlier owners retire at that signal and later unsignaled owners stay
+quarantined, including sparse mapping owners.
 
 ### P4-AS-ARRAY-VK — Vulkan fixed acceleration-structure arrays
 
