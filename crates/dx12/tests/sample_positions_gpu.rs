@@ -275,26 +275,32 @@ float4 ps() : SV_Target { return float4(1,0,0,1); }
             (ImageLayout::ColorAttachment, ImageLayout::ResolveDst),
         );
         let da = TextureAspects::DEPTH;
-        for out in [&min, &max] {
-            transition(
-                &mut e,
-                out,
-                da,
-                empty,
-                depth_write,
-                (ImageLayout::Undefined, ImageLayout::DepthStencilAttachment),
-            );
-            e.clear_texture(out, 0..1, 0..1, TextureClearValue::Depth(1.0))
-                .unwrap();
-            transition(
-                &mut e,
-                out,
-                da,
-                depth_write,
-                resolve_write,
-                (ImageLayout::DepthStencilAttachment, ImageLayout::ResolveDst),
-            );
-        }
+        transition(
+            &mut e,
+            &min,
+            da,
+            empty,
+            resolve_write,
+            (ImageLayout::Undefined, ImageLayout::ResolveDst),
+        );
+        transition(
+            &mut e,
+            &max,
+            da,
+            empty,
+            depth_write,
+            (ImageLayout::Undefined, ImageLayout::DepthStencilAttachment),
+        );
+        e.clear_texture(&max, 0..1, 0..1, TextureClearValue::Depth(1.0))
+            .unwrap();
+        transition(
+            &mut e,
+            &max,
+            da,
+            depth_write,
+            resolve_write,
+            (ImageLayout::DepthStencilAttachment, ImageLayout::ResolveDst),
+        );
         positions.set(&mut e, Some(pattern)).unwrap();
         transition(
             &mut e,

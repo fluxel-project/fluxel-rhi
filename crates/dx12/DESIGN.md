@@ -137,10 +137,11 @@ identity before reading it. Placed render-target and depth-stencil textures
 also require native initialization. A full clear or full subresource copy
 establishes contents. Native discard can establish the resource metadata
 needed for later writes, with the texel contents left undefined.
-On a graphics encoder, an explicit Undefined-to-CopyDst transition also
-initializes newly backed native color render targets used by blit lowering.
-It discards the selected subresources in render-target state before leaving
-them in CopyDst. Transitions that preserve content keep the existing texels.
+On a graphics encoder, explicit transitions from `Undefined` to `ResolveDst`
+initialize newly backed native attachments in their attachment state before
+leaving them in the resolve state. The same initialization applies to a
+transition from `Undefined` to `CopyDst` for native color render targets used
+by blit lowering. Transitions that preserve content keep the existing texels.
 
 Explicit default heaps support synchronous `MakeResident` and `Evict` on the
 physical heap. A new heap starts with one residency reference. Placed resources

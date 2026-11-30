@@ -141,7 +141,7 @@ fn resolve_targets(array: bool, multiview: bool, multiview_mask: Option<u32>) {
             e.transition_resources(&[all_layers(
                 empty,
                 write,
-                (ImageLayout::Common, ImageLayout::ColorAttachment),
+                (ImageLayout::Undefined, ImageLayout::ColorAttachment),
             )])
             .unwrap();
             e.clear_texture(
@@ -176,7 +176,7 @@ fn resolve_targets(array: bool, multiview: bool, multiview_mask: Option<u32>) {
             e.transition_resources(&[layer_zero(
                 empty,
                 write,
-                (ImageLayout::Common, ImageLayout::ColorAttachment),
+                (ImageLayout::Undefined, ImageLayout::ColorAttachment),
             )])
             .unwrap();
             e.clear_texture(
@@ -199,7 +199,7 @@ fn resolve_targets(array: bool, multiview: bool, multiview_mask: Option<u32>) {
             source,
             empty,
             write,
-            (ImageLayout::Common, ImageLayout::ColorAttachment),
+            (ImageLayout::Undefined, ImageLayout::ColorAttachment),
         )])
         .unwrap();
     }
@@ -209,7 +209,7 @@ fn resolve_targets(array: bool, multiview: bool, multiview_mask: Option<u32>) {
                 destination,
                 empty,
                 write,
-                (ImageLayout::Common, ImageLayout::ResolveDst),
+                (ImageLayout::Undefined, ImageLayout::ResolveDst),
             )])
             .unwrap();
         }

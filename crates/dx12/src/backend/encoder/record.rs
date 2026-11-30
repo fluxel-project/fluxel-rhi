@@ -250,19 +250,20 @@ impl fluxel_rhi_core::backend::CommandBackend for Dx12 {
                         || texture.0.backing_heap.is_some())
                         && from_layout == api::ImageLayout::Undefined
                         && barrier_op.ownership.is_none();
-                    let initialize_copy_target = new_backing
-                        && !encoder.is_compute
+                    let initialize_color_target = new_backing
                         && !depth
-                        && after == D3D12_RESOURCE_STATE_COPY_DEST
+                        && (after == D3D12_RESOURCE_STATE_RESOLVE_DEST
+                            || (!encoder.is_compute && after == D3D12_RESOURCE_STATE_COPY_DEST))
                         // SAFETY: the cloned texture owns the queried native resource.
                         && unsafe { texture.0.resource.GetDesc() }.Flags
                             .contains(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-                    // Some CopyDst textures are native RTVs for blit lowering.
-                    // A newly aliased subresource needs metadata initialization
-                    // before that internal draw, even when CopyDst is its
-                    // public first-use layout.
+                    // Resolves do not initialize native attachment metadata.
+                    // CopyDst can also lower to a draw into a native color target.
+                    let initialize_depth_resolve =
+                        new_backing && depth && after == D3D12_RESOURCE_STATE_RESOLVE_DEST;
                     let discard = new_backing
-                        && (initialize_copy_target
+                        && (initialize_color_target
+                            || initialize_depth_resolve
                             || (!depth && after == D3D12_RESOURCE_STATE_RENDER_TARGET)
                             || (depth && after == D3D12_RESOURCE_STATE_DEPTH_WRITE));
                     if discard && encoder.is_compute {
@@ -270,8 +271,10 @@ impl fluxel_rhi_core::backend::CommandBackend for Dx12 {
                             "DX12 attachment discard requires graphics queue",
                         ));
                     }
-                    let first_state = if initialize_copy_target {
+                    let first_state = if initialize_color_target {
                         D3D12_RESOURCE_STATE_RENDER_TARGET
+                    } else if initialize_depth_resolve {
+                        D3D12_RESOURCE_STATE_DEPTH_WRITE
                     } else {
                         after
                     };
@@ -318,7 +321,7 @@ impl fluxel_rhi_core::backend::CommandBackend for Dx12 {
                                             .list
                                             .DiscardResource(&texture.0.resource, Some(&region));
                                     }
-                                    if initialize_copy_target {
+                                    if first_state != after {
                                         barrier_sub(
                                             &encoder.list,
                                             &texture.0.resource,
