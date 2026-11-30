@@ -262,14 +262,6 @@ fn import_buffer(
     })
 }
 
-fn resource_dimension(dimension: api::TextureDimension) -> D3D12_RESOURCE_DIMENSION {
-    match dimension {
-        api::TextureDimension::D1 => D3D12_RESOURCE_DIMENSION_TEXTURE1D,
-        api::TextureDimension::D2 => D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-        api::TextureDimension::D3 => D3D12_RESOURCE_DIMENSION_TEXTURE3D,
-    }
-}
-
 fn import_texture(
     device: &Dx12Device,
     handle: OwnedHandle,
@@ -287,20 +279,29 @@ fn import_texture(
     let resource = resource(device, handle)?;
     // SAFETY: the opened resource is live for this descriptor query.
     let native = unsafe { resource.GetDesc() };
-    let expected_depth = if desc.dimension == api::TextureDimension::D3 {
-        desc.extent[2]
-    } else {
-        desc.array_layers
-    };
-    if native.Dimension != resource_dimension(desc.dimension)
-        || native.Width != u64::from(desc.extent[0])
-        || native.Height != desc.extent[1]
-        || native.DepthOrArraySize
-            != u16::try_from(expected_depth).map_err(|_| Error::InvalidRange)?
-        || native.MipLevels != u16::try_from(desc.mip_levels).map_err(|_| Error::InvalidRange)?
-        || native.SampleDesc.Count != desc.samples
-        || native.SampleDesc.Quality != allocation.resource.SampleDesc.Quality
-        || native.Format != allocation.resource.Format
+    validate_imported_texture_desc(desc, &allocation.resource, &native)?;
+    Ok(Dx12Texture(Arc::new(TextureState {
+        resource,
+        desc: desc.clone(),
+        sparse: None,
+        backing_heap: None,
+        owns_residency: false,
+        default_allocation: None,
+    })))
+}
+
+fn validate_imported_texture_desc(
+    desc: &api::TextureDesc,
+    expected: &D3D12_RESOURCE_DESC,
+    native: &D3D12_RESOURCE_DESC,
+) -> Result<()> {
+    if native.Dimension != expected.Dimension
+        || native.Width != expected.Width
+        || native.Height != expected.Height
+        || native.DepthOrArraySize != expected.DepthOrArraySize
+        || native.MipLevels != expected.MipLevels
+        || native.SampleDesc != expected.SampleDesc
+        || native.Format != expected.Format
     {
         return Err(Error::InvalidState);
     }
@@ -331,15 +332,12 @@ fn import_texture(
     if texture::planar::is_planar(desc.format) && native.Layout != D3D12_TEXTURE_LAYOUT_UNKNOWN {
         return Err(Error::Unsupported("DX12 external planar texture layout"));
     }
-    Ok(Dx12Texture(Arc::new(TextureState {
-        resource,
-        desc: desc.clone(),
-        sparse: None,
-        backing_heap: None,
-        owns_residency: false,
-        default_allocation: None,
-    })))
+    Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/backend/external_planar.rs"]
+mod import_tests;
 
 fn validate_texture_transition(
     encoder: &encoder::Dx12Encoder,

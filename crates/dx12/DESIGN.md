@@ -362,9 +362,12 @@ even width and height, one mip, and one sample. A view selects one plane and
 its fixed UNORM format. NV12 uses `R8Unorm` and `Rg8Unorm`, while P010 uses
 `R16Unorm` and `Rg16Unorm`. Plane 1 coordinates and extents are measured in
 half-resolution chroma texels. Buffer copies preserve the native plane
-storage words, including P010's 16-bit words. Transitions address the
-selected native plane subresources. Callers supply synchronization and any
-color conversion. Sparse textures and shared import have separate admission.
+storage words, including P010's 16-bit words. CPU staging uses the native
+footprint for the selected plane and returns that subresource to `Common`.
+Full initialization consumes separate luma and chroma data in that order.
+Transitions address the selected native plane subresources. Callers supply
+synchronization and any color conversion. Sparse textures and shared import
+have separate admission.
 
 Shared NV12 and P010 imports also validate the producer's resource format,
 dimensions, layout, and shader-resource flags. Each acquire or release

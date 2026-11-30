@@ -55,8 +55,10 @@ impl<B: ResourceBackend + CommandBackend> Device<B> {
     }
 
     /// Creates a texture and records initialization for every mip and aspect.
-    /// Data is ordered by increasing mip, with depth before stencil for a
-    /// combined format. Each item includes all array layers or volume slices.
+    /// Data is ordered by increasing mip and then aspect. Packed depth-stencil
+    /// formats take depth before stencil. NV12 and P010 take luma before chroma,
+    /// with chroma data in half-resolution texels. Each item includes all array
+    /// layers or volume slices.
     /// The descriptor must include `COPY_DST` and use one sample. The selected
     /// backend must support CPU uploads for the texture and each supplied aspect.
     /// Submit and order texture access after the recorded uploads.
@@ -80,6 +82,7 @@ impl<B: ResourceBackend + CommandBackend> Device<B> {
             F::Depth16Unorm | F::Depth24Plus | F::Depth32Float => &[A::DEPTH],
             F::Depth24PlusStencil8 | F::Depth32FloatStencil8 => &[A::DEPTH, A::STENCIL],
             F::Stencil8 => &[A::STENCIL],
+            F::Nv12 | F::P010 => &[A::PLANE_0, A::PLANE_1],
             _ => &[A::COLOR],
         };
         let expected = (desc.mip_levels as usize).checked_mul(aspects.len());
@@ -96,12 +99,14 @@ impl<B: ResourceBackend + CommandBackend> Device<B> {
                 desc.array_layers
             };
             for (&aspect, data) in aspects.iter().zip(mip_data) {
+                let chroma_shift = u32::from(aspect == A::PLANE_1);
+                let plane_extent = |axis| (mip_extent(axis) >> chroma_shift).max(1);
                 encoder.write_texture(
                     TextureRegion {
                         texture: &texture,
                         mip,
                         origin: [0; 3],
-                        extent: [mip_extent(0), mip_extent(1), depth_or_layers],
+                        extent: [plane_extent(0), plane_extent(1), depth_or_layers],
                         aspect,
                     },
                     data.layout,

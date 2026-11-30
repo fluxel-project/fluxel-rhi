@@ -84,15 +84,17 @@ fn prepare<'a>(
             "DX12 CPU upload to multisampled texture",
         ));
     }
-    let block = super::super::texture::bc_block_bytes(texture.0.desc.format);
-    let texel = super::super::texture::color_texel_bytes(texture.0.desc.format);
-    let depth = super::super::texture::is_depth(texture.0.desc.format);
+    let format = texture.0.desc.format;
+    let plane = format.planar_view_format(dst.aspect);
+    let block = super::super::texture::bc_block_bytes(format);
+    let texel = super::super::texture::color_texel_bytes(plane.unwrap_or(format));
+    let depth = super::super::texture::is_depth(format);
     if depth && encoder.is_compute {
         return Err(Error::WrongLane);
     }
     let plane_bytes = if depth {
         use api::TextureFormat as F;
-        match (texture.0.desc.format, dst.aspect) {
+        match (format, dst.aspect) {
             (F::Depth16Unorm, api::TextureAspects::DEPTH) => Some(2),
             (F::Depth32Float | F::Depth32FloatStencil8, api::TextureAspects::DEPTH) => Some(4),
             (
@@ -107,7 +109,9 @@ fn prepare<'a>(
             _ => return Err(Error::Unsupported("DX12 texture write format or aspect")),
         }
     } else {
-        if !(block.is_some() || texel.is_some()) || dst.aspect != api::TextureAspects::COLOR {
+        if !(block.is_some() || texel.is_some())
+            || (plane.is_none() && dst.aspect != api::TextureAspects::COLOR)
+        {
             return Err(Error::Unsupported("DX12 texture write format or aspect"));
         }
         None
@@ -117,44 +121,15 @@ fn prepare<'a>(
             "DX12 texture write requires COPY_DST usage",
         ));
     }
-    if dst.mip >= texture.0.desc.mip_levels
-        || dst.extent[0] == 0
-        || dst.extent[1] == 0
-        || dst.extent[2] == 0
-        || dst.origin[0]
-            .checked_add(dst.extent[0])
-            .is_none_or(|end| end > (texture.0.desc.extent[0] >> dst.mip).max(1))
-        || dst.origin[1]
-            .checked_add(dst.extent[1])
-            .is_none_or(|end| end > (texture.0.desc.extent[1] >> dst.mip).max(1))
-        || dst.origin[2].checked_add(dst.extent[2]).is_none_or(|end| {
-            end > if texture.0.desc.dimension == api::TextureDimension::D3 {
-                (texture.0.desc.extent[2] >> dst.mip).max(1)
-            } else {
-                texture.0.desc.array_layers
-            }
-        })
-    {
-        return Err(Error::InvalidRange);
-    }
+    // Explicit copies and staged writes use the same plane-local coordinates
+    // and D3D12 subresource index, including half-resolution chroma.
+    let subresource = super::copy::validate_region(texture, &dst)?;
     if depth
         && (dst.origin[0] != 0
             || dst.origin[1] != 0
             || dst.extent[0] != (texture.0.desc.extent[0] >> dst.mip).max(1)
             || dst.extent[1] != (texture.0.desc.extent[1] >> dst.mip).max(1)
             || texture.0.desc.samples != 1)
-    {
-        return Err(Error::InvalidRange);
-    }
-    if block.is_some()
-        && (dst.origin[0] % 4 != 0
-            || dst.origin[1] % 4 != 0
-            || (dst.extent[0] % 4 != 0
-                && dst.origin[0].checked_add(dst.extent[0])
-                    != Some((texture.0.desc.extent[0] >> dst.mip).max(1)))
-            || (dst.extent[1] % 4 != 0
-                && dst.origin[1].checked_add(dst.extent[1])
-                    != Some((texture.0.desc.extent[1] >> dst.mip).max(1))))
     {
         return Err(Error::InvalidRange);
     }
@@ -169,29 +144,6 @@ fn prepare<'a>(
         dst.extent[0].checked_mul(plane_bytes.or(texel).ok_or(Error::InvalidRange)?)
     }
     .ok_or(Error::InvalidRange)?;
-    // D3D12 enumerates mips consecutively inside each array layer.
-    let subresource = if texture.0.desc.dimension == api::TextureDimension::D3 {
-        dst.mip
-    } else {
-        dst.origin[2]
-            .checked_mul(texture.0.desc.mip_levels)
-            .and_then(|layer| layer.checked_add(dst.mip))
-            .ok_or(Error::InvalidRange)?
-    };
-    let subresource = if depth && dst.aspect == api::TextureAspects::STENCIL {
-        subresource
-            .checked_add(
-                texture
-                    .0
-                    .desc
-                    .mip_levels
-                    .checked_mul(texture.0.desc.array_layers)
-                    .ok_or(Error::InvalidRange)?,
-            )
-            .ok_or(Error::InvalidRange)?
-    } else {
-        subresource
-    };
     // SAFETY: the retained resource exposes an immutable descriptor only.
     let desc = unsafe { texture.0.resource.GetDesc() };
     let mut footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();

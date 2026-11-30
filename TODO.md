@@ -1460,25 +1460,24 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   public close operation remains `OUT_OF_SCOPE` until a consumer demonstrates
   a lifecycle need that RAII cannot express. Immediate native release is never
   a valid implementation.
-- **R04, VERIFYING — native planar textures.** Scope Core/DX12 work to NV12 and
-  P010 resource creation, plane views, copy, synchronization, readback, and
-  externally owned native-resource import. Decoder ownership, color-policy,
-  frame scheduling, and media-source lifecycle are `OUT_OF_SCOPE` to Host.
-  Acceptance requires plane-specific positive and rejection cases with GPU
-  readback.
-  Locally allocated textures expose separately gated NV12 and P010 support,
-  typed sampled views, explicit transitions, and buffer and texture copies.
-  Verify both planes' dimensions and storage words, distinct array layers,
-  nonzero plane origins, padded pitches, and copy/query agreement. Reject
-  unsupported formats, wrong aspects or plane formats, attachment/storage
-  usage, and odd extents. Reopen sparse planar allocation when a caller can
-  use a qualified native per-plane tiling and backing contract. For shared
-  import, check both-plane acquire and release, distinct plane values,
-  wrong-format and wrong-layout rejection, and producer and consumer fences.
-  Verify that submitted work retains the texture after public handles are
-  dropped. A planar handoff supports one known state pair across both planes.
-  Reopen mixed-state handoffs when a producer needs them and an atomic
-  transition batch ordered by one external fence has an agreed contract.
+- **R04, VERIFIED — native planar textures.** Radeon 780M verifies NV12 and
+  P010 plane footprints, padded and tightly packed copies, nonzero plane-local
+  origins, distinct array layers, and exact storage-word readbacks. Staged
+  initialization uploads luma then chroma. Typed WGSL loads and linear
+  sampling return the expected plane values. Queries and operations reject
+  short buffers, wrong aspects or formats, attachment and storage usage, and
+  odd extents. The format capability fixture compares NV12 and P010
+  independently to the native queries. Both formats are available on the
+  verified Radeon and software adapters.
+  Shared import verifies both-plane transitions, refusal of mismatched native
+  metadata or external layouts, and ownership after the public handles drop.
+  The consumer waits on the gated producer, reads both planes, and signals its
+  returned native fence. A handoff uses one known state pair across both
+  planes. Mixed-state handoffs need a producer workload and an agreed atomic
+  transition batch ordered by one external fence. Sparse planar allocation
+  needs a qualified native per-plane tiling and backing contract.
+  Decoder ownership, color policy, scheduling, and media-source lifecycle
+  remain with Host.
 - **R05, UNSUPPORTED — direct MSAA resolve to a 3D slice.** DX12 resolve cannot
   represent that pair of shapes. A separately ordered 2D resolve followed by
   copy or compute may be introduced only with its own states, retention, cost,
