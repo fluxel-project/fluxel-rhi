@@ -9,6 +9,8 @@ thread_local! {
     static LAYOUT_CALLS: Cell<usize> = const { Cell::new(0) };
     static GROUP_CALLS: Cell<usize> = const { Cell::new(0) };
     static TEXTURE_CALLS: Cell<usize> = const { Cell::new(0) };
+    static SAMPLED_TEXTURE_VIEW_SUPPORT_CALLS: Cell<usize> = const { Cell::new(0) };
+    static SAMPLED_TEXTURE_VIEW_CREATE_CALLS: Cell<usize> = const { Cell::new(0) };
 }
 
 impl ResourceBackend for NativeShared {
@@ -41,6 +43,24 @@ impl ResourceBackend for NativeShared {
         Ok(Arc::new(()))
     }
     fn create_view(_: &Arc<()>, _: &Arc<()>, _: &TextureViewDesc) -> Result<Arc<()>> {
+        Ok(Arc::new(()))
+    }
+    fn sampled_texture_view_support(
+        _: &Arc<()>,
+        _: &Arc<()>,
+        _: &TextureViewDesc,
+        _: TextureComponentMapping,
+    ) -> Result<()> {
+        SAMPLED_TEXTURE_VIEW_SUPPORT_CALLS.with(|calls| calls.set(calls.get() + 1));
+        Ok(())
+    }
+    fn create_sampled_texture_view(
+        _: &Arc<()>,
+        _: &Arc<()>,
+        _: &TextureViewDesc,
+        _: TextureComponentMapping,
+    ) -> Result<Arc<()>> {
+        SAMPLED_TEXTURE_VIEW_CREATE_CALLS.with(|calls| calls.set(calls.get() + 1));
         Ok(Arc::new(()))
     }
     fn create_sampler(_: &Arc<()>, _: &SamplerDesc) -> Result<Arc<()>> {
@@ -92,6 +112,8 @@ mod acceleration_arrays;
 mod array_capabilities;
 #[path = "binding_arrays/array_instances.rs"]
 mod array_instances;
+#[path = "binding_arrays/component_mapping.rs"]
+mod component_mapping;
 #[path = "binding_arrays/resource_capabilities.rs"]
 mod resource_capabilities;
 #[path = "binding_arrays/storage_views.rs"]

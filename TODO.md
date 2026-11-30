@@ -1163,8 +1163,14 @@ mapping, and a fresh ticket reads identical bytes after explicit lease
 release. Device removal fails timed waits, issued and unissued private tickets,
 and completion-gated shared mapping before native access.
 
-Read back identity, rearranged, and constant sampled components, and reject
-sampled-only views as storage or attachments.
+The sampled component mapping fixture reads back the default and explicit
+identity mappings, reordered channels, and forced zero and one for RGBA8.
+Identity and nonidentity views both refuse storage and attachment use. The
+same texture admits those uses through explicit UAV and RTV views. The
+mapped-view query and creation agree on invalid ranges, incompatible formats,
+missing sampled usage, and depth aspects. Core verifies that a disabled
+capability or a foreign texture stops both operations before SPI dispatch.
+
 Verify a fully initialized device buffer through an encoder upload and a
 covering readback. Reject a mismatched encoder, missing copy usage, or data
 that does not cover the whole buffer before allocating it.
