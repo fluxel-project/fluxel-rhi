@@ -55,7 +55,7 @@ fn run_host<
 ) -> Result<()>
 where
     B::NativeDevice: Send + Sync,
-    B::NativeRasterPipeline: Send + Sync,
+    RasterPipeline<B>: Send,
     B::NativeBuffer: Send + Sync,
     B::NativeBindGroup: Send + Sync,
     B::NativeSecondaryWork: Send,

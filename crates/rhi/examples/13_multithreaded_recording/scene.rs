@@ -281,7 +281,7 @@ impl<B: SecondaryExampleBackend> Multithreaded<B> {
     ) -> Result<(RecordedWork<B>, bool)>
     where
         B::NativeDevice: Send + Sync,
-        B::NativeRasterPipeline: Send + Sync,
+        RasterPipeline<B>: Send,
         B::NativeBuffer: Send + Sync,
         B::NativeBindGroup: Send + Sync,
         B::NativeSecondaryWork: Send,
