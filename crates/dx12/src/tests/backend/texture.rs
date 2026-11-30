@@ -1,6 +1,10 @@
 //! Texture descriptor and format validation tests.
 use super::*;
 
+#[cfg(feature = "hardware-tests")]
+#[path = "texture/native_mip.rs"]
+mod native_mip;
+
 #[test]
 fn combined_depth_plane_formats_do_not_use_scalar_color_formats() {
     use api::{TextureAspects as A, TextureFormat as F};

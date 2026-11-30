@@ -101,11 +101,15 @@ native render-target flags and quality levels for each requested sample count.
 `msaa_sample_gpu` clears through a 4x sRGB attachment view and reads the
 encoded value through the linear view of the same texture.
 
-**Remaining texture mip and view support:**
-Check the native `MIP` flag against the actual allocation format, including
-typeless allocations used for reinterpreted color and sampled depth. When
-the device reports no mip support, the one-level descriptor must report a
-ceiling of one and the multi-level request must fail before allocation.
+**Verified native mip flag:** The DX12 native-mip fixture reads the actual
+resource format and native `MIP` bit for typed color, typeless reinterpreted
+color and typeless sampled depth. All three Radeon 780M allocations advertise
+four levels at an extent of eight and create the requested two-level chain.
+The fixture also asserts one reported level and rejects a two-level request
+when an otherwise eligible allocation lacks the native flag. That branch
+still needs a device or format exposing this combination.
+
+**Remaining texture view support:**
 For sampled texture layouts, reject multisampled 1D, 3D, cube and cube-array
 bindings in both support and creation. Keep 2D and 2D-array multisampled
 layouts and single-sample cube layouts covered by positive cases.
