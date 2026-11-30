@@ -144,13 +144,15 @@ fn dynamic_storage_views_execute_and_retain_descriptors() {
     {
         let mut p = d.compute().unwrap().begin(&mut e).unwrap();
         p.set_pipeline(&pipeline).unwrap();
-        p.set_bind_group(0, &group, &[16, 16]).unwrap();
+        // The two distinct offsets follow the binding order: input first,
+        // writable output second.
+        p.set_bind_group(0, &group, &[16, 32]).unwrap();
         p.dispatch([1, 1, 1]).unwrap();
         p.finish().unwrap();
     }
     e.transition_resources(&[barrier(&output, write, copy)])
         .unwrap();
-    e.copy_buffer(&output, 16, &readback, 0, 16).unwrap();
+    e.copy_buffer(&output, 32, &readback, 0, 16).unwrap();
     let ticket = e.readback_buffer(&readback, 0..16).unwrap();
     let work = e.finish().unwrap();
     drop(group);

@@ -563,19 +563,6 @@ register, a fixed span beyond layout capacity, an unbounded span on a fixed
 layout, and oversized bind-group arrays. DXIL support and creation report the
 same errors, and HLSL creation reports those errors after linking.
 
-### DX12 storage buffer binding admission
-
-Exercise static and dynamic storage bindings with raw and structured views.
-Verify that plain buffer entries, invalid native ranges, and wrong usage
-are rejected before descriptor-table reservation. Include a populated
-array entry following a hole and preserve the valid dynamic-offset order.
-
-For fixed, fully bound WGSL compute buffer arrays, verify constant and
-dynamically uniform selectors with ordinary layouts. Exercise both uniform
-and storage buffer declarations, including a selector in a reachable helper.
-Check that a divergent selector still requires nonuniform layout metadata
-and that generated HLSL applies `NonUniformResourceIndex` only when needed.
-
 ### DX12 shader binding stage visibility
 
 Compile WGSL raster and compute pipelines with stage-matched layouts and
@@ -1212,8 +1199,16 @@ requiring GPU or presentation behavior needs real Apple-target evidence.
   are closed. Closure does not claim every format, backend, array shape, tuple,
   or a physical memory/performance benefit.
 - The fixed, fully-bound compute WGSL DX12 storage-buffer and uniform-buffer
-  non-uniform routes are resolved. Runtime/partial arrays, dynamic offsets,
-  non-compute stages, and mismatched shader/layout metadata remain unavailable.
+  routes cover constant selectors, direct workgroup-uniform selectors, and
+  selectors read from a uniform binding in a reachable helper. A divergent
+  selector requires nonuniform layout metadata and emits
+  `NonUniformResourceIndex`. Runtime/partial arrays, dynamic offsets,
+  non-compute stages, and mismatched shader/layout metadata remain unavailable
+  on this WGSL route.
+- DX12 storage-buffer admission rejects plain buffers, invalid native ranges,
+  and wrong usage before reserving a descriptor table, even with the view
+  heap exhausted. Native tests cover static and dynamic raw/structured views,
+  distinct offsets in binding order, and access to a populated slot after a hole.
 - DX12 texture descriptor array holes are covered by native descriptor checks
   for sampled type, view dimension, multisampling, and typed storage formats.
   GPU-based validation and readback cover fixed and short runtime arrays,
@@ -1229,6 +1224,14 @@ requiring GPU or presentation behavior needs real Apple-target evidence.
 These are outside the current Core + DX12 delivery ledger. Reconsider them
 only when their owner supplies the required semantics and a bounded workload:
 
+- **DX12 WGSL buffer array uniformity through helper parameters.** The compiler
+  conservatively treats ordinary helper parameters as potentially divergent,
+  including an argument derived from `workgroup_id`. The current path requires
+  nonuniform layout metadata for this shape. A helper can use a uniform
+  binding directly under an ordinary layout. Reopen with a shader consumer
+  that needs parameter propagation and a compiler analysis that handles
+  reachable calls, divergent control flow, and mixed uniform/divergent call
+  sites. Verify layout admission, emitted HLSL, and GPU output.
 - Metal rasterization-rate maps.
 - Graphics debugger capture controls. A RenderDoc capture session is a tool
   integration. Reconsider an opt-in backend hook only if a debugging workflow

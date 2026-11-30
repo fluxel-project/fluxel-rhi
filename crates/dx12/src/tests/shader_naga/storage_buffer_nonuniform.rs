@@ -168,6 +168,93 @@ fn storage_array_static_selector_does_not_become_nonuniform() {
 }
 
 #[test]
+fn storage_binding_array_helper_accepts_uniform_and_constant_selectors_without_marker() {
+    let source = r#"
+struct Selector { index: u32, }
+struct Value { value: vec4<u32>, }
+@group(0) @binding(0) var<uniform> selector: Selector;
+@group(0) @binding(1) var<storage, read> values: binding_array<Value, 2>;
+@group(0) @binding(2) var<storage, read_write> output: array<u32, 1>;
+fn select_value() -> u32 { return values[selector.index].value.x; }
+@compute @workgroup_size(2) fn main() { output[0] = select_value(); }
+"#;
+    let entry = api::BindGroupLayoutEntry {
+        binding: 1,
+        visibility: vec![api::ShaderStage::Compute],
+        ty: api::BindingType::StorageBuffer {
+            dynamic_offset: false,
+            min_size: 16,
+            access: api::StorageAccess::Read,
+        },
+        count: api::BindingCount::Fixed(2),
+        partially_bound: false,
+        nonuniform_indexing: false,
+    };
+    let compile = |source: &str| {
+        let desc = desc(source);
+        compile_variant_with_typed_map(
+            &desc,
+            &desc.entries[0],
+            &[],
+            &[(0, 0, 0, 0, 1), (0, 1, 1, 1, 2), (0, 2, 2, 2, 1)],
+            &[
+                (
+                    0,
+                    0,
+                    api::BindingType::UniformBuffer {
+                        dynamic_offset: false,
+                        min_size: 4,
+                    },
+                ),
+                (0, 1, entry.ty.clone()),
+                (
+                    0,
+                    2,
+                    api::BindingType::StorageBuffer {
+                        dynamic_offset: false,
+                        min_size: 4,
+                        access: api::StorageAccess::ReadWrite,
+                    },
+                ),
+            ],
+            &[],
+            &[(0, entry.clone())],
+            None,
+        )
+    };
+    let constant_source = source.replace("selector.index", "1u");
+    for source in [source, constant_source.as_str()] {
+        let compiled = compile(source).unwrap();
+        assert!(compiled.hlsl.contains("ByteAddressBuffer values[2]"));
+        assert!(!compiled.hlsl.contains("NonUniformResourceIndex"));
+        assert!(!compiled.bytes.is_empty());
+    }
+}
+
+#[test]
+fn storage_array_helper_parameter_preserves_the_conservative_uniformity_gate() {
+    let source = r#"
+struct Value { padding: vec4u, value: vec4u, }
+@group(0) @binding(0) var<storage, read> values: binding_array<Value, 2>;
+@group(0) @binding(2) var<storage, read_write> output: array<u32, 2>;
+fn select_value(i: u32) -> u32 { return values[i].value.x; }
+@compute @workgroup_size(2)
+fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
+    output[lane] = select_value(group.x);
+}
+"#;
+    let mut entry = layout_entry(api::StorageAccess::Read);
+    let compiled = lower_checked(source, api::StorageAccess::Read, entry.clone()).unwrap();
+    assert!(compiled.hlsl.contains("values[NonUniformResourceIndex(i)]"));
+    // Naga does not propagate caller uniformity into ordinary parameters.
+    entry.nonuniform_indexing = false;
+    assert!(matches!(
+        lower_checked(source, api::StorageAccess::Read, entry),
+        Err(api::Error::Unsupported(_))
+    ));
+}
+
+#[test]
 fn storage_array_runtime_and_length_queries_reject_before_writer() {
     for source in [
         READ.replace("binding_array<Value, 2>", "binding_array<Value>"),

@@ -32,6 +32,9 @@ pub(super) use storage_view::storage_view_range;
 #[cfg(test)]
 #[path = "../../tests/backend/storage_array_layout.rs"]
 mod storage_array_tests;
+#[cfg(all(test, feature = "hardware-tests"))]
+#[path = "../../tests/backend/storage_binding_admission.rs"]
+mod storage_binding_admission_tests;
 #[cfg(test)]
 #[path = "../../tests/backend/descriptor.rs"]
 mod tests;
