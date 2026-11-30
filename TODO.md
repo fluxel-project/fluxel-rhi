@@ -355,9 +355,15 @@ across the ownership handoff.
 **64-bit image formats.** The native DX12 compute route qualifies R64Uint
 atomic add and unsigned min/max independently of storage-buffer or workgroup
 atomics. The logical scalar uses an R32G32_UINT UAV with eight-byte copy
-texels. Verify 64-bit old and new values, initialization and copy readback,
-absent device support, wrong register or binding format, and typed UAVs
-without the artifact's atomic-use flag. Cover both HLSL and stripped DXIL.
+texels. `r64_image_atomic_gpu` checks native format and capability agreement
+and validates initialization, returning old values, and copying final texels
+on Radeon 780M through HLSL and stripped DXIL. The fixture covers add
+wraparound and unsigned min/max across bit 63. It rejects an incorrect
+register or binding format, undeclared use, and typed UAVs without the
+global or per-resource artifact atomic-use flag. Both the Radeon and the
+Microsoft Basic Render Driver report support. Re-run the device-rejection
+branch on an adapter missing a required SM 6.6, OPTIONS1, OPTIONS9, or
+typed UAV format fact.
 General image uses and standard WGSL remain unavailable for this format
 until there is a scalar format and shader contract for those uses.
 Reject Rg64Uint until a native two-component 64-bit image ABI covers its
