@@ -8,6 +8,8 @@ use fluxel_rhi_dx12::{Dx12, Dx12Instance};
 mod admission;
 #[path = "gpu_tlas_pack_gpu/producer.rs"]
 mod producer;
+#[path = "gpu_tlas_pack_gpu/refit.rs"]
+mod refit;
 #[path = "gpu_tlas_pack_gpu/submission.rs"]
 mod submission;
 #[path = "support/mod.rs"]

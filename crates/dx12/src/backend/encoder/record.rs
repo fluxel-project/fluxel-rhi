@@ -341,9 +341,14 @@ impl fluxel_rhi_core::backend::CommandBackend for Dx12 {
                     before,
                     after,
                 } => {
-                    if !before.accesses.contains(api::AccessMask::ACCEL_WRITE)
-                        || !(after.accesses.contains(api::AccessMask::ACCEL_READ)
-                            || after.accesses.contains(api::AccessMask::ACCEL_WRITE))
+                    let reads_before = before.accesses.contains(api::AccessMask::ACCEL_READ);
+                    let writes_before = before.accesses.contains(api::AccessMask::ACCEL_WRITE);
+                    let reads_after = after.accesses.contains(api::AccessMask::ACCEL_READ);
+                    let writes_after = after.accesses.contains(api::AccessMask::ACCEL_WRITE);
+                    // A native UAV barrier orders prior reads as well as writes.
+                    // The read-to-write case covers traversal followed by an in-place update.
+                    if !(writes_before && reads_after
+                        || (reads_before || writes_before) && writes_after)
                     {
                         return Err(Error::Unsupported("DX12 acceleration barrier scope"));
                     }

@@ -16,11 +16,18 @@ const QUERY: &[u8] = br#"
         1u, masks[id.x], 0.0, 10.0,
         vec3<f32>(origins[id.x], 0.0, -1.0), vec3<f32>(0.0, 0.0, 1.0),
     ));
-    while (rayQueryProceed(&query)) {}
+    while (rayQueryProceed(&query)) {
+        let candidate = rayQueryGetCandidateIntersection(&query);
+        if candidate.kind == RAY_QUERY_INTERSECTION_AABB {
+            // Refit fixtures put every box around z=0 on this fixed ray.
+            rayQueryGenerateIntersection(&query, 1.0);
+        }
+    }
     let hit = rayQueryGetCommittedIntersection(&query);
     let hit_color = select(vec4<f32>(1.0, 0.0, 0.0, 1.0),
                            vec4<f32>(0.0, 0.0, 1.0, 1.0), hit.instance_custom_data == 2u);
-    let color = select(vec4<f32>(0.0, 1.0, 0.0, 1.0), hit_color, hit.kind == 1u);
+    let color = select(vec4<f32>(0.0, 1.0, 0.0, 1.0), hit_color,
+        hit.kind == RAY_QUERY_INTERSECTION_TRIANGLE || hit.kind == RAY_QUERY_INTERSECTION_GENERATED);
     textureStore(output, vec2<i32>(i32(id.x), 0), color);
 }
 "#;
@@ -59,7 +66,20 @@ fn query_inner(
     expected: &[[u8; 4]],
     producer: Option<(LaneId, RecordedWork<Dx12>)>,
 ) {
-    let width = expected.len() as u32;
+    let ticket = record_query(device, &mut e, &tlas, expected.len() as u32);
+    let work = e.finish().unwrap();
+    drop(tlas);
+    let point = submission::submit_with(device, lane, work, producer);
+    block(device.wait_completion(&point)).unwrap();
+    check_query(device, &point, ticket, expected);
+}
+
+pub(super) fn record_query(
+    device: &Device<Dx12>,
+    e: &mut CommandEncoder<Dx12>,
+    tlas: &AccelerationStructure<Dx12>,
+    width: u32,
+) -> ReadbackTicket<Dx12> {
     let texture = device
         .create_texture(&TextureDesc {
             label: None,
@@ -119,7 +139,7 @@ fn query_inner(
             entries: &[
                 BindGroupEntry {
                     binding: 0,
-                    resource: BindingResource::Acceleration(&tlas),
+                    resource: BindingResource::Acceleration(tlas),
                 },
                 BindGroupEntry {
                     binding: 1,
@@ -194,7 +214,7 @@ fn query_inner(
         ownership: None,
     })])
     .unwrap();
-    let mut pass = device.compute().unwrap().begin(&mut e).unwrap();
+    let mut pass = device.compute().unwrap().begin(e).unwrap();
     pass.set_pipeline(&pipeline).unwrap();
     pass.set_bind_group(0, &group, &[]).unwrap();
     pass.dispatch([1, 1, 1]).unwrap();
@@ -231,15 +251,20 @@ fn query_inner(
         },
     )
     .unwrap();
-    let ticket = e.readback_buffer(&readback, 0..256).unwrap();
-    let work = e.finish().unwrap();
-    drop((group, pipeline, view, texture, tlas));
-    let point = submission::submit_with(device, lane, work, producer);
-    block(device.wait_completion(&point)).unwrap();
-    let bytes = unsafe { block(device.read_after(ticket, &point)).unwrap().bytes };
+    e.readback_buffer(&readback, 0..256).unwrap()
+}
+
+pub(super) fn check_query(
+    device: &Device<Dx12>,
+    point: &CompletionPoint<Dx12>,
+    ticket: ReadbackTicket<Dx12>,
+    expected: &[[u8; 4]],
+) {
+    // SAFETY: the caller waited for the completion covering this recorded copy.
+    let bytes = unsafe { block(device.read_after(ticket, point)).unwrap().bytes };
     for (index, color) in expected.iter().enumerate() {
         println!(
-            "gpu_tlas_pack pixel {index}: {:?}",
+            "DXR traversal pixel {index}: {:?}",
             &bytes[index * 4..index * 4 + 4]
         );
         assert_eq!(&bytes[index * 4..index * 4 + 4], color);

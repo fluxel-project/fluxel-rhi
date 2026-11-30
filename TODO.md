@@ -933,24 +933,24 @@ has an implemented frontend and lowering.
 
 ### DX12 acceleration structure refit
 
-**Status:** TLAS and non-indexed BLAS refit use DXR in-place updates. Ordered
-submission admission checks the prior build signature and the original
-update opt-in. Indexed BLAS refit accepts the immutable snapshot from the
-first build, as detailed in R18.
+**Verified:** The refit cases in `gpu_tlas_pack_gpu` check changed BLAS
+bounds for non-indexed triangles, transformed triangles, and procedural
+AABBs. They trace before and after a same-list refit, then repeat the
+update in a separate submission. An ordinary CPU TLAS update moves the
+intersection with a changed instance transform. Geometry transform
+admission rejects misaligned, undersized, and foreign buffers. Ordered
+submission rejects a refit after an incompatible rebuild without replacing
+the previously traversable scene. The native retention fixture verifies that
+rejected replacement keeps the old BLAS and accepted replacement retains it
+through completion. Indexed refit and GPU-generated instances are tracked
+under R18 and R19.
 
-**Acceptance:** Verify changed TLAS transforms and BLAS bounds by traversal
-readback. Cover build and update in one packet, repeated and separately
-submitted updates, a rejected update after an incompatible rebuild, and
-retention of old and replacement TLAS dependencies. Verify the indexed refit
-rules and cost against the R18 acceptance matrix.
+**Remaining geometry and size verification:**
 Verify triangle vertex layout queries and traversal for the added DXR SNORM,
 UNORM and tightly packed three-component formats. Verify Tier 1.0 rejects the
 formats that require Tier 1.1.
 Verify packed RGB10A2 UNORM positions use their required four-byte stride
 under DXR Tier 1.1.
-Verify geometry-to-BLAS transforms by traversal readback, including a refit
-with replacement transform data. Reject misaligned, undersized and foreign
-transform buffers, and refits that change transform presence.
 Verify the native build-size output for BLAS and TLAS after a covering
 completion point. Compare it with the prebuild allocation bound and reject
 invalid offsets, capacity, or conflicting buffer roles.
@@ -961,15 +961,6 @@ Reject unsubmitted or pending tickets and reject tickets invalidated by a
 rebuild between compact recording and submission.
 Repeat the size query while refitting a compaction-enabled build and verify
 that submission rejects a refit with mismatched original build flags.
-
-**Planned GPU-generated TLAS instances:** The native DXR instance record
-embeds a BLAS address. Keep native addresses in the backend and retain typed,
-same-device BLAS dependencies through submission and TLAS use. Define explicit
-logical GPU records indexed into a typed BLAS table, invalid-index handling,
-and reporting. The caller or Renderer supplies producer-to-build ordering and
-completion coverage. DX12 packs and validates native records without implicit
-synchronization or lifetime policy. Acceptance proves table lifetime, ordering,
-and update/refit semantics.
 
 ### DX12 acceleration structure clone
 

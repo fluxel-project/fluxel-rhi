@@ -71,7 +71,7 @@ fn transition(
         .unwrap();
 }
 
-fn assert_rejected(device: &Device<Dx12>, lane: LaneId, work: RecordedWork<Dx12>) {
+pub(super) fn assert_rejected(device: &Device<Dx12>, lane: LaneId, work: RecordedWork<Dx12>) {
     // SAFETY: the plan's only step describes work recorded on this lane.
     let plan = unsafe {
         SubmissionPlan::from_compiled(
