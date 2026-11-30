@@ -15,6 +15,9 @@ use support::block;
 
 mod retirement_late_handoff;
 
+#[path = "device_removal_retention_gpu.rs"]
+mod device_removal_retention_gpu;
+
 #[path = "retirement_failure_diagnostics_gpu.rs"]
 mod failure_diagnostics_tests;
 

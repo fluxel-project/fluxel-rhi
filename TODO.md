@@ -1462,13 +1462,15 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   returns an unissued plan with its original step for diagnosis.
   Automatic renderer reconstruction is `OUT_OF_SCOPE`: Renderer and Host own
   graph rebuild, window lifecycle, and policy after a terminal device loss.
-- **R03, VERIFYING — shared stop-admission and drain.** Verify that device
-  clones reject new encoders, submissions, map leases, and readback recording
-  after removal. Pending unsignaled private readbacks must report `DeviceLost`.
-  Verify issued owners remain retained until a valid fence completes or the
-  uncertain work is quarantined. Confirm existing leases release normally and
-  pending waits report a terminal error. An explicit
-  public close operation remains `OUT_OF_SCOPE` until a consumer demonstrates
+- **R03, VERIFIED — shared stop-admission and drain.** Native removal on
+  Radeon 780M makes a surviving device clone reject encoders, submissions,
+  and map leases. An encoder opened before removal rejects new readback
+  recording, and an unsignaled private ticket and pending waiter report
+  `DeviceLost`. An active map lease still unmaps and clears its ownership.
+  The Direct and Compute retention tests drive retirement after their native
+  fence reports removal and verify the exact issued owner stays retained after
+  caller handles drop. Healthy queue tests verify owner release on completion.
+  An explicit public close remains `OUT_OF_SCOPE` until a consumer demonstrates
   a lifecycle need that RAII cannot express. Immediate native release is never
   a valid implementation.
 - **R04, VERIFIED — native planar textures.** Radeon 780M verifies NV12 and

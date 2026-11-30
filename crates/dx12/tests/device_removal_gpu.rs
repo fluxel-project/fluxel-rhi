@@ -76,6 +76,8 @@ fn packet(
 #[test]
 fn native_removal_wakes_pending_completion_and_rejects_new_work() {
     let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    let survivor = device.clone();
+    assert_eq!(survivor.id(), device.id());
     let lane = device
         .lanes()
         .iter()
@@ -115,6 +117,7 @@ fn native_removal_wakes_pending_completion_and_rejects_new_work() {
         panic!("gated submission was rejected");
     };
     let point = &receipt.checkpoints[0].point;
+    readback.assert_unissued_pending(&device);
     assert!(matches!(
         device.completion_status(point),
         Ok(CompletionState::Pending)
@@ -123,43 +126,51 @@ fn native_removal_wakes_pending_completion_and_rejects_new_work() {
     let (notify, awakened) = mpsc::channel();
     let waker = Waker::from(Arc::new(Notify(notify)));
     let mut cx = Context::from_waker(&waker);
-    let mut pending = pin!(device.wait_completion(point));
-    assert!(matches!(pending.as_mut().poll(&mut cx), Poll::Pending));
-    assert!(matches!(
-        awakened.try_recv(),
-        Err(mpsc::TryRecvError::Empty)
-    ));
+    {
+        let mut pending = pin!(device.wait_completion(point));
+        assert!(matches!(pending.as_mut().poll(&mut cx), Poll::Pending));
+        assert!(matches!(
+            awakened.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
 
-    // SAFETY: this integration executable creates and uses a single private
-    // device. The call intentionally invalidates it and its pending work.
-    unsafe { native.RemoveDevice() };
-    awakened
-        .recv_timeout(Duration::from_secs(5))
-        .expect("native removal did not wake completion");
-    // SAFETY: the test owns the native device reference and only reads the reason.
-    assert!(unsafe { native.GetDeviceRemovedReason() }.is_err());
+        // SAFETY: this integration executable creates and uses a single private
+        // device. The call intentionally invalidates it and its pending work.
+        unsafe { native.RemoveDevice() };
+        awakened
+            .recv_timeout(Duration::from_secs(5))
+            .expect("native removal did not wake completion");
+        // SAFETY: the test owns the native device reference and only reads the reason.
+        assert!(unsafe { native.GetDeviceRemovedReason() }.is_err());
+        assert!(matches!(
+            pending.as_mut().poll(&mut cx),
+            Poll::Ready(Err(Error::DeviceLost))
+        ));
+        assert!(matches!(
+            device.completion_status(point),
+            Ok(CompletionState::Failed(Error::DeviceLost))
+        ));
+        assert_lost(
+            block(device.wait_completion_timeout(point, Duration::from_millis(50))),
+            "bounded completion after removal",
+        );
+        assert!(matches!(device.encoder(lane), Err(Error::DeviceLost)));
+        let mut idle = pin!(device.wait_idle());
+        assert!(matches!(
+            idle.as_mut().poll(&mut cx),
+            Poll::Ready(Err(Error::DeviceLost))
+        ));
+    }
+    drop(device);
+    assert_lost(survivor.encoder(lane), "encoder through surviving clone");
     assert!(matches!(
-        pending.as_mut().poll(&mut cx),
-        Poll::Ready(Err(Error::DeviceLost))
-    ));
-    assert!(matches!(
-        device.completion_status(point),
+        survivor.completion_status(point),
         Ok(CompletionState::Failed(Error::DeviceLost))
-    ));
-    assert_lost(
-        block(device.wait_completion_timeout(point, Duration::from_millis(50))),
-        "bounded completion after removal",
-    );
-    assert!(matches!(device.encoder(lane), Err(Error::DeviceLost)));
-    let mut idle = pin!(device.wait_idle());
-    assert!(matches!(
-        idle.as_mut().poll(&mut cx),
-        Poll::Ready(Err(Error::DeviceLost))
     ));
 
     // SAFETY: the packet was fully recorded before removal and has never been
     // offered to the queue. Its device and lane match this queue.
-    let result = unsafe { device.queue().submit(fresh) };
+    let result = unsafe { survivor.queue().submit(fresh) };
     let SubmitOutcome::Rejected {
         error: Error::DeviceLost,
         work: RetryableSubmit::Fresh(returned),
@@ -170,10 +181,10 @@ fn native_removal_wakes_pending_completion_and_rejects_new_work() {
     assert_eq!(returned.plan.id(), fresh_plan);
     assert_eq!(returned.steps.len(), 1);
     assert_eq!(returned.steps[0].step, fresh_step);
-    pipelines.assert_removed(&device);
-    descriptors.assert_removed(&device, &mut cx);
+    pipelines.assert_removed(&survivor);
+    descriptors.assert_removed(&survivor, &mut cx);
     for heap in cpu_visible_heaps.iter().flatten() {
-        heap.assert_removed(&device);
+        heap.assert_removed(&survivor);
     }
-    readback.assert_removed(&device, point);
+    readback.assert_removed(&survivor, point);
 }

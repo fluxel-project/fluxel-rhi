@@ -1,4 +1,9 @@
 //! CPU mapping for fixed-state DX12 upload and readback heaps.
+
+#[cfg(all(test, feature = "hardware-tests"))]
+#[path = "../tests/backend/mapping_device_loss_gpu.rs"]
+mod device_loss_tests;
+
 use super::{Dx12, Dx12Buffer, Dx12Device};
 use fluxel_rhi_core::api::{self, Error, Result};
 use std::{

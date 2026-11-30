@@ -9,6 +9,7 @@ pub(super) struct ReadbackState {
     private_after: ReadbackTicket<Dx12>,
     shared: ReadbackTicket<Dx12>,
     shared_buffer: Buffer<Dx12>,
+    open_encoder: CommandEncoder<Dx12>,
     unissued_ticket: ReadbackTicket<Dx12>,
     // Keep the recording's private receipt unresolved until after removal.
     _unissued_work: RecordedWork<Dx12>,
@@ -75,13 +76,26 @@ pub(super) fn prepare(
         private_after,
         shared,
         shared_buffer,
+        open_encoder: device.encoder(lane).unwrap(),
         unissued_ticket,
         _unissued_work: unissued_work,
     }
 }
 
 impl ReadbackState {
-    pub(super) fn assert_removed(self, device: &Device<Dx12>, point: &CompletionPoint<Dx12>) {
+    pub(super) fn assert_unissued_pending(&self, device: &Device<Dx12>) {
+        assert!(matches!(
+            device.readback_status(&self.unissued_ticket),
+            Ok(CompletionState::Pending)
+        ));
+    }
+
+    pub(super) fn assert_removed(mut self, device: &Device<Dx12>, point: &CompletionPoint<Dx12>) {
+        assert_lost(
+            self.open_encoder
+                .readback_buffer(&self.shared_buffer, 0..SIZE),
+            "readback recording on an encoder opened before removal",
+        );
         assert_lost(
             block(device.wait_completion_timeout(point, Duration::ZERO)),
             "bounded wait on the removed completion",
