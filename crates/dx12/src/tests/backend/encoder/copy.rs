@@ -191,7 +191,7 @@ fn generic_copies_round_trip_real_gpu_bytes() {
                     from: texture_common(),
                     to: texture_uses(false),
                 },
-                layout: Some((ImageLayout::Common, ImageLayout::CopyDst)),
+                layout: Some((ImageLayout::Undefined, ImageLayout::CopyDst)),
                 ownership: None,
             }),
         ])
@@ -244,7 +244,7 @@ fn generic_copies_round_trip_real_gpu_bytes() {
                     from: texture_common(),
                     to: texture_uses(false),
                 },
-                layout: Some((ImageLayout::Common, ImageLayout::CopyDst)),
+                layout: Some((ImageLayout::Undefined, ImageLayout::CopyDst)),
                 ownership: None,
             }),
         ])

@@ -235,7 +235,7 @@ fn dynamic_depth_bias_changes_draw_and_rebind_restores_initial_bias() {
                     from: empty,
                     to: render_color,
                 },
-                layout: Some((ImageLayout::Common, ImageLayout::ColorAttachment)),
+                layout: Some((ImageLayout::Undefined, ImageLayout::ColorAttachment)),
                 ownership: None,
             }),
             ResourceTransition::Texture(TextureBarrier {
