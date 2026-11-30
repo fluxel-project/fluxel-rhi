@@ -367,12 +367,11 @@ For a combined depth/stencil texture, verify that a default single-plane
 view creates an SRV when sampled usage is present and a combined default
 view creates a DSV when attachment usage is present. Reject a sampled-only
 combined view or attachment-only single-plane view before allocation.
-Qualify explicit roles independently, including default and explicit cube
-sampling. For cube arrays, use distinct values per face and read back samples
-from ranges starting at both a cube boundary and a nonaligned face. Reject
-incomplete cubes and out-of-bounds ranges in support queries and creation.
-Verify that a single cube at a nonzero face retains the cube shader binding
-type and selects the requested six faces in both WGSL and direct HLSL.
+Qualify explicit sampled roles independently of default view creation.
+`cube_sample_gpu` reads all six distinct faces of a nonaligned single cube
+through WGSL, HLSL source, and DXIL. Its HLSL array route reads two distinguishable
+cubes from both aligned and nonaligned starts. Both dimensions reject incomplete
+cubes and out-of-bounds ranges in support queries and creation.
 Verify that copy-only textures still allocate and copy, report an empty
 compatible view format list, and reject default view queries and creation.
 

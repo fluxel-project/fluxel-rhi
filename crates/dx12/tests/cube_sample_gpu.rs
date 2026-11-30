@@ -10,12 +10,14 @@ fn run_cube_sample_readback(
     array_layers: u32,
     view_dimension: TextureViewDimension,
     view_layers: Range<u32>,
-    upload_layer: u32,
-    shader_bytes: Arc<[u8]>,
+    uploads: &[(u32, [u8; 4])],
+    expected: &[f32],
+    shader: (ShaderFormat, Arc<[u8]>),
     ordinal: u64,
 ) {
     let format = TextureFormat::Rgba8Unorm;
-    let expected = [1.0, 0.0, 0.0, 1.0];
+    let sample_bytes = std::mem::size_of_val(expected) as u64;
+    assert!(!uploads.is_empty());
     let d = block(Dx12Instance::new().unwrap().open_default()).unwrap();
     let lane = d
         .lanes()
@@ -44,26 +46,27 @@ fn run_cube_sample_readback(
             memory: MemoryClass::Readback,
         })
         .unwrap();
-    let data = [255u8, 0, 0, 255].repeat(64);
     let row = 32;
-    let region = || TextureRegion {
+    let region = |layer| TextureRegion {
         texture: &tex,
         mip: 0,
-        origin: [0, 0, upload_layer],
+        origin: [0, 0, layer],
         extent: [8, 8, 1],
         aspect: TextureAspects::COLOR,
     };
     let mut e = d.encoder(lane).unwrap();
-    e.write_texture(
-        region(),
-        TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: row as u32,
-            rows_per_image: 8,
-        },
-        &data,
-    )
-    .unwrap();
+    for &(layer, color) in uploads {
+        e.write_texture(
+            region(layer),
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: row as u32,
+                rows_per_image: 8,
+            },
+            &color.repeat(64),
+        )
+        .unwrap();
+    }
     let view = d
         .create_view(
             &tex,
@@ -79,7 +82,7 @@ fn run_cube_sample_readback(
     let output = d
         .create_buffer(&BufferDesc {
             label: None,
-            size: 16,
+            size: sample_bytes,
             usage: BufferUsage::STORAGE | BufferUsage::COPY_SRC,
             memory: MemoryClass::Device,
         })
@@ -87,7 +90,7 @@ fn run_cube_sample_readback(
     let output_read = d
         .create_buffer(&BufferDesc {
             label: None,
-            size: 16,
+            size: sample_bytes,
             usage: BufferUsage::COPY_DST | BufferUsage::MAP_READ,
             memory: MemoryClass::Readback,
         })
@@ -113,7 +116,7 @@ fn run_cube_sample_readback(
                     visibility: vec![ShaderStage::Compute],
                     ty: BindingType::StorageBuffer {
                         dynamic_offset: false,
-                        min_size: 16,
+                        min_size: sample_bytes,
                         access: StorageAccess::ReadWrite,
                     },
                     count: BindingCount::One,
@@ -160,7 +163,7 @@ fn run_cube_sample_readback(
                     binding: 1,
                     resource: BindingResource::StorageBufferView {
                         buffer: &output,
-                        range: 0..16,
+                        range: 0..sample_bytes,
                         view: StorageBufferView::Raw,
                     },
                 },
@@ -180,12 +183,12 @@ fn run_cube_sample_readback(
         .unwrap();
     let shader = block(d.shader(ShaderDesc {
         label: None,
-        format: ShaderFormat::Dxil,
-        bytes: shader_bytes,
+        format: shader.0,
+        bytes: shader.1,
         entries: vec![ShaderEntryPoint {
             name: "main".into(),
             stage: ShaderStage::Compute,
-            workgroup_size: None,
+            workgroup_size: Some([1, 1, 1]),
         }],
         required_features: vec![],
     }))
@@ -226,7 +229,7 @@ fn run_cube_sample_readback(
         ResourceTransition::Buffer(BufferBarrier {
             target: BufferSlice {
                 buffer: &output,
-                range: 0..16,
+                range: 0..sample_bytes,
             },
             usage: StateTransition {
                 from: BufferUses {
@@ -252,7 +255,7 @@ fn run_cube_sample_readback(
     e.transition_resources(&[ResourceTransition::Buffer(BufferBarrier {
         target: BufferSlice {
             buffer: &output,
-            range: 0..16,
+            range: 0..sample_bytes,
         },
         usage: StateTransition {
             from: BufferUses {
@@ -267,8 +270,9 @@ fn run_cube_sample_readback(
         ownership: None,
     })])
     .unwrap();
-    e.copy_buffer(&output, 0, &output_read, 0, 16).unwrap();
-    let sample_ticket = e.readback_buffer(&output_read, 0..16).unwrap();
+    e.copy_buffer(&output, 0, &output_read, 0, sample_bytes)
+        .unwrap();
+    let sample_ticket = e.readback_buffer(&output_read, 0..sample_bytes).unwrap();
     e.transition_resources(&[ResourceTransition::Texture(TextureBarrier {
         target: Subresources {
             texture: &tex,
@@ -291,7 +295,7 @@ fn run_cube_sample_readback(
     })])
     .unwrap();
     e.texture_to_buffer(
-        region(),
+        region(uploads[0].0),
         &dst,
         TexelCopyBufferLayout {
             offset: 0,
@@ -340,10 +344,11 @@ fn run_cube_sample_readback(
         expected,
         "{format:?}"
     );
+    let first_data = uploads[0].1.repeat(64);
     for y in 0..8 {
         assert_eq!(
             &bytes[y * 256..y * 256 + row],
-            &data[y * row..y * row + row]
+            &first_data[y * row..y * row + row]
         );
     }
 }
@@ -354,8 +359,12 @@ fn cube_sample_readback() {
         6,
         TextureViewDimension::Cube,
         0..6,
-        0,
-        Arc::from(include_bytes!("assets/cube_sample.dxil").as_slice()),
+        &[(0, [255, 0, 0, 255])],
+        &[1.0, 0.0, 0.0, 1.0],
+        (
+            ShaderFormat::Dxil,
+            Arc::from(include_bytes!("assets/cube_sample.dxil").as_slice()),
+        ),
         99510,
     );
 }
@@ -366,8 +375,132 @@ fn cube_array_sample_readback() {
         12,
         TextureViewDimension::CubeArray,
         6..12,
-        6,
-        Arc::from(include_bytes!("assets/cube_array_sample.dxil").as_slice()),
+        &[(6, [255, 0, 0, 255])],
+        &[1.0, 0.0, 0.0, 1.0],
+        (
+            ShaderFormat::Dxil,
+            Arc::from(include_bytes!("assets/cube_array_sample.dxil").as_slice()),
+        ),
         99511,
     );
+}
+
+#[test]
+fn non_aligned_cube_faces_sample_in_logical_order() {
+    let wgsl = br#"
+@group(0) @binding(0) var image: texture_cube<f32>;
+@group(0) @binding(1) var<storage, read_write> result: array<vec4<f32>, 6>;
+@group(0) @binding(2) var sampler0: sampler;
+@compute @workgroup_size(1) fn main() {
+    let directions = array<vec3<f32>, 6>(
+        vec3<f32>(1,0,0), vec3<f32>(-1,0,0), vec3<f32>(0,1,0),
+        vec3<f32>(0,-1,0), vec3<f32>(0,0,1), vec3<f32>(0,0,-1));
+    for (var face = 0u; face < 6u; face++) {
+        result[face] = textureSampleLevel(image, sampler0, directions[face], 0.0);
+    }
+}
+"#;
+    let uploads = cube_face_uploads(1, 1);
+    let expected = expected_face_colors(&uploads);
+    let shader_routes: [(ShaderFormat, &[u8]); 3] = [
+        (ShaderFormat::Wgsl, wgsl),
+        (
+            ShaderFormat::Hlsl(60),
+            include_bytes!("assets/cube_six_faces.hlsl"),
+        ),
+        (
+            ShaderFormat::Dxil,
+            include_bytes!("assets/cube_six_faces.dxil"),
+        ),
+    ];
+    for (i, (format, source)) in shader_routes.into_iter().enumerate() {
+        run_cube_sample_readback(
+            7,
+            TextureViewDimension::Cube,
+            1..7,
+            &uploads,
+            &expected,
+            (format, Arc::from(source)),
+            99512 + i as u64,
+        );
+    }
+}
+
+#[test]
+fn cube_array_faces_sample_in_order_from_each_start() {
+    let source = [
+        b"#define SAMPLE_TWO_CUBES\n".as_slice(),
+        include_bytes!("assets/cube_six_faces.hlsl").as_slice(),
+    ]
+    .concat();
+    let source: Arc<[u8]> = Arc::from(source);
+    for start in [1, 6] {
+        let uploads = cube_face_uploads(start, 2);
+        let expected = expected_face_colors(&uploads);
+        run_cube_sample_readback(
+            start + 12,
+            TextureViewDimension::CubeArray,
+            start..start + 12,
+            &uploads,
+            &expected,
+            (ShaderFormat::Hlsl(60), source.clone()),
+            99520 + u64::from(start),
+        );
+    }
+}
+
+fn cube_face_uploads(start: u32, cubes: u32) -> Vec<(u32, [u8; 4])> {
+    let colors = [
+        [255, 0, 0],
+        [0, 255, 0],
+        [0, 0, 255],
+        [255, 255, 0],
+        [255, 0, 255],
+        [0, 255, 255],
+    ];
+    (0..cubes * 6)
+        .map(|face| {
+            let [r, g, b] = colors[(face % 6) as usize];
+            let alpha = if face < 6 { 255 } else { 128 };
+            (start + face, [r, g, b, alpha])
+        })
+        .collect()
+}
+
+fn expected_face_colors(uploads: &[(u32, [u8; 4])]) -> Vec<f32> {
+    uploads
+        .iter()
+        .flat_map(|&(_, rgba)| rgba.map(|channel| f32::from(channel) / 255.0))
+        .collect()
+}
+
+#[test]
+fn malformed_cube_ranges_match_support_and_creation_rejection() {
+    let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    let texture = device
+        .create_texture(&TextureDesc {
+            label: None,
+            dimension: TextureDimension::D2,
+            extent: [8, 8, 1],
+            array_layers: 7,
+            format: TextureFormat::Rgba8Unorm,
+            mip_levels: 1,
+            samples: 1,
+            usage: TextureUsage::TEXTURE_BINDING,
+            view_formats: vec![],
+        })
+        .unwrap();
+    for dimension in [TextureViewDimension::Cube, TextureViewDimension::CubeArray] {
+        for layers in [1..6, 2..8] {
+            let desc = TextureViewDesc {
+                format: TextureFormat::Rgba8Unorm,
+                dimension,
+                aspects: TextureAspects::COLOR,
+                mips: 0..1,
+                layers,
+            };
+            assert!(device.texture_view_support(&texture, &desc).is_err());
+            assert!(device.create_view(&texture, &desc).is_err());
+        }
+    }
 }
