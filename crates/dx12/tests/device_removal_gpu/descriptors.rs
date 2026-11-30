@@ -11,6 +11,12 @@ macro_rules! assert_device_lost {
 pub(super) struct DescriptorState {
     buffer_desc: BufferDesc,
     texture_allocation_desc: TextureDesc,
+    placed_buffer_desc: BufferDesc,
+    placed_texture_desc: TextureDesc,
+    buffer_heap: MemoryHeap<Dx12>,
+    texture_heap: MemoryHeap<Dx12>,
+    buffer_heap_desc: HeapDesc,
+    texture_heap_desc: HeapDesc,
     texture: Texture<Dx12>,
     texture_desc: TextureViewDesc,
     sampled_view: TextureView<Dx12>,
@@ -42,6 +48,44 @@ pub(super) fn prepare(device: &Device<Dx12>) -> DescriptorState {
         view_formats: vec![],
     };
     let texture = device.create_texture(&texture_allocation_desc).unwrap();
+    let memory = device.memory().expect("DX12 placed-memory capability");
+    let placed_buffer_desc = BufferDesc {
+        label: None,
+        size: 256,
+        usage: BufferUsage::COPY_DST,
+        memory: MemoryClass::Device,
+    };
+    let placed_texture_desc = TextureDesc {
+        label: None,
+        dimension: TextureDimension::D2,
+        extent: [4, 4, 1],
+        array_layers: 1,
+        format: TextureFormat::Rgba8Unorm,
+        mip_levels: 1,
+        samples: 1,
+        usage: TextureUsage::COPY_DST,
+        view_formats: vec![],
+    };
+    let buffer_requirements = memory.buffer_requirements(&placed_buffer_desc).unwrap();
+    let texture_requirements = memory.texture_requirements(&placed_texture_desc).unwrap();
+    let buffer_heap_desc = HeapDesc {
+        size: buffer_requirements.size,
+        native_memory_class: buffer_requirements.native_type_bits.trailing_zeros(),
+    };
+    let texture_heap_desc = HeapDesc {
+        size: texture_requirements.size,
+        native_memory_class: texture_requirements.native_type_bits.trailing_zeros(),
+    };
+    memory.heap_support(&buffer_heap_desc).unwrap();
+    memory.heap_support(&texture_heap_desc).unwrap();
+    let buffer_heap = memory.heap(&buffer_heap_desc).unwrap();
+    let texture_heap = memory.heap(&texture_heap_desc).unwrap();
+    memory
+        .place_buffer(&buffer_heap, 0, &placed_buffer_desc)
+        .unwrap();
+    memory
+        .place_texture(&texture_heap, 0, &placed_texture_desc)
+        .unwrap();
     let texture_desc = TextureViewDesc {
         format: TextureFormat::Rgba8Unorm,
         dimension: TextureViewDimension::D2,
@@ -124,6 +168,12 @@ pub(super) fn prepare(device: &Device<Dx12>) -> DescriptorState {
     DescriptorState {
         buffer_desc,
         texture_allocation_desc,
+        placed_buffer_desc,
+        placed_texture_desc,
+        buffer_heap,
+        texture_heap,
+        buffer_heap_desc,
+        texture_heap_desc,
         texture,
         texture_desc,
         sampled_view,
@@ -140,6 +190,17 @@ impl DescriptorState {
     pub(super) fn assert_removed(&self, device: &Device<Dx12>) {
         assert_device_lost!(device.create_buffer(&self.buffer_desc));
         assert_device_lost!(device.create_texture(&self.texture_allocation_desc));
+        let memory = device.memory().expect("DX12 placed-memory capability");
+        assert_device_lost!(memory.heap_support(&self.buffer_heap_desc));
+        assert_device_lost!(memory.heap(&self.buffer_heap_desc));
+        assert_device_lost!(memory.heap_support(&self.texture_heap_desc));
+        assert_device_lost!(memory.heap(&self.texture_heap_desc));
+        assert_device_lost!(memory.buffer_requirements(&self.placed_buffer_desc));
+        assert_device_lost!(memory.texture_requirements(&self.placed_texture_desc));
+        assert_device_lost!(memory.place_buffer(&self.buffer_heap, 0, &self.placed_buffer_desc,));
+        assert_device_lost!(
+            memory.place_texture(&self.texture_heap, 0, &self.placed_texture_desc,)
+        );
         assert_device_lost!(device.texture_view_support(&self.texture, &self.texture_desc));
         assert_device_lost!(device.create_view(&self.texture, &self.texture_desc));
         assert_device_lost!(device.texture_view_usage_support(

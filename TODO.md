@@ -202,12 +202,19 @@ Copy and pack keep upload-backed inputs in the fixed native read state.
 
 ### DX12 explicit memory admission
 
-**Acceptance:** Compare explicit heap support with creation for valid heap
-classes, unknown classes, zero sizes, native alignment overflow, and mixed
-heaps on Resource Heap Tier 1 and Tier 2 devices. Include a non-aligned heap
-size and verify placement stays within its requested byte extent. Match the
-texture allocation requirements and placement paths for supported shapes,
-transient attachments, and removed devices.
+**Verified explicit heap and placement admission:** Native Tier 2 adapters
+agree on heap query and creation for all six classes, unknown classes, zero
+sizes, and alignment overflow. A mixed heap admits distinct ranges for a
+buffer, a sampled texture, and an attachment. Placement honors the requested
+extent on either side of an exact resource endpoint despite native rounding.
+Texture requirements and placement cover D1, D2, D2 arrays, D3, color and
+depth attachments, 4x color alignment, and refusal of transient attachments. Device removal
+returns `DeviceLost` for heap queries, creation, requirements, and placement.
+
+**Resource Heap Tier 1 evidence:** The Radeon 780M and Microsoft Basic Render
+Driver both report Tier 2. Run `explicit_heap_admission_gpu` on a Tier 1
+adapter to verify that the mixed class is rejected, requirements advertise
+only the resource-specific class, and those classes still admit allocation.
 
 Verify that reserved 3D textures require Tiled Resources Tier 3 and reject
 oversized extents on each axis before allocation. Cover valid 2D arrays and 3D
