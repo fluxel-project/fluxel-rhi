@@ -171,7 +171,7 @@ fn wgsl_raster_override_is_applied() {
     e.transition_resources(&[barrier(
         empty,
         render,
-        (ImageLayout::Common, ImageLayout::ColorAttachment),
+        (ImageLayout::Undefined, ImageLayout::ColorAttachment),
     )])
     .unwrap();
     let attachments = [Some(ColorAttachment {
@@ -470,7 +470,7 @@ fn wgsl_raster_rejects_structured_storage_view() {
     e.transition_resources(&[barrier(
         empty,
         render,
-        (ImageLayout::Common, ImageLayout::ColorAttachment),
+        (ImageLayout::Undefined, ImageLayout::ColorAttachment),
     )])
     .unwrap();
     let attachments = [Some(ColorAttachment {

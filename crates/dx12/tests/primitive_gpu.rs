@@ -306,7 +306,7 @@ fn check_primitive(
     e.transition_resources(&[barrier(
         empty,
         render,
-        (ImageLayout::Common, ImageLayout::ColorAttachment),
+        (ImageLayout::Undefined, ImageLayout::ColorAttachment),
     )])
     .unwrap();
     let attachments = [Some(ColorAttachment {

@@ -87,7 +87,7 @@ fn integer_array_layer_and_partial_clear_readback() {
             e.transition_resources(&[barrier(
                 empty,
                 rt,
-                ImageLayout::Common,
+                ImageLayout::Undefined,
                 ImageLayout::ColorAttachment,
             )])
             .unwrap();

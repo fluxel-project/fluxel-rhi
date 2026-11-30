@@ -219,7 +219,7 @@ fn compressed_vertex_formats_are_decoded() {
     e.transition_resources(&[barrier(
         empty,
         render,
-        (ImageLayout::Common, ImageLayout::ColorAttachment),
+        (ImageLayout::Undefined, ImageLayout::ColorAttachment),
     )])
     .unwrap();
     let attachments = [Some(ColorAttachment {

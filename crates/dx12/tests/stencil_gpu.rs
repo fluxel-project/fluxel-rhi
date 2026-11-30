@@ -288,7 +288,7 @@ fn stencil_clear_write_and_reference_control_color() {
     e.transition_resources(&[barrier(
         empty,
         render,
-        (ImageLayout::Common, ImageLayout::ColorAttachment),
+        (ImageLayout::Undefined, ImageLayout::ColorAttachment),
     )])
     .unwrap();
     e.transition_resources(&[ResourceTransition::Texture(TextureBarrier {

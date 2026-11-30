@@ -172,7 +172,7 @@ fn integer_clear_preserves_compute_pso() {
                 accesses: AccessMask::COLOR_WRITE,
             },
         },
-        layout: Some((ImageLayout::Common, ImageLayout::ColorAttachment)),
+        layout: Some((ImageLayout::Undefined, ImageLayout::ColorAttachment)),
         ownership: None,
     })])
     .unwrap();

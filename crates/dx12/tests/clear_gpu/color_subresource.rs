@@ -61,7 +61,7 @@ fn clears_only_selected_color_mip_and_layer() {
     e.transition_resources(&[barrier(
         empty,
         render,
-        (ImageLayout::Common, ImageLayout::ColorAttachment),
+        (ImageLayout::Undefined, ImageLayout::ColorAttachment),
     )])
     .unwrap();
     e.clear_texture(

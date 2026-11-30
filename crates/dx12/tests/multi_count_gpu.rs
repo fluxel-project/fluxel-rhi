@@ -383,7 +383,7 @@ fn gpu_counts(aliased: bool, indexed: bool, ordinary: bool) {
     e.transition_resources(&[tb(
         te,
         tr,
-        (ImageLayout::Common, ImageLayout::ColorAttachment),
+        (ImageLayout::Undefined, ImageLayout::ColorAttachment),
     )])
     .unwrap();
     for i in 0..4 {

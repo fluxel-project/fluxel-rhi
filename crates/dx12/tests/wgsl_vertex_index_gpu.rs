@@ -470,7 +470,7 @@ fn run_inner(indexed: bool, indirect: u8, native: bool, negative: bool, batch: O
     e.transition_resources(&[barrier(
         empty,
         render,
-        (ImageLayout::Common, ImageLayout::ColorAttachment),
+        (ImageLayout::Undefined, ImageLayout::ColorAttachment),
     )])
     .unwrap();
     let attachments = [Some(ColorAttachment {

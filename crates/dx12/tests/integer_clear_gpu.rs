@@ -137,7 +137,7 @@ fn run(case: DimensionCase) {
                 .transition_resources(&[transition(
                     empty,
                     attachment_write,
-                    ImageLayout::Common,
+                    ImageLayout::Undefined,
                     ImageLayout::ColorAttachment,
                 )])
                 .unwrap();

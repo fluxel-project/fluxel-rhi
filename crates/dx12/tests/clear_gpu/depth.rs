@@ -214,7 +214,7 @@ fn depth_clear_controls_depth_test() {
     e.transition_resources(&[barrier(
         empty,
         render,
-        (ImageLayout::Common, ImageLayout::ColorAttachment),
+        (ImageLayout::Undefined, ImageLayout::ColorAttachment),
     )])
     .unwrap();
     e.transition_resources(&[ResourceTransition::Texture(TextureBarrier {
