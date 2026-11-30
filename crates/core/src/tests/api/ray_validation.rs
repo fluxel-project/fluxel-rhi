@@ -5,7 +5,12 @@ use std::cell::Cell;
 thread_local! { static CALLS: Cell<usize> = const { Cell::new(0) }; }
 
 #[test]
-fn query_only_device_exposes_acceleration_but_rejects_ray_pipeline() {
+fn acceleration_devices_without_ray_pipeline_reject_before_spi() {
+    check_acceleration_device_without_ray_pipeline(false);
+    check_acceleration_device_without_ray_pipeline(true);
+}
+
+fn check_acceleration_device_without_ray_pipeline(ray_query: bool) {
     use std::task::{Context, Poll, Waker};
     CALLS.with(|c| c.set(0));
     let id = DeviceId::allocate().unwrap();
@@ -15,7 +20,7 @@ fn query_only_device_exposes_acceleration_but_rejects_ray_pipeline() {
             id,
             (),
             DeviceCapabilities {
-                ray_query: true,
+                ray_query,
                 acceleration_structure: true,
                 ..Default::default()
             },
@@ -23,7 +28,7 @@ fn query_only_device_exposes_acceleration_but_rejects_ray_pipeline() {
     };
     let ray = device
         .ray()
-        .expect("query devices need acceleration structures");
+        .expect("acceleration devices expose the ray domain");
     let desc = AccelerationDesc {
         input: AccelerationInput::Blas(vec![]),
         fast_trace: false,
@@ -35,8 +40,10 @@ fn query_only_device_exposes_acceleration_but_rejects_ray_pipeline() {
         ray.shader_table_properties(),
         Err(Error::Unsupported(_))
     ));
+    // SAFETY: the mock layout belongs to the device under test.
+    let layout = unsafe { PipelineLayout::<Mock>::from_native(id, ()) };
     let pipeline = RayPipelineDesc {
-        layout: unsafe { PipelineLayout::<Mock>::from_native(id, ()) },
+        layout,
         shaders: vec![],
         groups: vec![],
         max_recursion: 1,
@@ -44,12 +51,20 @@ fn query_only_device_exposes_acceleration_but_rejects_ray_pipeline() {
         hit_attribute_bytes: 0,
         cache: None,
     };
+    assert_eq!(
+        ray.pipeline_support(&pipeline),
+        Err(Error::Unsupported("ray tracing pipeline"))
+    );
+    // Acceleration sizing and creation reached the mock exactly once each.
+    // Pipeline admission must reject before the support SPI is consulted.
+    CALLS.with(|c| assert_eq!(c.get(), 2));
     let mut future = std::pin::pin!(ray.create_pipeline(pipeline));
     let mut cx = Context::from_waker(Waker::noop());
     assert!(matches!(
         future.as_mut().poll(&mut cx),
-        Poll::Ready(Err(Error::Unsupported(_)))
+        Poll::Ready(Err(Error::Unsupported("ray tracing pipeline")))
     ));
+    // Creation has the same Core guard and must not reach the creation SPI.
     CALLS.with(|c| assert_eq!(c.get(), 2));
 }
 
@@ -137,6 +152,10 @@ impl RayOps<Mock> for MockRay {
     type NativePackedTlas = ();
     const AVAILABLE: bool = true;
     type PipelineFuture<'a> = std::future::Ready<Result<()>>;
+    fn pipeline_support(_: &(), _: &RayPipelineDesc<Mock>) -> Result<()> {
+        CALLS.with(|c| c.set(c.get() + 1));
+        Ok(())
+    }
     fn create_pipeline<'a>(_: &'a (), _: &'a RayPipelineDesc<Mock>) -> Self::PipelineFuture<'a> {
         CALLS.with(|c| c.set(c.get() + 1));
         std::future::ready(Ok(()))

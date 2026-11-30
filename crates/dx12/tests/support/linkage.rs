@@ -1,13 +1,13 @@
 //! Test-only isolation for deliberately invalid native pipeline linkage.
 
-pub(super) fn check(test_name: &str, rejected_pipeline: impl FnOnce()) {
+pub(super) fn check(test_name: &str, id: i32, rejected_pipeline: impl FnOnce()) {
     const CHILD: &str = "FLUXEL_DX12_LINKAGE_TEST_CHILD";
     if std::env::var(CHILD).as_deref() == Ok(test_name) {
         rejected_pipeline();
         return;
     }
 
-    // Keep the deliberately rejected PSO's debug message separate from
+    // Keep the deliberately rejected pipeline's debug message separate from
     // validation errors in ordinary hardware runs.
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test_name, "--nocapture"])
@@ -19,6 +19,10 @@ pub(super) fn check(test_name: &str, rejected_pipeline: impl FnOnce()) {
     assert!(
         output.status.success(),
         "{test_name} child failed:\n{stdout}\n{stderr}"
+    );
+    assert!(
+        stdout.lines().any(|line| line == "running 1 test"),
+        "{test_name} child did not run the named test:\n{stdout}\n{stderr}"
     );
 
     let errors: Vec<_> = stdout
@@ -44,7 +48,6 @@ pub(super) fn check(test_name: &str, rejected_pipeline: impl FnOnce()) {
         return;
     }
 
-    let id = windows::Win32::Graphics::Direct3D12::D3D12_MESSAGE_ID_CREATEGRAPHICSPIPELINESTATE_SHADER_LINKAGE_SEMANTICNAME_NOT_FOUND.0;
     assert_eq!(errors.len(), 1, "{test_name} child errors: {errors:?}");
     assert!(
         errors[0].contains(&format!("D3D12_MESSAGE_ID({id})")),
@@ -52,7 +55,7 @@ pub(super) fn check(test_name: &str, rejected_pipeline: impl FnOnce()) {
         errors[0]
     );
     println!(
-        "native linkage PSO refusal verified by expected diagnostic {id}: {}",
+        "native pipeline linkage refusal verified by expected diagnostic {id}: {}",
         errors[0].split_once("]: ").unwrap().1
     );
 }

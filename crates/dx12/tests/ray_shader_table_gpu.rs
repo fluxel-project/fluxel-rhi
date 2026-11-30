@@ -9,6 +9,8 @@ use std::sync::Arc;
 mod dispatch_validation;
 #[path = "ray_shader_table_gpu/local.rs"]
 mod local;
+#[path = "ray_shader_table_gpu/pipeline_admission.rs"]
+mod pipeline_admission;
 #[path = "dxr_tlas_array_gpu/scene.rs"]
 mod scene;
 #[path = "support/mod.rs"]

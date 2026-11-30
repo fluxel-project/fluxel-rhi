@@ -327,7 +327,8 @@ override red: f32 = 1.0;
 
 #[test]
 fn raster_creation_checks_native_shader_linkage() {
-    linkage::check("raster_creation_checks_native_shader_linkage", || {
+    let id = windows::Win32::Graphics::Direct3D12::D3D12_MESSAGE_ID_CREATEGRAPHICSPIPELINESTATE_SHADER_LINKAGE_SEMANTICNAME_NOT_FOUND.0;
+    linkage::check("raster_creation_checks_native_shader_linkage", id, || {
         let device = device();
         let mut mismatched = descriptor(&device);
         // This vertex stage outputs COLOR0. The existing fragment stage

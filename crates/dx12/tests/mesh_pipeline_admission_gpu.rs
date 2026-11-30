@@ -273,7 +273,8 @@ fn mesh_queries_and_creation_agree_on_provenance_and_stage_admission() {
 
 #[test]
 fn mesh_creation_checks_native_shader_linkage() {
-    linkage::check("mesh_creation_checks_native_shader_linkage", || {
+    let id = windows::Win32::Graphics::Direct3D12::D3D12_MESSAGE_ID_CREATEGRAPHICSPIPELINESTATE_SHADER_LINKAGE_SEMANTICNAME_NOT_FOUND.0;
+    linkage::check("mesh_creation_checks_native_shader_linkage", id, || {
         let device = device();
         let Some(domain) = device.mesh() else {
             eprintln!("SKIP: mesh shader tier unavailable");

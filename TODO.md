@@ -170,12 +170,14 @@ and nested traces read back their expected HLSL and DXIL results. The native
 retention fixture verifies that rejecting an optional section leaves the
 encoder's existing buffer owners intact.
 
-**Ray pipeline support:** Compare the descriptor query with DXR state-object
-creation for declared exports and general, triangle, and procedural hit groups.
-Cover foreign inputs, an acceleration-only device, wrong-stage group imports,
-non-DXIL stages, local constants above the root budget, unsupported cache,
-recursion and attribute limits, and native register overlap. Creation still
-verifies DXIL export and root signature linkage.
+**Verified ray pipeline support:** The DX12 query and state-object creation
+agree on general, triangle and procedural groups, foreign inputs, wrong-stage
+imports, unsupported shader stages and caches, recursion and attribute limits,
+local-record size, and overlapping native registers. Procedural AABB hit and
+miss dispatches read back distinct results. Core mock profiles with acceleration
+support and no ray pipeline reject both query and creation before SPI. The
+creation path rejects a declared HLSL entry absent from the compiled DXIL
+library and a DXIL raygen UAV missing from the native root signature.
 
 **Verified pipeline admission after device removal:** `device_removal_gpu`
 accepts raster, compute, mesh and ray descriptors on the healthy Radeon 780M.
