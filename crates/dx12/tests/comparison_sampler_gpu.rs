@@ -9,13 +9,26 @@ use std::sync::Arc;
 mod support;
 use support::block;
 
+#[path = "comparison_sampler_gpu/partial_array.rs"]
+mod partial_array;
+
 fn sampler(compare: Option<CompareFunction>, filter: FilterMode, anisotropy: u16) -> SamplerDesc {
+    sampler_filters(compare, filter, filter, filter, anisotropy)
+}
+
+fn sampler_filters(
+    compare: Option<CompareFunction>,
+    min_filter: FilterMode,
+    mag_filter: FilterMode,
+    mip_filter: FilterMode,
+    anisotropy: u16,
+) -> SamplerDesc {
     SamplerDesc {
         label: None,
         address: [AddressMode::ClampToEdge; 3],
-        mag_filter: filter,
-        min_filter: filter,
-        mip_filter: filter,
+        mag_filter,
+        min_filter,
+        mip_filter,
         lod: 0.0..1.0,
         anisotropy,
         compare,
@@ -127,6 +140,13 @@ fn layout(comparison: bool) -> BindGroupLayoutDesc {
             },
         ],
     }
+}
+
+fn comparison_array_layout() -> BindGroupLayoutDesc {
+    let mut desc = layout(true);
+    desc.entries[1].count = BindingCount::Fixed(2);
+    desc.entries[1].partially_bound = true;
+    desc
 }
 
 #[test]
@@ -460,6 +480,33 @@ fn sampler_modes_filters_and_descriptor_arrays_match_the_declared_layout() {
     let linear = device
         .create_sampler(&sampler(None, FilterMode::Linear, 1))
         .unwrap();
+    let min_linear = device
+        .create_sampler(&sampler_filters(
+            None,
+            FilterMode::Linear,
+            FilterMode::Nearest,
+            FilterMode::Nearest,
+            1,
+        ))
+        .unwrap();
+    let mag_linear = device
+        .create_sampler(&sampler_filters(
+            None,
+            FilterMode::Nearest,
+            FilterMode::Linear,
+            FilterMode::Nearest,
+            1,
+        ))
+        .unwrap();
+    let mip_linear = device
+        .create_sampler(&sampler_filters(
+            None,
+            FilterMode::Nearest,
+            FilterMode::Nearest,
+            FilterMode::Linear,
+            1,
+        ))
+        .unwrap();
     let anisotropic = device
         .create_sampler(&sampler(None, FilterMode::Linear, 4))
         .unwrap();
@@ -486,6 +533,9 @@ fn sampler_modes_filters_and_descriptor_arrays_match_the_declared_layout() {
 
     assert!(sampler_group(&device, &nonfiltering, &point).is_ok());
     assert!(sampler_group(&device, &nonfiltering, &linear).is_err());
+    assert!(sampler_group(&device, &nonfiltering, &min_linear).is_err());
+    assert!(sampler_group(&device, &nonfiltering, &mag_linear).is_err());
+    assert!(sampler_group(&device, &nonfiltering, &mip_linear).is_err());
     assert!(sampler_group(&device, &nonfiltering, &anisotropic).is_err());
     assert!(sampler_group(&device, &nonfiltering, &comparison_point).is_err());
     assert!(sampler_group(&device, &filtering, &point).is_ok());
