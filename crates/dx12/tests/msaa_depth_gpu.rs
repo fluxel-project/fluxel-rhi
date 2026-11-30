@@ -8,29 +8,48 @@ mod support;
 use support::block;
 #[test]
 fn multisample_depth_readback() {
-    let format = TextureFormat::Depth32Float;
-    let expected = [0.25, 0.0, 0.0, 1.0];
-    let index = 0u64;
     let d = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    for (index, format, epsilon) in [
+        (0, TextureFormat::Depth32Float, 0.0),
+        (1, TextureFormat::Depth16Unorm, 1.0 / 65_535.0),
+        (2, TextureFormat::Depth24PlusStencil8, 1.0 / 16_777_215.0),
+        (3, TextureFormat::Depth32FloatStencil8, 0.0),
+    ] {
+        check(&d, format, index, epsilon);
+    }
+}
+
+fn check(d: &Device<fluxel_rhi_dx12::Dx12>, format: TextureFormat, index: u64, epsilon: f32) {
+    let expected = [0.25, 0.0, 0.0, 1.0];
     let lane = d
         .lanes()
         .iter()
         .find(|v| v.class == LaneClass::Graphics)
         .unwrap()
         .id;
-    let tex = d
-        .create_texture(&TextureDesc {
-            label: None,
-            dimension: TextureDimension::D2,
-            extent: [8, 8, 1],
-            array_layers: 1,
-            format,
-            mip_levels: 1,
-            samples: 4,
-            usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING,
-            view_formats: vec![],
-        })
-        .unwrap();
+    let desc = TextureDesc {
+        label: None,
+        dimension: TextureDimension::D2,
+        extent: [8, 8, 1],
+        array_layers: 1,
+        format,
+        mip_levels: 1,
+        samples: 4,
+        usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::TEXTURE_BINDING,
+        view_formats: vec![],
+    };
+    let support = match d.texture_support(&desc) {
+        Support::Supported(support) => support,
+        Support::Unsupported(reason) => {
+            eprintln!("SKIP {format:?}: 4x depth sampling allocation unavailable: {reason}");
+            return;
+        }
+    };
+    if !support.sample_counts.contains(&4) {
+        eprintln!("SKIP {format:?}: native depth format lacks 4x allocation");
+        return;
+    }
+    let tex = d.create_texture(&desc).unwrap();
     let mut e = d.encoder(lane).unwrap();
     e.clear_texture(&tex, 0..1, 0..1, TextureClearValue::Depth(0.25))
         .unwrap();
@@ -244,12 +263,15 @@ fn multisample_depth_readback() {
     };
     block(d.wait_completion(&point)).unwrap();
     let sample = unsafe { block(d.read_after(sample_ticket, &point)).unwrap().bytes };
-    assert_eq!(
-        sample
-            .chunks_exact(4)
-            .map(|v| f32::from_ne_bytes(v.try_into().unwrap()))
-            .collect::<Vec<_>>(),
-        expected,
-        "{format:?}"
-    );
+    let actual = sample
+        .chunks_exact(4)
+        .map(|v| f32::from_ne_bytes(v.try_into().unwrap()))
+        .collect::<Vec<_>>();
+    println!("{format:?} 4x depth sample={actual:?} epsilon={epsilon}");
+    for (actual, expected) in actual.into_iter().zip(expected) {
+        assert!(
+            (actual - expected).abs() <= epsilon,
+            "{format:?}: expected {expected}, got {actual}"
+        );
+    }
 }

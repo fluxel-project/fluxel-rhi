@@ -2,6 +2,41 @@
 use super::*;
 
 #[test]
+fn combined_depth_plane_formats_do_not_use_scalar_color_formats() {
+    use api::{TextureAspects as A, TextureFormat as F};
+
+    for (format, allocation, depth, stencil) in [
+        (
+            F::Depth24PlusStencil8,
+            DXGI_FORMAT_R24G8_TYPELESS,
+            DXGI_FORMAT_R24_UNORM_X8_TYPELESS,
+            DXGI_FORMAT_X24_TYPELESS_G8_UINT,
+        ),
+        (
+            F::Depth32FloatStencil8,
+            DXGI_FORMAT_R32G8X24_TYPELESS,
+            DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS,
+            DXGI_FORMAT_X32_TYPELESS_G8X24_UINT,
+        ),
+    ] {
+        let desc = api::TextureDesc {
+            label: None,
+            dimension: api::TextureDimension::D2,
+            extent: [4, 4, 1],
+            array_layers: 1,
+            format,
+            mip_levels: 1,
+            samples: 1,
+            usage: api::TextureUsage::TEXTURE_BINDING | api::TextureUsage::RENDER_ATTACHMENT,
+            view_formats: vec![],
+        };
+        assert_eq!(allocation_format(&desc), Ok(allocation));
+        assert_eq!(sampled_srv_format(format, A::DEPTH), depth);
+        assert_eq!(sampled_srv_format(format, A::STENCIL), stencil);
+    }
+}
+
+#[test]
 fn typed_uav_load_and_store_require_their_own_format_bits() {
     use api::StorageAccess::{Atomic, Read, ReadWrite, Write};
 

@@ -300,12 +300,19 @@ count, extent, BC block alignment, same-resource overlap and partial depth or
 MSAA copies. Existing BC edge, array mip, volume slice, depth/stencil plane,
 and MSAA full-copy readbacks check support before recording the same regions.
 
+**Depth and stencil SRV evidence:** `depth_srv_admission_gpu` compares native
+typeless-dimension, typed-plane and DSV support with allocation, view and
+bind-group admission for D16, D24S8, D32 and D32S8 on the Radeon 780M. The
+matrix covers single-sample D1/D2, 4× D2 and layered D2, and cube and cube-array
+views. Combined depth/stencil views are usable as attachments and cannot be
+bound as sampled textures. The format mapping unit test checks that combined
+formats select their typed depth and stencil planes. All four formats pass
+4× depth readback, both stencil planes pass single-sample readback, and six
+distinct D32 cube face markers pass native sampling readback. To exercise
+native support-bit refusals, rerun on an adapter missing a queried dimension,
+typed load, DSV or sample-quality capability.
+
 **Remaining acceptance.**
-Compare allocation, sampled view creation and bind-group admission for the
-native depth and stencil SRV formats. Include single-sample and multisample
-D16, D24S8, D32 and D32S8, cube depth views, and a combined attachment view.
-Check the typeless allocation's dimension support and confirm that a
-depth/stencil plane does not depend on an unrelated scalar color format.
 For BC1, BC2, BC3 and BC7, create each linear/sRGB pair in both directions
 with the alternate declared. Sample the same compressed blocks through
 both views and verify the expected transfer-function difference. Check
