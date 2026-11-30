@@ -75,6 +75,8 @@ fn native_barycentrics_follow_affine_and_perspective_weights() {
     );
     let mut undeclared = dxil.clone();
     undeclared.required_features.clear();
+    let mut undeclared_hlsl = hlsl.clone();
+    undeclared_hlsl.required_features.clear();
     for desc in [
         shader_desc(
             ShaderFormat::Hlsl(60),
@@ -100,12 +102,15 @@ fn native_barycentrics_follow_affine_and_perspective_weights() {
     ] {
         assert_refused(&d, desc);
     }
-    if !d.capabilities().shader_barycentrics {
-        assert_refused(&d, hlsl);
-        assert_refused(&d, dxil);
-        assert_refused(&d, undeclared);
-        eprintln!("SKIP: adapter lacks DX12 fragment barycentrics");
-        return;
+    let supported = d.capabilities().shader_barycentrics;
+    if !supported {
+        assert_refused(&d, hlsl.clone());
+        assert_refused(&d, dxil.clone());
+        assert_refused(&d, undeclared.clone());
+        if matches!(d.shader_route(&undeclared_hlsl), ShaderRoute::Unsupported) {
+            eprintln!("SKIP: adapter lacks DX12 fragment barycentrics and HLSL 6.1");
+            return;
+        }
     }
     let vs = stage(
         &d,
@@ -117,13 +122,6 @@ fn native_barycentrics_follow_affine_and_perspective_weights() {
             false,
         ),
     );
-    assert!(matches!(d.shader_route(&hlsl), ShaderRoute::Direct(_)));
-    assert!(matches!(d.shader_route(&dxil), ShaderRoute::Direct(_)));
-    assert!(matches!(
-        d.shader_route(&undeclared),
-        ShaderRoute::Direct(_)
-    ));
-    let native_ps = stage(&d, dxil);
     let layout = d
         .create_pipeline_layout(&PipelineLayoutDesc {
             label: None,
@@ -153,24 +151,40 @@ fn native_barycentrics_follow_affine_and_perspective_weights() {
         mask: u64::from(u32::MAX),
         alpha_to_coverage_enabled: false,
     };
+    let raster_desc = |ps| RasterPipelineDesc {
+        label: None,
+        layout: layout.clone(),
+        vertex: vs.clone(),
+        fragment: Some(ps),
+        vertex_buffers: vec![],
+        color_targets: targets.clone(),
+        primitive,
+        depth_stencil: None,
+        multisample,
+        multiview: None,
+        cache: None,
+    };
+    if !supported {
+        let compiled = block(d.raster_pipeline(raster_desc(stage(&d, undeclared_hlsl))));
+        assert!(matches!(
+            compiled,
+            Err(Error::Unsupported("DX12 native fragment barycentrics"))
+        ));
+        eprintln!("SKIP: adapter lacks DX12 fragment barycentrics");
+        return;
+    }
+    assert!(matches!(d.shader_route(&hlsl), ShaderRoute::Direct(_)));
+    assert!(matches!(d.shader_route(&dxil), ShaderRoute::Direct(_)));
+    assert!(matches!(
+        d.shader_route(&undeclared),
+        ShaderRoute::Direct(_)
+    ));
+    let native_ps = stage(&d, dxil);
     for (ordinal, label, ps) in [
         (0xba21, "HLSL raster", stage(&d, hlsl)),
         (0xba22, "DXIL raster", native_ps.clone()),
     ] {
-        let pipeline = block(d.raster_pipeline(RasterPipelineDesc {
-            label: None,
-            layout: layout.clone(),
-            vertex: vs.clone(),
-            fragment: Some(ps),
-            vertex_buffers: vec![],
-            color_targets: targets.clone(),
-            primitive,
-            depth_stencil: None,
-            multisample,
-            multiview: None,
-            cache: None,
-        }))
-        .unwrap();
+        let pipeline = block(d.raster_pipeline(raster_desc(ps))).unwrap();
         let data = capture(&d, ordinal, |pass| {
             pass.set_pipeline(&pipeline).unwrap();
             pass.draw(0..3, 0..1).unwrap();

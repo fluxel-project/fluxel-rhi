@@ -112,7 +112,10 @@ pub(in crate::backend) fn validate_barycentric_dxil(
         // Ordinary native artifacts keep their existing validation path.
         return Ok(());
     };
-    if flags.len() < 8 || word(flags, 0)? & DXIL_REQUIRES_BARYCENTRICS == 0 {
+    if flags.len() < 8 {
+        return Err(malformed());
+    }
+    if word(flags, 0)? & DXIL_REQUIRES_BARYCENTRICS == 0 {
         return Ok(());
     }
     if !supported {

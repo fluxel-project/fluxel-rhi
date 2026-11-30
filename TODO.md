@@ -924,8 +924,8 @@ weights against an analytic reference at three pixels with unequal clip W.
 It covers HLSL and DXIL raster pipelines and a DXIL mesh pipeline. Shader
 route and creation tests reject HLSL below 6.1, non-fragment declarations,
 and WGSL. The adapter probe compares the reported capability with OPTIONS3
-and Shader Model 6.1. Tests also verify that the DXIL SFI0 requirement
-cannot bypass device capability or profile checks when undeclared.
+and Shader Model 6.1. Artifact tests cover an undeclared DXIL requirement,
+truncated feature data, and a feature flag on a non-pixel program.
 
 **Remaining device evidence:** Run the HLSL and DXIL rejection case on an
 adapter without barycentrics. Reopen WGSL after a standardized builtin
