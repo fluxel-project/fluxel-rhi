@@ -4,15 +4,15 @@ use super::*;
 
 const HIT: [u8; 4] = [255, 0, 0, 255];
 const MISS: [u8; 4] = [0, 255, 0, 255];
-const AT_ORIGIN: [[u8; 4]; 6] = [HIT, MISS, MISS, MISS, MISS, HIT];
+pub(super) const AT_ORIGIN: [[u8; 4]; 6] = [HIT, MISS, MISS, MISS, MISS, HIT];
 const AT_MIDDLE: [[u8; 4]; 6] = [MISS, HIT, MISS, MISS, MISS, MISS];
 const AT_END: [[u8; 4]; 6] = [MISS, MISS, HIT, MISS, MISS, MISS];
 
-const BUILD_READ: AccessScope = AccessScope {
+pub(super) const BUILD_READ: AccessScope = AccessScope {
     stages: StageMask::ACCELERATION,
     accesses: AccessMask::ACCEL_READ,
 };
-const BUILD_WRITE: AccessScope = AccessScope {
+pub(super) const BUILD_WRITE: AccessScope = AccessScope {
     stages: StageMask::ACCELERATION,
     accesses: AccessMask::ACCEL_WRITE,
 };
@@ -20,7 +20,7 @@ const UPDATE: AccessScope = AccessScope {
     stages: StageMask::ACCELERATION,
     accesses: AccessMask(AccessMask::ACCEL_READ.0 | AccessMask::ACCEL_WRITE.0),
 };
-const TRACE: AccessScope = AccessScope {
+pub(super) const TRACE: AccessScope = AccessScope {
     stages: StageMask::COMPUTE,
     accesses: AccessMask::ACCEL_READ,
 };
@@ -265,7 +265,7 @@ fn translate(x: f32) -> [[f32; 4]; 3] {
     ]
 }
 
-fn instance(blas: &AccelerationStructure<Dx12>, x: f32) -> AccelerationDesc<Dx12> {
+pub(super) fn instance(blas: &AccelerationStructure<Dx12>, x: f32) -> AccelerationDesc<Dx12> {
     AccelerationDesc {
         input: AccelerationInput::Tlas(vec![AccelerationInstance {
             blas: blas.clone(),
@@ -304,7 +304,7 @@ fn update_blas(
     barrier(encoder, target, UPDATE, BUILD_READ);
 }
 
-fn scratch(
+pub(super) fn scratch(
     device: &Device<Dx12>,
     ray: &RayDomain<'_, Dx12>,
     encoder: &mut CommandEncoder<Dx12>,
@@ -316,7 +316,7 @@ fn scratch(
     storage
 }
 
-fn barrier(
+pub(super) fn barrier(
     encoder: &mut CommandEncoder<Dx12>,
     target: &AccelerationStructure<Dx12>,
     before: AccessScope,

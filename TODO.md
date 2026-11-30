@@ -945,12 +945,22 @@ rejected replacement keeps the old BLAS and accepted replacement retains it
 through completion. Indexed refit and GPU-generated instances are tracked
 under R18 and R19.
 
-**Remaining geometry and size verification:**
-Verify triangle vertex layout queries and traversal for the added DXR SNORM,
-UNORM and tightly packed three-component formats. Verify Tier 1.0 rejects the
-formats that require Tier 1.1.
-Verify packed RGB10A2 UNORM positions use their required four-byte stride
-under DXR Tier 1.1.
+### DX12 DXR triangle vertex layouts
+
+**Verified:** `dxr_triangle_vertex_layouts_match_traversal` checks query
+metadata and inline ray hits for all 18 admitted descriptor shapes. It
+exercises tight three-component inputs, interleaved four-component inputs,
+and rejected eight-byte strides for packed RGB10A2. A backend unit test
+checks the native formats, alignments, and the Tier 1.0 versus Tier 1.1
+admission matrix.
+
+**Remaining device evidence:** On a native Tier 1.0 adapter, verify that
+restricted formats fail public layout and prebuild queries before native
+build calls.
+
+### DX12 acceleration size outputs and compaction
+
+**Acceptance:**
 Verify the native build-size output for BLAS and TLAS after a covering
 completion point. Compare it with the prebuild allocation bound and reject
 invalid offsets, capacity, or conflicting buffer roles.
