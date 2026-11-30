@@ -63,6 +63,25 @@ fn hold_native_queues(device: &Device<crate::backend::Dx12>, compute: bool) -> G
     GateRelease::new(fence)
 }
 
+fn hold_native_queue(device: &Device<crate::backend::Dx12>, compute: bool) -> GateRelease {
+    // SAFETY: this fixture exclusively controls the private fence and only
+    // queues a wait; the device retains both native queues for the test.
+    let native = unsafe { device.native_ref() };
+    let fence = unsafe {
+        native
+            .0
+            .native
+            .CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_NONE)
+    }
+    .expect("create isolated retirement test fence");
+    if compute {
+        unsafe { native.0.multi_queue.queue.Wait(&fence, 1) }.expect("hold compute queue");
+    } else {
+        unsafe { native.0.queue.Wait(&fence, 1) }.expect("hold direct queue");
+    }
+    GateRelease::new(fence)
+}
+
 #[test]
 fn none_submission_retires_direct_and_compute_after_external_device_drop() {
     let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
@@ -270,6 +289,126 @@ fn submitted_default_pool_lease_waits_for_direct_fence_retirement() {
         unsafe { native.resource.GetGPUVirtualAddress() }
     };
     assert_eq!(reused_gpu_address, first_gpu_address);
+}
+
+#[test]
+fn direct_registration_failure_does_not_block_compute_retirement() {
+    let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    let mut direct_gate = hold_native_queue(&device, false);
+    let mut compute_gate = hold_native_queue(&device, true);
+    let direct = device
+        .lanes()
+        .iter()
+        .find(|lane| lane.class == LaneClass::Graphics)
+        .unwrap()
+        .id;
+    let compute = device
+        .lanes()
+        .iter()
+        .find(|lane| lane.class == LaneClass::Compute)
+        .unwrap()
+        .id;
+    let direct_buffer = device
+        .create_buffer(&BufferDesc {
+            label: None,
+            size: 4,
+            usage: BufferUsage::COPY_DST,
+            memory: MemoryClass::Device,
+        })
+        .unwrap();
+    let compute_buffer = device
+        .create_buffer(&BufferDesc {
+            label: None,
+            size: 4,
+            usage: BufferUsage::COPY_DST,
+            memory: MemoryClass::Device,
+        })
+        .unwrap();
+    let direct_weak = Arc::downgrade(&unsafe { direct_buffer.native_ref() }.mapped);
+    let compute_weak = Arc::downgrade(&unsafe { compute_buffer.native_ref() }.mapped);
+    let mut direct_encoder = device.encoder(direct).unwrap();
+    direct_encoder
+        .write_buffer(&direct_buffer, 0, &[1, 2, 3, 4])
+        .unwrap();
+    let mut compute_encoder = device.encoder(compute).unwrap();
+    compute_encoder
+        .write_buffer(&compute_buffer, 0, &[5, 6, 7, 8])
+        .unwrap();
+    let plan = unsafe {
+        SubmissionPlan::from_compiled(
+            PlanId {
+                device: device.id(),
+                ordinal: 99_945,
+            },
+            Arc::from([
+                StepDesc {
+                    lane: direct,
+                    kind: StepKind::Commands,
+                    waits: vec![],
+                },
+                StepDesc {
+                    lane: compute,
+                    kind: StepKind::Commands,
+                    waits: vec![],
+                },
+            ]),
+        )
+    };
+    // The hook is consumed by direct-lane registration first. The submit path
+    // must still register the independently signaled compute fence.
+    super::inject_failure(super::FailureStage::Event);
+    let outcome = unsafe {
+        device.queue().submit(SubmitPacket {
+            plan: plan.clone(),
+            steps: vec![
+                BoundStep {
+                    step: plan.step(0),
+                    payload: StepPayload::Commands(vec![direct_encoder.finish().unwrap()]),
+                },
+                BoundStep {
+                    step: plan.step(1),
+                    payload: StepPayload::Commands(vec![compute_encoder.finish().unwrap()]),
+                },
+            ],
+            completion: CompletionRequest::None,
+        })
+    };
+    assert!(matches!(outcome, SubmitOutcome::Indeterminate { .. }));
+    drop(outcome);
+    drop(direct_buffer);
+    drop(compute_buffer);
+
+    let native = unsafe { device.native_ref() };
+    assert_eq!(native.0.in_flight.lock().unwrap().len(), 1);
+    assert_eq!(native.0.multi_queue.in_flight.lock().unwrap().len(), 1);
+    assert_eq!(native.0.abandoned_fence_events.lock().unwrap().len(), 1);
+    assert!(direct_weak.upgrade().is_some());
+    assert!(compute_weak.upgrade().is_some());
+
+    // Only compute is released. Its registered callback invokes `retire`,
+    // proving it drains its own owner without accepting the failed direct
+    // registration as a substitute completion fact.
+    compute_gate.release();
+    drop(compute_gate);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while compute_weak.upgrade().is_some() {
+        assert!(
+            Instant::now() < deadline,
+            "compute fence registration did not retire independently"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(direct_weak.upgrade().is_some());
+    assert_eq!(native.0.in_flight.lock().unwrap().len(), 1);
+    assert!(native.0.multi_queue.in_flight.lock().unwrap().is_empty());
+    assert_eq!(native.0.abandoned_fence_events.lock().unwrap().len(), 1);
+
+    direct_gate.release();
+    drop(direct_gate);
+    block(device.wait_idle()).unwrap();
+    assert!(native.0.in_flight.lock().unwrap().is_empty());
+    assert!(native.0.abandoned_fence_events.lock().unwrap().is_empty());
+    assert!(direct_weak.upgrade().is_none());
 }
 
 #[test]
