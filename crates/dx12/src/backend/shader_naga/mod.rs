@@ -836,7 +836,12 @@ fn compile_inner(
                 &module.entry_points[index],
                 &[naga::BuiltIn::VertexIndex, naga::BuiltIn::InstanceIndex],
             );
-        options.wgsl_native_vertex_offsets = vertex_indices && target.shader_model >= 68;
+        let native_vertex_offsets = target.shader_model >= 68;
+        // Exercise the older-device root-constant lowering on recent hardware.
+        #[cfg(feature = "hardware-tests")]
+        let native_vertex_offsets = native_vertex_offsets
+            && std::env::var_os("FLUXEL_DX12_TEST_VERTEX_OFFSET_ROOT").is_none();
+        options.wgsl_native_vertex_offsets = vertex_indices && native_vertex_offsets;
         options.shader_model = if options.wgsl_native_vertex_offsets {
             naga::back::hlsl::ShaderModel::V6_8
         } else {

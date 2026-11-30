@@ -3,6 +3,8 @@
 use fluxel_rhi_core::api::*;
 use fluxel_rhi_dx12::Dx12Instance;
 use std::sync::Arc;
+#[path = "multi_count_gpu/admission.rs"]
+mod admission;
 #[path = "support/mod.rs"]
 mod support;
 use support::block;
@@ -214,57 +216,22 @@ fn gpu_counts(aliased: bool, indexed: bool, ordinary: bool) {
             memory: MemoryClass::Readback,
         })
         .unwrap();
-    // Exercise both Core alignment and native bounds rejection on fresh
-    // encoders because a backend recording error poisons its pass.
-    for (args_offset, count_offset) in [(2, 64), (64, 64), (0, 80)] {
-        let mut invalid = d.encoder(lane).unwrap();
-        let color = [Some(ColorAttachment {
-            view: AttachmentView::Texture(&views[0]),
-            resolve_target: None,
-            load: LoadOp::Load,
-            store: StoreOp::Store,
-        })];
-        let mut pass = invalid
-            .begin_raster(&RasterPassDesc {
-                label: None,
-                colors: &color,
-                depth_stencil: None,
-                render_area: Rect {
-                    x: 0,
-                    y: 0,
-                    width: 16,
-                    height: 16,
-                },
-                multiview_mask: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                secondary_inheritance: None,
-            })
-            .unwrap();
-        pass.set_pipeline(&rp).unwrap();
-        assert!(matches!(
-            d.raster_extras().unwrap().multi_draw_count(
-                &mut pass,
-                &args,
-                args_offset,
-                &counts,
-                count_offset,
-                2,
-                if indexed { 20 } else { 16 },
-                indexed
-            ),
-            Err(Error::InvalidRange)
-        ));
+    if aliased && !ordinary {
+        admission::assert_rejections(&d, lane, &rp, &views[0], indexed);
     }
     let mut e = d.encoder(lane).unwrap();
     let mut records = vec![0u8; 80];
+    // Leave the compute shader's store at byte zero outside counted arguments.
+    let args_offset = if ordinary { 0 } else { 12 };
+    let stride = if indexed { 20 } else { 16 };
     let words: Vec<u32> = if indexed {
         vec![3, 1, 0, 0, 0, 6, 1, 3, 0, 0]
     } else {
         vec![3, 1, 0, 0, 6, 1, 0, 0]
     };
     for (i, v) in words.into_iter().enumerate() {
-        records[i * 4..i * 4 + 4].copy_from_slice(&v.to_ne_bytes());
+        let offset = args_offset as usize + i * 4;
+        records[offset..offset + 4].copy_from_slice(&v.to_ne_bytes());
     }
     if ordinary {
         // The compute shader supplies the first vertex/index count. Without
@@ -441,15 +408,60 @@ fn gpu_counts(aliased: bool, indexed: bool, ordinary: bool) {
                     .unwrap();
             }
         } else {
+            let count_offset = 64 + i as u64 * 4;
+            let direct = IndirectCountRoute {
+                native_count: true,
+                preprocess: IndirectCountPreprocess::None,
+                splits_raster_pass: false,
+                uses_temporary_resources: false,
+                recording: IndirectCountRecording::Fixed,
+            };
+            assert_eq!(
+                d.multi_draw_count_support(
+                    &rp,
+                    (&args, args_offset),
+                    (&counts, count_offset),
+                    2,
+                    stride,
+                    indexed,
+                ),
+                Ok(Some(direct)),
+            );
+            assert_eq!(
+                d.multi_draw_count_plan(&rp, 2, stride, indexed),
+                Ok(Some(IndirectCountPlan {
+                    route: direct,
+                    native_batches: 1
+                })),
+            );
+            if i == 0 {
+                // The GPU has put nine in this count slot. With a zero maximum
+                // the clear layer must stay black anyway, then accept another draw.
+                assert_eq!(
+                    d.multi_draw_count_support(
+                        &rp,
+                        (&args, args_offset),
+                        (&counts, 76),
+                        0,
+                        0,
+                        indexed
+                    ),
+                    Ok(None),
+                );
+                assert_eq!(d.multi_draw_count_plan(&rp, 0, 0, indexed), Ok(None));
+                extras
+                    .multi_draw_count(&mut p, &args, args_offset, &counts, 76, 0, 0, indexed)
+                    .unwrap();
+            }
             extras
                 .multi_draw_count(
                     &mut p,
                     &args,
-                    0,
+                    args_offset,
                     &counts,
-                    64 + i as u64 * 4,
+                    count_offset,
                     2,
-                    if indexed { 20 } else { 16 },
+                    stride,
                     indexed,
                 )
                 .unwrap();
@@ -576,6 +588,11 @@ fn gpu_counts(aliased: bool, indexed: bool, ordinary: bool) {
             } else {
                 &[0, 255, 0, 255]
             }
+        );
+    }
+    if !ordinary {
+        println!(
+            "direct counted draws: indexed={indexed}, shared storage={aliased}, zero maximum left the clear target intact"
         );
     }
 }

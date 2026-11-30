@@ -172,6 +172,19 @@ pub(crate) struct Packed {
     pub(crate) count_offset: Option<u64>,
 }
 
+fn transition_input(
+    list: &ID3D12GraphicsCommandList,
+    buffer: &Dx12Buffer,
+    before: D3D12_RESOURCE_STATES,
+    after: D3D12_RESOURCE_STATES,
+) {
+    // Upload buffers stay in GENERIC_READ, which already includes indirect,
+    // copy-source, and non-pixel shader reads for these lowering routes.
+    if buffer.memory != api::MemoryClass::Upload {
+        barrier(list, &buffer.resource, before, after);
+    }
+}
+
 /// A measured one/three-record guard avoids fixed compute/descriptor cost.
 /// Larger batches always use GPU packing, bounding this copy path to six
 /// native copies rather than recording copies for a large draw count.
@@ -194,9 +207,9 @@ pub(crate) fn copy_small(
             memory: api::MemoryClass::Device,
         },
     )?;
-    barrier(
+    transition_input(
         &encoder.list,
-        &args.resource,
+        args,
         D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
         D3D12_RESOURCE_STATE_COPY_SOURCE,
     );
@@ -228,9 +241,9 @@ pub(crate) fn copy_small(
             );
         }
     }
-    barrier(
+    transition_input(
         &encoder.list,
-        &args.resource,
+        args,
         D3D12_RESOURCE_STATE_COPY_SOURCE,
         D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
     );
@@ -377,16 +390,16 @@ pub(crate) fn record(
             count_desc.view_cpu(),
         );
     }
-    barrier(
+    transition_input(
         &encoder.list,
-        &args.resource,
+        args,
         D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
     );
     if count_resource.resource != args.resource {
-        barrier(
+        transition_input(
             &encoder.list,
-            &count_resource.resource,
+            count_resource,
             D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
         );
@@ -428,16 +441,16 @@ pub(crate) fn record(
             .SetComputeRootDescriptorTable(2, count_desc.view_gpu());
         encoder.list.Dispatch(count.div_ceil(64), 1, 1);
     }
-    barrier(
+    transition_input(
         &encoder.list,
-        &args.resource,
+        args,
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
         D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
     );
     if count_resource.resource != args.resource {
-        barrier(
+        transition_input(
             &encoder.list,
-            &count_resource.resource,
+            count_resource,
             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
             D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
         );

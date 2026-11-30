@@ -4,6 +4,8 @@ use fluxel_rhi_core::api::*;
 use fluxel_rhi_dx12::Dx12Instance;
 use std::sync::Arc;
 
+#[path = "wgsl_vertex_index_gpu/counted.rs"]
+mod counted;
 #[path = "support/mod.rs"]
 mod support;
 use support::block as block_on;
@@ -23,90 +25,17 @@ fn native_and_wgsl_draw_index_semantics() {
     run(true, 3, false, true);
 }
 
-#[test]
-fn wgsl_multi_draw_large_count_readback() {
-    run_indirect_batch(10_000);
-}
-
 fn run(indexed: bool, indirect: u8, native: bool, negative: bool) {
     run_inner(indexed, indirect, native, negative, None);
 }
 
-#[derive(Clone, Copy)]
-struct Batch {
-    count: u32,
-    stride: u32,
-    offset: u64,
-    gpu_count: bool,
-    count_offset: u64,
-}
-
-#[test]
-fn wgsl_packing_offset_stride_and_gpu_count_chunk_boundary() {
-    for indexed in [false, true] {
-        for stride in [if indexed { 20 } else { 16 }, 32] {
-            run_inner(
-                indexed,
-                4,
-                false,
-                indexed,
-                Some(Batch {
-                    count: 257,
-                    stride,
-                    offset: 12,
-                    gpu_count: false,
-                    count_offset: 0,
-                }),
-            );
-        }
-    }
-    run_inner(
-        false,
-        4,
-        false,
-        false,
-        Some(Batch {
-            count: 257,
-            stride: 32,
-            offset: 28,
-            gpu_count: true,
-            count_offset: 20,
-        }),
-    );
-    // One record beyond the native dispatch-x limit. The GPU writes count=1;
-    // the last record has a different color, catching an unclamped second chunk.
-    run_inner(
-        false,
-        4,
-        false,
-        false,
-        Some(Batch {
-            count: 65_535 * 64 + 1,
-            stride: 16,
-            offset: 12,
-            gpu_count: true,
-            count_offset: 0,
-        }),
-    );
-}
-
-fn run_indirect_batch(count: u32) {
-    run_inner(
-        false,
-        4,
-        false,
-        false,
-        Some(Batch {
-            count,
-            stride: 16,
-            offset: 0,
-            gpu_count: false,
-            count_offset: 0,
-        }),
-    );
-}
-
-fn run_inner(indexed: bool, indirect: u8, native: bool, negative: bool, batch: Option<Batch>) {
+fn run_inner(
+    indexed: bool,
+    indirect: u8,
+    native: bool,
+    negative: bool,
+    batch: Option<counted::Batch>,
+) {
     let d = block_on(Dx12Instance::new().unwrap().open_default()).unwrap();
     let lane = d
         .lanes()
@@ -258,12 +187,21 @@ fn run_inner(indexed: bool, indirect: u8, native: bool, negative: bool, batch: O
     let args_size = batch.map_or(52, |batch| {
         batch.offset + u64::from(batch.count) * u64::from(batch.stride)
     });
+    let upload_args = batch.is_some_and(|batch| batch.upload);
     let args = d
         .create_buffer(&BufferDesc {
             label: None,
             size: args_size,
-            usage: BufferUsage::INDIRECT | BufferUsage::COPY_DST | BufferUsage::STORAGE,
-            memory: MemoryClass::Device,
+            usage: if upload_args {
+                BufferUsage::INDIRECT | BufferUsage::MAP_WRITE
+            } else {
+                BufferUsage::INDIRECT | BufferUsage::COPY_DST | BufferUsage::STORAGE
+            },
+            memory: if upload_args {
+                MemoryClass::Upload
+            } else {
+                MemoryClass::Device
+            },
         })
         .unwrap();
     let mut e = d.encoder(lane).unwrap();
@@ -290,111 +228,29 @@ fn run_inner(indexed: bool, indirect: u8, native: bool, negative: bool, batch: O
                     .copy_from_slice(&value.to_le_bytes());
             }
         }
+        if batch.counted && !batch.gpu_count {
+            let start = batch.count_offset as usize;
+            records[start..start + 4].copy_from_slice(&1u32.to_le_bytes());
+        }
         records
     } else {
         words.into_iter().flat_map(u32::to_le_bytes).collect()
     };
     if indirect != 3 {
-        e.write_buffer(&args, 0, &data).unwrap();
+        if upload_args {
+            // SAFETY: the newly-created upload allocation is not referenced by
+            // submitted work, and this exclusive lease ends before recording.
+            let mut mapped =
+                unsafe { block_on(d.map_buffer(&args, 0..args_size, MapMode::Write)).unwrap() };
+            mapped.bytes_mut().unwrap().copy_from_slice(&data);
+            mapped.flush(0..args_size).unwrap();
+        } else {
+            e.write_buffer(&args, 0, &data).unwrap();
+        }
     }
     let gpu_producer = indirect == 3 || batch.is_some_and(|batch| batch.gpu_count);
     if gpu_producer {
-        let gl = d
-            .create_bind_group_layout(&BindGroupLayoutDesc {
-                label: None,
-                entries: vec![BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: vec![ShaderStage::Compute],
-                    ty: BindingType::StorageBuffer {
-                        dynamic_offset: false,
-                        min_size: 52,
-                        access: StorageAccess::ReadWrite,
-                    },
-                    count: BindingCount::One,
-                    partially_bound: false,
-                    nonuniform_indexing: false,
-                }],
-            })
-            .unwrap();
-        let group = d
-            .create_bind_group(&BindGroupDesc {
-                label: None,
-                layout: &gl,
-                entries: &[BindGroupEntry {
-                    binding: 0,
-                    resource: BindingResource::StorageBufferView {
-                        buffer: &args,
-                        range: 0..52,
-                        view: StorageBufferView::Raw,
-                    },
-                }],
-            })
-            .unwrap();
-        let layout = d
-            .create_pipeline_layout(&PipelineLayoutDesc {
-                label: None,
-                groups: &[&gl],
-                push_constants: &[],
-            })
-            .unwrap();
-        let code = if let Some(batch) = batch.filter(|batch| batch.gpu_count) {
-            format!("a[{}]=1u;", batch.count_offset / 4)
-        } else if indexed {
-            "a[0]=3u; a[1]=1u; a[2]=0u; a[3]=4294967295u; a[4]=9u; a[6]=3u; a[7]=1u; a[8]=0u; a[9]=4294967295u; a[10]=10u;".to_owned()
-        } else {
-            "a[0]=3u; a[1]=1u; a[2]=5u; a[3]=9u; a[5]=3u; a[6]=1u; a[7]=5u; a[8]=10u;".to_owned()
-        };
-        let count_write = if indirect == 3 { "a[12]=2u;" } else { "" };
-        let source = format!(
-            "@group(0) @binding(0) var<storage, read_write> a: array<u32>; @compute @workgroup_size(1) fn main() {{ {code} {count_write} }}"
-        );
-        let shader = block_on(d.shader(ShaderDesc {
-            label: None,
-            format: ShaderFormat::Wgsl,
-            bytes: Arc::from(source.into_bytes()),
-            entries: vec![ShaderEntryPoint {
-                name: "main".into(),
-                stage: ShaderStage::Compute,
-                workgroup_size: Some([1, 1, 1]),
-            }],
-            required_features: vec![],
-        }))
-        .unwrap();
-        let compute = block_on(d.compute().unwrap().create_pipeline(ComputePipelineDesc {
-            label: None,
-            layout,
-            compute: PipelineStage {
-                module: shader,
-                entry: "main".into(),
-                constants: vec![],
-            },
-            cache: None,
-            required_subgroup_size: None,
-        }))
-        .unwrap();
-        e.transition_resources(&[ResourceTransition::Buffer(BufferBarrier {
-            target: BufferSlice {
-                buffer: &args,
-                range: 0..args_size,
-            },
-            usage: StateTransition {
-                from: BufferUses {
-                    stages: StageMask::EMPTY,
-                    accesses: AccessMask::EMPTY,
-                },
-                to: BufferUses {
-                    stages: StageMask::COMPUTE,
-                    accesses: AccessMask::SHADER_WRITE,
-                },
-            },
-            ownership: None,
-        })])
-        .unwrap();
-        let mut pass = d.compute().unwrap().begin(&mut e).unwrap();
-        pass.set_pipeline(&compute).unwrap();
-        pass.set_bind_group(0, &group, &[]).unwrap();
-        pass.dispatch([1, 1, 1]).unwrap();
-        pass.finish().unwrap();
+        counted::write_gpu_arguments(&d, &mut e, &args, args_size, batch, indexed, indirect);
     }
     e.transition_resources(&[
         ResourceTransition::Buffer(BufferBarrier {
@@ -521,7 +377,19 @@ fn run_inner(indexed: bool, indirect: u8, native: bool, negative: bool, batch: O
     if indirect == 4 {
         let batch = batch.unwrap();
         let record = |pass: &mut RasterPass<'_, _>| {
-            if batch.gpu_count {
+            if batch.counted {
+                counted::assert_contract(
+                    &d,
+                    &pipeline,
+                    &args,
+                    batch.offset,
+                    batch.count_offset,
+                    batch.count,
+                    batch.stride,
+                    indexed,
+                    native,
+                    upload_args,
+                );
                 extras
                     .multi_draw_count(
                         pass,
@@ -553,30 +421,42 @@ fn run_inner(indexed: bool, indirect: u8, native: bool, negative: bool, batch: O
             (false, 0) => pass.draw(5..8, 9..10).unwrap(),
             (true, 0) => pass.draw_indexed(0..3, base, 9..10).unwrap(),
             (_, 1) => extras.draw_indirect(&mut pass, &args, 0, indexed).unwrap(),
-            (_, 2) => extras
-                .multi_draw_count(
-                    &mut pass,
+            (_, 2) => {
+                let stride = if indexed { 20 } else { 16 };
+                counted::assert_contract(
+                    &d,
+                    &pipeline,
                     &args,
                     0,
-                    &args,
                     20,
                     1,
-                    if indexed { 20 } else { 16 },
+                    stride,
                     indexed,
-                )
-                .unwrap(),
-            (_, 3) => extras
-                .multi_draw_count(
-                    &mut pass,
+                    native,
+                    upload_args,
+                );
+                extras
+                    .multi_draw_count(&mut pass, &args, 0, &args, 20, 1, stride, indexed)
+                    .unwrap()
+            }
+            (_, 3) => {
+                let stride = if indexed { 24 } else { 20 };
+                counted::assert_contract(
+                    &d,
+                    &pipeline,
                     &args,
                     0,
-                    &args,
                     48,
                     2,
-                    if indexed { 24 } else { 20 },
+                    stride,
                     indexed,
-                )
-                .unwrap(),
+                    native,
+                    upload_args,
+                );
+                extras
+                    .multi_draw_count(&mut pass, &args, 0, &args, 48, 2, stride, indexed)
+                    .unwrap()
+            }
             _ => unreachable!(),
         }
     }
@@ -648,7 +528,7 @@ fn run_inner(indexed: bool, indirect: u8, native: bool, negative: bool, batch: O
         &bytes[center..center + 4],
         if native {
             &[0, 0, 0, 255]
-        } else if indirect == 3 || batch.is_some_and(|batch| !batch.gpu_count) {
+        } else if indirect == 3 || batch.is_some_and(|batch| !batch.counted) {
             &[5, 10, 0, 255]
         } else {
             &[5, 9, 0, 255]

@@ -191,10 +191,14 @@ bind-group layouts and an empty pipeline layout. Bind-group creation uses
 existing resources with populated descriptor heaps and returns `DeviceLost`.
 DX12 checks device health before reserving or writing descriptor slots.
 
-**Counted indirect draw support:** Compare the query with DX12 recording
-for indexed and non-indexed argument strides and checked offsets, including
-shared argument/count storage and a zero maximum. Verify the reported direct,
-copy and pack routes on their corresponding pipelines and batch sizes.
+**Verified counted indirect draw support:** The DX12 usage, stride, checked
+offset and device-identity refusals match query and bound recording for
+indexed and non-indexed draws. Direct draws read GPU counts from separate
+or shared storage at nonzero offsets. A zero maximum has no plan and leaves
+the cleared target intact even with a nonzero GPU count. On the legacy WGSL
+vertex-offset path, one to three records use a copy batch and larger requests
+pack on the GPU, including a two-batch boundary check with pixel readback.
+Copy and pack keep upload-backed inputs in the fixed native read state.
 
 ### DX12 explicit memory admission
 
