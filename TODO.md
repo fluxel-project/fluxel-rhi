@@ -708,11 +708,17 @@ across calls.
 **Status:** HLSL and DXIL use the Core ShaderI16 device requirement and
 the DX12 native 16-bit probe. WGSL has no matching integer types.
 
-**Acceptance:** Verify signed and unsigned 16-bit arithmetic and packed
-buffer reads and writes, including HLSL reflection with the native type
-option and rejection below Shader Model 6.2. Reopen WGSL only when a
-standardized WGSL extension defines the exact integer types, their memory
-layout, validation, and target availability.
+**Verified:** Radeon 780M matches the public ShaderI16 device feature
+against OPTIONS4 and Shader Model 6.2. HLSL with native types and DXIL
+read back signed arithmetic and shifts, unsigned wraparound, and packed
+structured and raw storage with adjacent halfword sentinels preserved.
+HLSL layout inference compiles with the same native type option as pipeline
+creation. Shader admission rejects WGSL I16 and HLSL/DXIL below SM 6.2.
+An artifact requiring native 16-bit operations is gated by its DXIL feature
+flag even without an explicit declaration.
+
+**Deferred:** Reopen WGSL only when a standardized extension defines the
+exact integer types, their memory layout, validation, and target availability.
 
 ### DX12 native 64-bit integer shaders
 

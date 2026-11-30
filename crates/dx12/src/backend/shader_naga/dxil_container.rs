@@ -112,6 +112,49 @@ pub(in crate::backend) fn validate_typed_int64_atomics(bytes: &[u8]) -> Result<(
     Ok(())
 }
 
+/// Qualify native low-precision DXIL against the opened adapter facts.
+///
+/// A declared native-16-bit route may compile away all low-precision
+/// operations, so its final DXIL is allowed to omit the shader flag. A
+/// precompiled artifact which retains the native flag must still satisfy the
+/// same Shader Model and OPTIONS4 requirements when it omitted the declaration.
+pub(in crate::backend) fn validate_native_16bit_dxil(
+    bytes: &[u8],
+    maximum_model: u16,
+    native_16bit_supported: bool,
+    declared: bool,
+) -> Result<()> {
+    use windows::Win32::Graphics::Direct3D12::D3D_SHADER_REQUIRES_NATIVE_16BIT_OPS;
+
+    let (program, flags) = match parts(bytes, *b"SFI0") {
+        Ok(parts) => parts,
+        // Preserve ordinary DXIL admission when no native feature can be read.
+        Err(_) if !declared => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let flagged = flags.filter(|flags| flags.len() >= 8).is_some_and(|flags| {
+        word(flags, 0).is_ok_and(|flags| flags & D3D_SHADER_REQUIRES_NATIVE_16BIT_OPS != 0)
+    });
+    if !declared && !flagged {
+        return Ok(());
+    }
+    if !native_16bit_supported {
+        return Err(Error::Unsupported("DX12 native 16-bit shader operations"));
+    }
+    let model = shader_model(word(program, 0)?);
+    if model < 62 {
+        return Err(Error::Unsupported(
+            "DX12 native 16-bit DXIL requires shader model 6.2 or newer",
+        ));
+    }
+    if model > maximum_model {
+        return Err(Error::Unsupported(
+            "DX12 native 16-bit DXIL exceeds the device shader model",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn parts(bytes: &[u8], tag: [u8; 4]) -> Result<(&[u8], Option<&[u8]>)> {
     if !bytes.starts_with(b"DXBC") {
         return Err(malformed());

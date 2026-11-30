@@ -851,8 +851,10 @@ Shader Model 6 and `D3D12_OPTIONS1.Int64ShaderOps`. Atomic operations and
 
 Native HLSL and DXIL can declare exact 16-bit integer types with the
 Shader Model 6.2 and OPTIONS4 native 16-bit gate. HLSL requests the
-native DXC type option for `int16_t` and `uint16_t`. WGSL currently
-cannot declare either integer type.
+native DXC type option for `int16_t` and `uint16_t` during reflection
+and pipeline compilation. DXIL carrying a native 16-bit feature flag must
+meet the same gate even when the caller supplies no feature declaration.
+WGSL currently cannot declare either integer type.
 
 The implemented public route includes graphics and compute, multiple render
 targets, indirect drawing and dispatch, queries, secondary recording,

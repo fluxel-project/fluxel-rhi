@@ -495,7 +495,8 @@ impl fluxel_rhi_core::backend::ShaderBackend for Dx12 {
         {
             return api::ShaderRoute::Unsupported;
         }
-        if shader_naga::requires_native_16bit(desc)
+        let native_16bit = shader_naga::requires_native_16bit(desc);
+        if native_16bit
             && (!device.0.native_16bit_shader_ops
                 || desc.entries.is_empty()
                 || matches!(desc.format, api::ShaderFormat::Hlsl(0..=61))
@@ -573,11 +574,24 @@ impl fluxel_rhi_core::backend::ShaderBackend for Dx12 {
             return api::ShaderRoute::Unsupported;
         }
         match desc.format {
-            api::ShaderFormat::Dxil => api::ShaderRoute::Direct(api::ShaderTarget {
-                format: api::ShaderFormat::Dxil,
-                environment: "d3d12".into(),
-                abi_key: "dxil".into(),
-            }),
+            api::ShaderFormat::Dxil => {
+                if matches!(
+                    shader_naga::validate_native_16bit_dxil(
+                        &desc.bytes,
+                        device.0.shader_model,
+                        device.0.native_16bit_shader_ops,
+                        native_16bit,
+                    ),
+                    Err(Error::Unsupported(_))
+                ) {
+                    return api::ShaderRoute::Unsupported;
+                }
+                api::ShaderRoute::Direct(api::ShaderTarget {
+                    format: api::ShaderFormat::Dxil,
+                    environment: "d3d12".into(),
+                    abi_key: "dxil".into(),
+                })
+            }
             api::ShaderFormat::Hlsl(model)
                 if direct_hlsl_entries_supported(device, desc, model)
                     && (60..=69).contains(&model)
@@ -629,6 +643,8 @@ impl fluxel_rhi_core::backend::ShaderBackend for Dx12 {
             .required_features
             .iter()
             .any(|feature| shader_atomics::memory(feature).is_some());
+        let native_16bit = shader_naga::requires_native_16bit(&desc);
+        let native_16bit_supported = device.0.native_16bit_shader_ops;
         let requires_r64uint_atomics = desc.required_features.iter().any(|feature| {
             shader_atomics::memory(feature) == Some(shader_atomics::Memory::R64UintTexture)
         });
@@ -651,6 +667,12 @@ impl fluxel_rhi_core::backend::ShaderBackend for Dx12 {
                 Err(Error::Shader("empty DXIL artifact".into()))
             }
             api::ShaderFormat::Dxil => {
+                shader_naga::validate_native_16bit_dxil(
+                    &desc.bytes,
+                    maximum_shader_model,
+                    native_16bit_supported,
+                    native_16bit,
+                )?;
                 if sampler_feedback {
                     shader_naga::validate_sampler_feedback_model(
                         &desc.bytes,
