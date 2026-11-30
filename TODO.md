@@ -1343,15 +1343,16 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   shapes below independently. A bounded GPU workload can exercise a native
   mechanism. A shared Core operation also needs a meaningful caller contract.
 - **R24a, VERIFYING — variable-rate shading.** Per-draw rate selection
-  uses the current pass's attachment sample count. A Radeon 780M probe reads
-  distinct 2×2 and fine-shading output and verifies pass-end reset. Attachmentless
-  passes have no fixed attachment sample count. Reopen that case once pipeline
-  changes can qualify the active rate against a declared sample count.
-  Tier 2 binds the rate image and combiners after an explicit source layout
-  transition. The GPU probe verifies coarse output inside a small image,
-  fine output outside it, and clean state in the next pass. Add permanent
-  negative cases, native shader primitive-rate coverage, and tests for
-  additional rates and SUM on devices that expose them. Mesh primitive rate
+  uses the current pass's attachment sample count. `shading_rate_gpu` reads
+  distinct coarse and fine output, pass-end reset, and explicit rate-image
+  unbinding. Tier 2 readback on Radeon 780M also covers image Override inside
+  and outside its extent, HLSL vertex-provided primitive rate with and without
+  Override, and SUM of orthogonal rates. It rejects a render attachment as
+  a rate image and an unavailable additional rate before a valid draw.
+  The additional-rate workload requires a device that advertises those rates.
+  Attachmentless passes have no fixed attachment sample count. Reopen that
+  case once pipeline changes can qualify the active rate against a declared
+  sample count. Mesh primitive rate
   requires a separate OPTIONS10 and shader-artifact admission check. Reopen
   that shape with a workload that needs mesh-generated rates. Secondary
   lists do not record their own rate state. Reopen if a caller needs that
