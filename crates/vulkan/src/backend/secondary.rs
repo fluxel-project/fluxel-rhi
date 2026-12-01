@@ -70,8 +70,26 @@ impl Drop for VulkanSecondaryEncoder {
 }
 
 impl fluxel_rhi_core::backend::SecondaryBackend for Vulkan {
+    const SECONDARY_PER_FACE_STENCIL_AVAILABLE: bool = true;
     type NativeSecondaryEncoder = VulkanSecondaryEncoder;
     type NativeSecondaryWork = VulkanSecondaryWork;
+
+    fn secondary_stencil_reference_faces(
+        encoder: &mut VulkanSecondaryEncoder,
+        front: u32,
+        back: u32,
+    ) -> Result<()> {
+        // SAFETY: this secondary encoder owns a recording graphics command buffer.
+        unsafe {
+            super::raster::record_stencil_reference_faces(
+                &encoder.device.device,
+                encoder.command,
+                front,
+                back,
+            )
+        };
+        Ok(())
+    }
 
     fn begin_secondary(
         device: &VulkanDevice,

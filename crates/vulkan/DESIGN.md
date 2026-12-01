@@ -171,6 +171,8 @@ front-face conventions with the shared framebuffer contract. It owns render
 attachment, resolve, multiview, depth/stencil read-only, and pipeline-signature
 checks. This adaptation stays at the backend boundary so examples and renderer
 workloads use one cross-backend coordinate contract.
+Inline raster passes and inherited secondary work use separate native front
+and back stencil-reference commands. Each reference uses its low eight bits.
 
 A 3D color-attachment slice is an attachment-only Vulkan 2D view of one
 specified depth slice in one mip. The selected view format must be declared

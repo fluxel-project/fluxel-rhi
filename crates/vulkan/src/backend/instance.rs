@@ -965,6 +965,7 @@ impl InstanceBackend for Vulkan {
                     // the separately enabled depthBiasClamp feature.
                     dynamic_depth_bias: true,
                     dynamic_depth_bias_clamp: enabled_features.depth_bias_clamp == vk::TRUE,
+                    stencil_reference_per_face: true,
                     rect_attachment_clear: true,
                     native_interop: true,
                     external_memory: external_interop,

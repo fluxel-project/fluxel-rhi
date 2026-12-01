@@ -229,6 +229,14 @@ impl fluxel_rhi_core::backend::RasterBackend for Vulkan {
         };
         Ok(())
     }
+    fn stencil_reference_faces(e: &mut VulkanEncoder, front: u32, back: u32) -> Result<()> {
+        if !e.raster || e.secondary_signature.is_some() {
+            return Err(Error::InvalidState);
+        }
+        // SAFETY: this graphics command buffer is recording an inline raster pass.
+        unsafe { record_stencil_reference_faces(&e.device.device, e.command, front, back) };
+        Ok(())
+    }
     fn clear_rect(
         e: &mut VulkanEncoder,
         rect: api::Rect,
@@ -443,6 +451,22 @@ impl fluxel_rhi_core::backend::RasterBackend for Vulkan {
             e.raster_push_constants = None;
             e.secondary_signature = None;
         }
+    }
+}
+
+/// # Safety
+/// The command buffer must belong to this device and be recording graphics
+/// commands under the caller's exclusive command-pool ownership.
+pub(super) unsafe fn record_stencil_reference_faces(
+    device: &ash::Device,
+    command: vk::CommandBuffer,
+    front: u32,
+    back: u32,
+) {
+    // SAFETY: the caller guarantees a recording graphics command buffer.
+    unsafe {
+        device.cmd_set_stencil_reference(command, vk::StencilFaceFlags::FRONT, front & 0xff);
+        device.cmd_set_stencil_reference(command, vk::StencilFaceFlags::BACK, back & 0xff);
     }
 }
 
