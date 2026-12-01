@@ -6,8 +6,11 @@
 //! conservative: any acceleration descriptor retained by a primary or
 //! secondary command can be consumed by an inline ray query.
 
-use super::{Vulkan, VulkanAcceleration, index_snapshot::SnapshotId, refit::RefitSignature};
-use crate::backend::submit::RecordedWork;
+use super::{
+    Vulkan, VulkanAcceleration, compaction::CompactionReceipt, index_snapshot::SnapshotId,
+    refit::RefitSignature,
+};
+use crate::backend::submit::{Completion, RecordedWork};
 use fluxel_rhi_core::api::{BoundStep, Error, Result, StepPayload};
 use std::{
     collections::{HashMap, HashSet},
@@ -40,12 +43,28 @@ pub(crate) struct RecordedAccelerationBuild {
     pub(super) signature: Option<Arc<RefitSignature>>,
     pub(super) update: bool,
     pub(super) snapshots: Vec<SnapshotId>,
+    pub(super) measurement: Option<Arc<CompactionReceipt>>,
+    pub(super) copy_source: Option<CompactionSource>,
+}
+
+pub(super) struct CompactionSource {
+    pub(super) acceleration: VulkanAcceleration,
+    pub(super) revision: Arc<()>,
 }
 
 #[derive(Default)]
 pub(super) struct AcceptedBuild {
-    blas: Vec<VulkanAcceleration>,
-    signature: Option<Arc<RefitSignature>>,
+    pub(super) blas: Vec<VulkanAcceleration>,
+    pub(super) signature: Option<Arc<RefitSignature>>,
+    revision: Option<Arc<()>>,
+}
+
+impl AcceptedBuild {
+    pub(super) fn matches_revision(&self, revision: &Arc<()>) -> bool {
+        self.revision
+            .as_ref()
+            .is_some_and(|accepted| Arc::ptr_eq(accepted, revision))
+    }
 }
 
 pub(crate) fn extend_unique(
@@ -87,7 +106,9 @@ pub(crate) fn validate_steps(steps: &[BoundStep<Vulkan>]) -> Result<()> {
         });
     if !operations.clone().any(|op| match op {
         RecordedRayOp::Initialize { .. } => true,
-        RecordedRayOp::Build(build) => build.update || !build.snapshots.is_empty(),
+        RecordedRayOp::Build(build) => {
+            build.update || !build.snapshots.is_empty() || build.copy_source.is_some()
+        }
     }) {
         return Ok(());
     }
@@ -111,6 +132,22 @@ pub(crate) fn validate_steps(steps: &[BoundStep<Vulkan>]) -> Result<()> {
             return Err(Error::InvalidState);
         }
         let id = Arc::as_ptr(&build.target.0);
+        if let Some(source) = &build.copy_source {
+            // A measured copy can only reference an already completed build.
+            // A prior write in this packet supersedes that revision even if
+            // the write uses the same descriptor or measured byte count.
+            if pending.contains_key(&Arc::as_ptr(&source.acceleration.0))
+                || !source
+                    .acceleration
+                    .0
+                    .committed_build
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .matches_revision(&source.revision)
+            {
+                return Err(Error::InvalidState);
+            }
+        }
         if build.update {
             let requested = build.signature.as_deref().ok_or(Error::InvalidState)?;
             let compatible = match pending.get(&id) {
@@ -148,13 +185,14 @@ pub(crate) fn invalidate_segment(work: &RecordedWork, segment: usize) {
         match operation {
             RecordedRayOp::Initialize { snapshot, .. } => snapshot.invalidate(),
             RecordedRayOp::Build(build) => {
-                build
+                let mut committed = build
                     .target
                     .0
                     .committed_build
                     .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .signature = None
+                    .unwrap_or_else(|p| p.into_inner());
+                committed.signature = None;
+                committed.revision = None;
             }
         }
     }
@@ -187,6 +225,27 @@ pub(crate) fn publish_segment(work: &RecordedWork, segment: usize) {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         committed.blas.clone_from(&build.blas);
         committed.signature.clone_from(&build.signature);
+        committed.revision = build
+            .measurement
+            .as_ref()
+            .map(|receipt| receipt.revision.clone());
+    }
+}
+
+/// Seals measurements only with a successful marker covering these records.
+/// A later marker may cover a ticket already sealed at a step checkpoint.
+pub(crate) fn seal_measurements<'a>(
+    work: impl IntoIterator<Item = &'a RecordedWork>,
+    point: &Completion,
+) {
+    for record in work {
+        for operation in &record.encoder.ray_ops {
+            if let RecordedRayOp::Build(build) = operation {
+                if let Some(receipt) = &build.measurement {
+                    receipt.seal(point);
+                }
+            }
+        }
     }
 }
 

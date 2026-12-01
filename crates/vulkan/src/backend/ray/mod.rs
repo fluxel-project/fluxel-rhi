@@ -1,7 +1,9 @@
 //! Optional Vulkan acceleration structures, ray pipelines, and ray query support.
 mod acceleration;
+mod compaction;
 mod geometry;
 mod index_snapshot;
+mod measurement;
 mod refit;
 pub(crate) mod retention;
 pub(crate) use retention::RecordedRayOp;
@@ -66,13 +68,25 @@ impl fluxel_rhi_core::backend::RayOps<Vulkan> for VulkanRay {
         device: &VulkanDevice,
         desc: &api::AccelerationDesc<Vulkan>,
     ) -> Result<api::AccelerationSizes> {
-        acceleration::sizes(device, desc)
+        acceleration::sizes(device, desc, false)
     }
     fn create_acceleration(
         device: &VulkanDevice,
         desc: &api::AccelerationDesc<Vulkan>,
     ) -> Result<VulkanAcceleration> {
-        acceleration::create(device, desc)
+        acceleration::create(device, desc, false)
+    }
+    fn compactable_sizes(
+        device: &VulkanDevice,
+        desc: &api::AccelerationDesc<Vulkan>,
+    ) -> Result<api::AccelerationSizes> {
+        acceleration::sizes(device, desc, true)
+    }
+    fn create_compactable_acceleration(
+        device: &VulkanDevice,
+        desc: &api::AccelerationDesc<Vulkan>,
+    ) -> Result<VulkanAcceleration> {
+        acceleration::create(device, desc, true)
     }
     fn build_acceleration(
         encoder: &mut VulkanEncoder,

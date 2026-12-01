@@ -20,8 +20,9 @@ pub(crate) struct AccelerationState {
     pub(crate) native: vk::AccelerationStructureKHR,
     buffer: vk::Buffer,
     memory: vk::DeviceMemory,
-    size: u64,
+    pub(super) size: u64,
     pub(crate) top: bool,
+    pub(super) compactable: bool,
     /// The shape and BLAS owners of the last accepted native build segment.
     pub(super) committed_build: Mutex<AcceptedBuild>,
 }
@@ -60,6 +61,7 @@ impl VulkanAcceleration {
 pub(crate) fn sizes(
     device: &VulkanDevice,
     desc: &api::AccelerationDesc<Vulkan>,
+    compactable: bool,
 ) -> Result<api::AccelerationSizes> {
     let loader = &device
         .0
@@ -87,7 +89,7 @@ pub(crate) fn sizes(
     unsafe {
         loader.get_acceleration_structure_build_sizes(
             vk::AccelerationStructureBuildTypeKHR::DEVICE,
-            &input.info(),
+            &build_info(&input, compactable),
             &input.counts,
             &mut result,
         )
@@ -104,8 +106,19 @@ pub(crate) fn sizes(
 pub(crate) fn create(
     device: &VulkanDevice,
     desc: &api::AccelerationDesc<Vulkan>,
+    compactable: bool,
 ) -> Result<VulkanAcceleration> {
-    let size = sizes(device, desc)?.storage_bytes;
+    let size = sizes(device, desc, compactable)?.storage_bytes;
+    let top = matches!(desc.input, api::AccelerationInput::Tlas(_));
+    allocate(device, size, top, compactable)
+}
+
+pub(super) fn allocate(
+    device: &VulkanDevice,
+    size: u64,
+    top: bool,
+    compactable: bool,
+) -> Result<VulkanAcceleration> {
     let info = vk::BufferCreateInfo::default()
         .size(size)
         .usage(
@@ -132,7 +145,6 @@ pub(crate) fn create(
         }
         return Err(vk_error(e));
     }
-    let top = matches!(desc.input, api::AccelerationInput::Tlas(_));
     let info = vk::AccelerationStructureCreateInfoKHR::default()
         .buffer(buffer)
         .size(size)
@@ -167,9 +179,31 @@ pub(crate) fn create(
         memory,
         size,
         top,
+        compactable,
         committed_build: Mutex::new(AcceptedBuild::default()),
     })))
 }
+pub(super) fn check_build_lane(encoder: &VulkanEncoder) -> Result<()> {
+    if encoder.compute || encoder.raster {
+        return Err(Error::InvalidState);
+    }
+    if encoder.lane.ordinal == 0 && !encoder.device.graphics_compute {
+        return Err(Error::Unsupported("Vulkan queue lacks compute capability"));
+    }
+    Ok(())
+}
+
+fn build_info(
+    inputs: &Inputs,
+    compactable: bool,
+) -> vk::AccelerationStructureBuildGeometryInfoKHR<'_> {
+    let mut info = inputs.info();
+    if compactable {
+        info.flags |= vk::BuildAccelerationStructureFlagsKHR::ALLOW_COMPACTION;
+    }
+    info
+}
+
 pub(super) fn record_build(
     encoder: &mut VulkanEncoder,
     dst: &VulkanAcceleration,
@@ -177,20 +211,17 @@ pub(super) fn record_build(
     desc: &api::AccelerationDesc<Vulkan>,
     update: bool,
 ) -> Result<()> {
-    if encoder.compute || encoder.raster {
-        return Err(Error::InvalidState);
-    }
-    if encoder.lane.ordinal == 0 && !encoder.device.graphics_compute {
-        return Err(Error::Unsupported("Vulkan queue lacks compute capability"));
-    }
+    check_build_lane(encoder)?;
     let signature = RefitSignature::from_desc(desc).map(Arc::new);
     if update && signature.is_none() {
         return Err(Error::Unsupported("Vulkan acceleration update input"));
     }
-    let sizes = sizes(&encoder.owner, desc)?;
+    let sizes = sizes(&encoder.owner, desc, dst.0.compactable)?;
     if !scratch.0.usage.contains(api::BufferUsage::ACCEL_SCRATCH)
         || scratch.0.size < sizes.scratch_bytes
-        || dst.0.size < sizes.storage_bytes
+        // In-place UPDATE retains the storage layout of the accepted source,
+        // including compact copies. A fresh BUILD requires the prebuild bound.
+        || (!update && dst.0.size < sizes.storage_bytes)
         || dst.0.top != matches!(desc.input, api::AccelerationInput::Tlas(_))
     {
         return Err(Error::InvalidRange);
@@ -302,8 +333,7 @@ pub(super) fn record_build(
         encoder.uploads.push(upload);
     }
     let input = Inputs::new(desc, instance_address)?;
-    let mut info = input
-        .info()
+    let mut info = build_info(&input, dst.0.compactable)
         .dst_acceleration_structure(dst.0.native)
         .scratch_data(vk::DeviceOrHostAddressKHR {
             device_address: scratch_address,
@@ -345,6 +375,8 @@ pub(super) fn record_build(
             signature,
             update,
             snapshots: input.snapshots,
+            measurement: None,
+            copy_source: None,
         }));
     Ok(())
 }

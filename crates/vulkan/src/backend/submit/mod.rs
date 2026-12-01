@@ -352,6 +352,7 @@ impl DeferredBackend for Vulkan {
         let mut presents = Vec::new();
         let mut checkpoints = Vec::new();
         let mut lane_frontiers = Vec::new();
+        let mut measured_through = 0;
         // Hold the plan-level gate from the first queue issue through its
         // terminal marker.  Each native queue call still takes `queue_gate`,
         // so Surface present and wait-idle retain their narrow external
@@ -532,6 +533,8 @@ impl DeferredBackend for Vulkan {
                     std::mem::forget(completion);
                     return indeterminate(vk_error(error), issued);
                 }
+                super::ray::retention::seal_measurements(&issued[measured_through..], &completion);
+                measured_through = issued.len();
                 checkpoints.push(api::Checkpoint {
                     // SAFETY: this marker fence belongs to the plan's device and
                     // follows the recorded lane frontier in native queue order.
@@ -568,6 +571,7 @@ impl DeferredBackend for Vulkan {
             std::mem::forget(terminal_fence);
             return indeterminate(vk_error(error), issued);
         }
+        super::ray::retention::seal_measurements(&issued[measured_through..], &terminal_fence);
         retain_until_fence(terminal_fence.clone(), issued);
         if matches!(request, api::CompletionRequest::End) {
             checkpoints.push(api::Checkpoint {

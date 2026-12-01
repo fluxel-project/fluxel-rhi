@@ -231,6 +231,7 @@ impl fluxel_rhi_core::backend::MultiQueueBackend for Vulkan {
         let mut tokens = Vec::new();
         let mut presents = Vec::new();
         let mut checkpoints = Vec::new();
+        let mut measured_through = [0; 2];
         macro_rules! uncertain {
             ($error:expr) => {{
                 // No completion proof after a failed queue call: keep all native owners alive.
@@ -504,6 +505,13 @@ impl fluxel_rhi_core::backend::MultiQueueBackend for Vulkan {
                     std::mem::forget(marker);
                     uncertain!(vk_error(error));
                 }
+                super::super::ray::retention::seal_measurements(
+                    issued[measured_through[lane]..]
+                        .iter()
+                        .filter(|work| work.encoder.lane == desc.lane),
+                    &marker,
+                );
+                measured_through[lane] = issued.len();
                 checkpoints.push(api::Checkpoint {
                     point: unsafe {
                         api::CompletionPoint::from_native(plan.id().device, marker.clone())
@@ -559,6 +567,7 @@ impl fluxel_rhi_core::backend::MultiQueueBackend for Vulkan {
                 std::mem::forget(marker);
                 uncertain!(vk_error(error));
             }
+            super::super::ray::retention::seal_measurements(&lane_work[lane], &marker);
             retain_with_sync(
                 marker.clone(),
                 std::mem::take(&mut lane_work[lane]),

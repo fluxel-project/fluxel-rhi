@@ -6,6 +6,9 @@ use ash::vk::Handle;
 use fluxel_rhi_core::api::*;
 use std::{future::Future, sync::Arc, thread, time::Duration};
 
+#[path = "multi_queue/compaction.rs"]
+mod compaction;
+
 struct Gate {
     state: Arc<DeviceState>,
     semaphore: vk::Semaphore,

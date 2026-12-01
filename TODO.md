@@ -1285,6 +1285,34 @@ Ordinary indexed builds still accept mutable buffers. Vulkan requires unchanged
 index values for an update, so the mutable input route remains unavailable for
 refit. Reopen that route only with a separately provable immutability contract.
 
+### Vulkan acceleration size outputs and BLAS compaction
+
+**Status:** Measured builds and refits can report a compacted size after their
+covering completion. Exact-size TLAS copies are available. BLAS compact
+copy is deferred. On the Radeon 780M with AMD proprietary Vulkan driver
+`26.10.56 (LLPC)`, the original triangle BLAS hit through an ordinary TLAS,
+and a compacted TLAS with that original BLAS also hit. The BLAS reported
+660 bytes against its 724-byte build bound. Its exact-size compact copy still
+missed through an ordinary TLAS after the copy completed independently. A
+separate attempt to refit the compacted BLAS yielded an invalid downstream
+TLAS size. The public copy entry point rejects BLAS before recording native work.
+
+**Reopen BLAS copy when:** A driver/device change or a concrete implementation
+correction gives new evidence. Show hit and miss readbacks for TLAS referencing
+exact-size initial-build and measured-refit BLAS copies, with explicit
+dependencies and native validation.
+
+**Status of caller-owned size outputs:** Deferred. The Core operation requires
+the caller to keep its destination in storage-write state. Vulkan query-pool
+copy instead writes to a transfer destination, and querying current
+acceleration storage size has a separate native feature gate. The private
+compaction ticket reports its result directly from the query pool on the host.
+
+**Reopen caller-owned outputs when:** The Core contract can express the caller's
+explicit query-resolve destination access. Qualify the native query kinds
+individually and prove nonzero-offset GPU output, explicit downstream ordering,
+and structured rejection of unsupported output ranges and native query kinds.
+
 ### Vulkan sampler borders with nonidentity color mappings
 
 **Status:** Deferred. Core Vulkan leaves sampling that combines an opaque-black

@@ -253,6 +253,15 @@ The caller supplies an invertible linear part and orders access to the
 buffer. An update may change the matrix contents or input address while
 preserving whether the initial geometry used a transform.
 
+Compaction-enabled Vulkan sizing and build recording use
+`VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR`. Each measured
+build or refit owns a private compacted-size query. The ticket exposes its
+64-bit result only after a covering native marker completes. The backend
+revalidates the accepted source revision before submission of a compact copy.
+The exact-size copy is available for TLAS and retains its referenced BLAS
+owners. The caller explicitly orders source reads and makes the copied TLAS
+visible to its next use. See [the open compaction items](../../TODO.md#vulkan-acceleration-size-outputs-and-blas-compaction).
+
 The Core BC, ETC2/EAC, and ASTC format families have device-checked public
 routes. GPU validation remains format- and device-dependent; the current
 Vulkan GPU fixture covers BC1 block copies. ETC2/EAC and ASTC require a
