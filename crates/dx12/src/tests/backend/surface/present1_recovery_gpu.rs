@@ -14,7 +14,7 @@ use windows::{
     Win32::{
         Foundation::HWND,
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
         },
     },
 };
@@ -43,7 +43,7 @@ impl Window {
                     WINDOW_EX_STYLE(0),
                     w!("STATIC"),
                     w!("Fluxel Present1 recovery"),
-                    WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                    WS_OVERLAPPEDWINDOW,
                     96,
                     96,
                     EXTENT[0] as i32,

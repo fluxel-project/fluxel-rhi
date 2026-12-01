@@ -9,7 +9,7 @@ use windows::{
     Win32::{
         Foundation::HWND,
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
         },
     },
     core::w,
@@ -36,7 +36,7 @@ impl Window {
                     WINDOW_EX_STYLE(0),
                     w!("STATIC"),
                     w!("Fluxel DX12 Surface retirement"),
-                    WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                    WS_OVERLAPPEDWINDOW,
                     x,
                     100,
                     200,

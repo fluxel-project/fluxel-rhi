@@ -21,7 +21,7 @@ use windows::{
         UI::WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, GetSystemMetrics, SM_CXVIRTUALSCREEN,
             SM_XVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
-            WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+            WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
         },
     },
     core::w,
@@ -43,7 +43,7 @@ impl Window {
                     WINDOW_EX_STYLE(0),
                     w!("STATIC"),
                     w!("Fluxel DX12 pre-device Surface probe"),
-                    WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                    WS_OVERLAPPEDWINDOW,
                     x,
                     y,
                     180,

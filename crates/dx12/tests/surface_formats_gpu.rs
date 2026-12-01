@@ -10,7 +10,7 @@ use windows::{
     Win32::{
         Foundation::HWND,
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
         },
     },
     core::w,
@@ -38,7 +38,7 @@ fn flip_formats_configure_acquire_and_present() {
                 WINDOW_EX_STYLE(0),
                 w!("STATIC"),
                 w!("Fluxel DX12 surface smoke"),
-                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                WS_OVERLAPPEDWINDOW,
                 40,
                 40,
                 256,
@@ -195,7 +195,7 @@ fn hdr10_metadata_admission_tracks_the_active_output() {
                 WINDOW_EX_STYLE(0),
                 w!("STATIC"),
                 w!("Fluxel DX12 HDR metadata admission"),
-                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                WS_OVERLAPPEDWINDOW,
                 72,
                 72,
                 256,
