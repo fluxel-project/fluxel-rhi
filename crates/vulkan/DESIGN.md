@@ -189,6 +189,12 @@ supporting device for GPU validation. Runtime descriptor-array capacity is a
 caller-selected operational bound; it is not a claim that every descriptor
 array size accepted by a driver is portable.
 
+The GPU-count raster draw profile exposes the device's `maxDrawIndirectCount`
+as a bound on the value in the caller's count buffer. The recorded command
+also applies the explicit per-call maximum, which determines the required
+argument buffer extent. A nonzero accepted plan emits one native command for
+either index mode, without preprocessing or a pass split.
+
 Two Vulkan routes remain open: fixed acceleration-structure descriptor arrays
 and the enhanced mesh batch/count fixture. Their status, evidence, and
 reopening conditions are in [`TODO.md`](../../TODO.md). The supported

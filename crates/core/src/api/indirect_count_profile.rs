@@ -50,6 +50,9 @@ pub struct IndirectIndexAdjustment {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IndirectCountProfile {
+    /// Largest value the GPU producer may write into the count buffer before
+    /// the draw applies its per-call maximum.
+    pub max_count_buffer_value: u32,
     pub ordinary: IndirectCountRoute,
     pub adjusted_indices: Option<IndirectIndexAdjustment>,
 }

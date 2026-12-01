@@ -973,6 +973,19 @@ impl InstanceBackend for Vulkan {
                         == vk::TRUE,
                     multi_draw: multi_draw_indirect,
                     multi_draw_count: draw_indirect_count,
+                    multi_draw_count_profile: draw_indirect_count.then_some(
+                        api::IndirectCountProfile {
+                            max_count_buffer_value: limits.max_draw_indirect_count,
+                            ordinary: api::IndirectCountRoute {
+                                native_count: true,
+                                preprocess: api::IndirectCountPreprocess::None,
+                                splits_raster_pass: false,
+                                uses_temporary_resources: false,
+                                recording: api::IndirectCountRecording::Fixed,
+                            },
+                            adjusted_indices: None,
+                        },
+                    ),
                     mesh: mesh_available,
                     mesh_multi_indirect: mesh_available && multi_draw_indirect,
                     mesh_indirect_count: mesh_available

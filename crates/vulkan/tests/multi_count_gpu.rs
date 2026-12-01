@@ -170,6 +170,59 @@ fn gpu_counts_are_clamped(aliased: bool, indexed: bool) {
         cache: None,
     }))
     .unwrap();
+    let profile = d.capabilities().multi_draw_count_profile.unwrap();
+    let stride = if indexed { 20 } else { 16 };
+    assert!(profile.max_count_buffer_value >= 9);
+    eprintln!(
+        "Vulkan count-buffer limit: {}",
+        profile.max_count_buffer_value
+    );
+    assert_eq!(profile.adjusted_indices, None);
+    assert_eq!(
+        d.multi_draw_count_plan(&rp, 2, stride, indexed).unwrap(),
+        Some(IndirectCountPlan {
+            route: IndirectCountRoute {
+                native_count: true,
+                preprocess: IndirectCountPreprocess::None,
+                splits_raster_pass: false,
+                uses_temporary_resources: false,
+                recording: IndirectCountRecording::Fixed,
+            },
+            native_batches: 1,
+        })
+    );
+    assert_eq!(d.multi_draw_count_plan(&rp, 0, 0, indexed).unwrap(), None);
+    assert_eq!(
+        d.multi_draw_count_support(&rp, (&args, 0), (&counts, 64), 2, stride, indexed)
+            .unwrap(),
+        Some(profile.ordinary)
+    );
+    assert!(matches!(
+        d.multi_draw_count_plan(&rp, 2, stride - 4, indexed),
+        Err(Error::InvalidRange)
+    ));
+    if let Some(above_limit) = profile.max_count_buffer_value.checked_add(1) {
+        assert_eq!(
+            d.multi_draw_count_plan(&rp, above_limit, stride, indexed)
+                .unwrap()
+                .unwrap()
+                .native_batches,
+            1
+        );
+        // The declared maximum may exceed the producer limit. It still needs
+        // enough storage for every possible argument record in that call.
+        assert!(matches!(
+            d.multi_draw_count_support(
+                &rp,
+                (&args, 0),
+                (&counts, 64),
+                above_limit,
+                stride,
+                indexed
+            ),
+            Err(Error::InvalidRange)
+        ));
+    }
     let tex = d
         .create_texture(&TextureDesc {
             label: None,
@@ -209,6 +262,17 @@ fn gpu_counts_are_clamped(aliased: bool, indexed: bool) {
     // Exercise both Core alignment and native bounds rejection on fresh
     // encoders because a backend recording error poisons its pass.
     for (args_offset, count_offset) in [(2, 64), (64, 64), (0, 80)] {
+        assert!(matches!(
+            d.multi_draw_count_support(
+                &rp,
+                (&args, args_offset),
+                (&counts, count_offset),
+                2,
+                stride,
+                indexed,
+            ),
+            Err(Error::InvalidRange)
+        ));
         let mut invalid = d.encoder(lane).unwrap();
         let color = [Some(ColorAttachment {
             view: AttachmentView::Texture(&views[0]),

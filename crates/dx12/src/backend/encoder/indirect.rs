@@ -3,6 +3,7 @@ use super::*;
 
 pub(in crate::backend) const MULTI_DRAW_COUNT_PROFILE: api::IndirectCountProfile =
     api::IndirectCountProfile {
+        max_count_buffer_value: u32::MAX,
         ordinary: api::IndirectCountRoute {
             native_count: true,
             preprocess: api::IndirectCountPreprocess::None,

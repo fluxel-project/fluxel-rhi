@@ -133,6 +133,8 @@ impl<B: Backend> RasterExtras<'_, B> {
     /// Draws up to `max` commands using the GPU-written count. The caller must
     /// transition both argument and count buffers to `INDIRECT_READ` before the
     /// pass; this also applies when both ranges belong to the same buffer.
+    /// When a lowering profile is available, the caller must satisfy its
+    /// count-buffer value limit even when `max` is smaller.
     pub fn multi_draw_count(
         &self,
         pass: &mut RasterPass<'_, B>,

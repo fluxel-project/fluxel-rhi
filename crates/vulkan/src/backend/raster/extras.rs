@@ -25,7 +25,6 @@ impl fluxel_rhi_core::backend::RasterExtrasOps<Vulkan> for RasterExtras {
             1,
             indirect_stride(indexed),
             indexed,
-            false,
         )?;
         // SAFETY: validation proves that this is a live raster command buffer,
         // the retained indirect buffer has the requested usage and range, and
@@ -64,7 +63,13 @@ impl fluxel_rhi_core::backend::RasterExtrasOps<Vulkan> for RasterExtras {
         if count == 0 {
             return Ok(());
         }
-        validate_indirect(encoder, arguments, offset, count, stride, indexed, true)?;
+        if count > 1
+            && (!encoder.device.multi_draw_indirect
+                || count > encoder.device.max_draw_indirect_count)
+        {
+            return Err(Error::InvalidRange);
+        }
+        validate_indirect(encoder, arguments, offset, count, stride, indexed)?;
         // SAFETY: `validate_indirect` checked the native alignment, stride,
         // count limit and buffer extent before recording this command.
         unsafe {
@@ -90,6 +95,27 @@ impl fluxel_rhi_core::backend::RasterExtrasOps<Vulkan> for RasterExtras {
         Ok(())
     }
 
+    fn multi_draw_count_support(
+        (args, args_offset): (&VulkanBuffer, u64),
+        (count, count_offset): (&VulkanBuffer, u64),
+        maximum: u32,
+        stride: u32,
+        indexed: bool,
+    ) -> Result<()> {
+        validate_count_buffer(&args.0.device, count, count_offset)?;
+        validate_argument_buffer(args, args_offset, maximum, stride, indexed)
+    }
+
+    fn multi_draw_count_batches(
+        _pipeline: &VulkanRasterPipeline,
+        maximum: u32,
+        stride: u32,
+        indexed: bool,
+    ) -> Result<u32> {
+        validate_indirect_stride(maximum, stride, indexed)?;
+        Ok(u32::from(maximum != 0))
+    }
+
     fn multi_draw_count(
         encoder: &mut VulkanEncoder,
         arguments: &VulkanBuffer,
@@ -100,23 +126,14 @@ impl fluxel_rhi_core::backend::RasterExtrasOps<Vulkan> for RasterExtras {
         stride: u32,
         indexed: bool,
     ) -> Result<()> {
-        if !encoder.device.draw_indirect_count {
-            return Err(Error::Unsupported("Vulkan draw indirect count"));
-        }
-        if !counts.0.usage.contains(api::BufferUsage::INDIRECT)
-            || count_offset % 4 != 0
-            || count_offset
-                .checked_add(4)
-                .is_none_or(|end| end > counts.0.size)
-        {
-            return Err(Error::InvalidRange);
-        }
-        validate_indirect(encoder, arguments, offset, max, stride, indexed, true)?;
+        validate_count_buffer(&encoder.device, counts, count_offset)?;
+        validate_indirect(encoder, arguments, offset, max, stride, indexed)?;
         if max == 0 {
             return Ok(());
         }
         // SAFETY: active pipeline, index state, usage, offsets, stride, max,
         // argument extent and count extent were checked; both buffers are retained.
+        // The public lowering profile supplies the caller's count-value bound.
         unsafe {
             if indexed {
                 encoder.device.device.cmd_draw_indexed_indirect_count(
@@ -185,41 +202,62 @@ fn validate_indirect(
     count: u32,
     stride: u32,
     indexed: bool,
-    multi: bool,
+) -> Result<()> {
+    if !encoder.raster || encoder.raster_layout.is_none() || encoder.mesh_active.is_some() {
+        return Err(Error::InvalidState);
+    }
+    validate_argument_buffer(arguments, offset, count, stride, indexed)?;
+    if indexed && !encoder.raster_index_bound {
+        return Err(Error::InvalidState);
+    }
+    Ok(())
+}
+
+fn validate_argument_buffer(
+    arguments: &VulkanBuffer,
+    offset: u64,
+    count: u32,
+    stride: u32,
+    indexed: bool,
 ) -> Result<()> {
     if offset % 4 != 0 {
         return Err(Error::InvalidRange);
     }
-    if !encoder.raster
-        || encoder.raster_layout.is_none()
-        || encoder.mesh_active.is_some()
-        || !arguments.0.usage.contains(api::BufferUsage::INDIRECT)
-    {
+    if !arguments.0.usage.contains(api::BufferUsage::INDIRECT) {
         return Err(Error::InvalidState);
     }
-    let command_size = indirect_stride(indexed);
-    if (count != 0 && (stride < command_size || stride % 4 != 0))
-        || (multi
-            && count > 1
-            && (!encoder.device.multi_draw_indirect
-                || count > encoder.device.max_draw_indirect_count))
-    {
-        return Err(Error::InvalidRange);
-    }
+    validate_indirect_stride(count, stride, indexed)?;
     let bytes = if count == 0 {
         offset
     } else {
         u64::from(count - 1)
             .checked_mul(u64::from(stride))
             .and_then(|tail| offset.checked_add(tail))
-            .and_then(|last| last.checked_add(u64::from(command_size)))
+            .and_then(|last| last.checked_add(u64::from(indirect_stride(indexed))))
             .ok_or(Error::InvalidRange)?
     };
     if bytes > arguments.0.size {
         return Err(Error::InvalidRange);
     }
-    if indexed && !encoder.raster_index_bound {
-        return Err(Error::InvalidState);
+    Ok(())
+}
+
+fn validate_indirect_stride(count: u32, stride: u32, indexed: bool) -> Result<()> {
+    if count != 0 && (stride < indirect_stride(indexed) || stride % 4 != 0) {
+        return Err(Error::InvalidRange);
+    }
+    Ok(())
+}
+
+fn validate_count_buffer(device: &DeviceState, counts: &VulkanBuffer, offset: u64) -> Result<()> {
+    if !device.draw_indirect_count {
+        return Err(Error::Unsupported("Vulkan draw indirect count"));
+    }
+    if !counts.0.usage.contains(api::BufferUsage::INDIRECT)
+        || offset % 4 != 0
+        || offset.checked_add(4).is_none_or(|end| end > counts.0.size)
+    {
+        return Err(Error::InvalidRange);
     }
     Ok(())
 }

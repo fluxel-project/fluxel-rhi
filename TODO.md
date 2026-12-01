@@ -1227,8 +1227,10 @@ preconditions on the target backend. RenderGraph decides when to use it.
 **Status:** Core exposes an optional per-device profile for GPU-count draws.
 DX12 publishes its direct native route and its two vertex-index adjustment
 routes, including exact native batch counts for the declared maximum and
-record layout. Route tests and classifications for the remaining backends are still
-pending. WebGPU currently preprocesses GPU arguments, may allocate temporary
+record layout. Vulkan publishes one native batch for each supported nonempty
+operation and the physical-device bound on the GPU count value. Route tests
+and classifications for the remaining backends are still pending. WebGPU
+currently preprocesses GPU arguments, may allocate temporary
 buffers, splits the pass, and emits repeated native draw calls. The P7 store-op
 guard prevents one incorrect combination.
 
