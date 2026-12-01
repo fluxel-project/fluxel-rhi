@@ -297,6 +297,20 @@ instance activity for refit. An empty table produces null references.
 Vulkan refits preserve instance count and native activity, including when
 switching between CPU instances and a nonempty GPU table.
 
+Vulkan exposes the native maximum ray recursion depth and dispatch
+invocation count on devices with a usable ray pipeline. The support query
+checks declared entries, specialization types and shader groups before
+native pipeline creation. Linked SPIR-V and layout checks also apply at
+creation. A ray-generation-only pipeline can use recursion depth zero.
+Vulkan shaders consume caller-written inline data through native
+shader-record storage.
+
+Trace support and recording share shader table and dispatch admission.
+Each axis is checked against the native workgroup count times size, and a
+nonempty grid must fit the native invocation limit. An empty grid still
+requires an admitted shader table and valid axis bounds. Recording also
+requires the selected pipeline on a compute-capable lane outside a pass.
+
 The Core BC, ETC2/EAC, and ASTC format families have device-checked public
 routes. GPU validation remains format- and device-dependent; the current
 Vulkan GPU fixture covers BC1 block copies. ETC2/EAC and ASTC require a

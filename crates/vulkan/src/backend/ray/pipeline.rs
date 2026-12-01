@@ -20,130 +20,95 @@ impl Drop for PipelineState {
         unsafe { self.device.device.destroy_pipeline(self.native, None) }
     }
 }
-fn stage(stage: api::ShaderStage) -> Result<vk::ShaderStageFlags> {
-    Ok(match stage {
-        api::ShaderStage::RayGeneration => vk::ShaderStageFlags::RAYGEN_KHR,
-        api::ShaderStage::Miss => vk::ShaderStageFlags::MISS_KHR,
-        api::ShaderStage::ClosestHit => vk::ShaderStageFlags::CLOSEST_HIT_KHR,
-        api::ShaderStage::AnyHit => vk::ShaderStageFlags::ANY_HIT_KHR,
-        api::ShaderStage::Intersection => vk::ShaderStageFlags::INTERSECTION_KHR,
-        api::ShaderStage::Callable => vk::ShaderStageFlags::CALLABLE_KHR,
-        _ => return Err(Error::Unsupported("Vulkan ray shader stage")),
-    })
+
+struct AdmittedPipeline {
+    stages: Vec<api::ShaderStage>,
+    groups: Vec<vk::RayTracingShaderGroupCreateInfoKHR<'static>>,
 }
-pub(super) fn create(
+
+/// Checks every native descriptor fact that is available without compiling a
+/// shader variant or creating a Vulkan object.
+pub(super) fn pipeline_support(
     device: &VulkanDevice,
     desc: &api::RayPipelineDesc<Vulkan>,
-) -> Result<VulkanRayPipeline> {
-    let loader = device
+) -> Result<()> {
+    admit(device, desc).map(drop)
+}
+
+fn admit(device: &VulkanDevice, desc: &api::RayPipelineDesc<Vulkan>) -> Result<AdmittedPipeline> {
+    if device
         .0
         .ray_loaders
         .as_ref()
-        .and_then(|x| x.pipeline.as_ref())
-        .ok_or(Error::Unsupported("Vulkan ray pipeline"))?;
+        .and_then(|loaders| loaders.pipeline.as_ref())
+        .is_none()
+        || (!device.0.graphics_compute && device.0.compute_queue.is_none())
+    {
+        return Err(Error::Unsupported("Vulkan ray pipeline"));
+    }
     if desc.shaders.is_empty()
         || desc.groups.is_empty()
-        || desc.max_recursion == 0
+        || u32::try_from(desc.shaders.len()).is_err()
+        || u32::try_from(desc.groups.len()).is_err()
         || desc.max_recursion > device.0.ray_support.max_recursion_depth
         || desc.hit_attribute_bytes > device.0.ray_support.max_hit_attribute_size
     {
         return Err(Error::InvalidRange);
     }
-    let mut names = Vec::new();
-    let mut shaders = Vec::new();
-    let mut kinds = Vec::new();
-    let mut specializations = Vec::new();
-    for shader in &desc.shaders {
-        // SAFETY: Core validated the module's device identity.
-        let module = unsafe { shader.module.native_ref() };
-        let kind = module
-            .entries()
-            .iter()
-            .find(|entry| entry.name == shader.entry)
-            .ok_or(Error::InvalidState)?
-            .stage;
-        let (module, consumed) = super::super::shader::compile_variant(
-            device,
-            module,
-            unsafe { desc.layout.native_ref() },
-            &shader.entry,
-            kind,
-            &shader.constants,
-            unsafe { desc.layout.native_ref() }
-                .push_constants()
-                .base(kind),
-        )?;
-        kinds.push(kind);
-        shaders.push(module.clone());
-        specializations.push(super::super::pipeline::specialization::Specialization::new(
-            &module,
-            if consumed { &[] } else { &shader.constants },
-        )?);
-        names.push(CString::new(shader.entry.as_str()).map_err(|_| Error::InvalidRange)?);
+    let properties = device.0.ray_support;
+    if properties.shader_group_handle_size == 0 || properties.shader_group_handle_alignment == 0 {
+        return Err(Error::InvalidState);
     }
-    let shader_refs: Vec<_> = shaders
+    let stages = desc
+        .shaders
         .iter()
-        .zip(&desc.shaders)
-        .zip(&kinds)
-        .map(|((shader, desc), &kind)| (shader, desc.entry.as_str(), kind))
-        .collect();
-    let layout = unsafe { desc.layout.native_ref() }.for_shaders(&shader_refs)?;
-    shaders.clear();
-    specializations.clear();
-    for (shader, &kind) in desc.shaders.iter().zip(&kinds) {
-        let (module, consumed) = super::super::shader::compile_variant(
-            device,
-            unsafe { shader.module.native_ref() },
-            &layout,
-            &shader.entry,
-            kind,
-            &shader.constants,
-            layout.push_constants().base(kind),
-        )?;
-        specializations.push(super::super::pipeline::specialization::Specialization::new(
-            &module,
-            if consumed { &[] } else { &shader.constants },
-        )?);
-        shaders.push(module);
-    }
-    let specialization_infos: Vec<_> = specializations
-        .iter()
-        .map(super::super::pipeline::specialization::Specialization::native_info)
-        .collect();
-    let stages: Vec<_> = shaders
-        .iter()
-        .zip(&names)
-        .zip(&kinds)
-        .zip(&specialization_infos)
-        .map(|(((shader, name), &kind), specialization)| {
-            let mut stage = vk::PipelineShaderStageCreateInfo::default()
-                .stage(stage(kind)?)
-                .module(shader.module())
-                .name(name);
-            if let Some(specialization) = specialization {
-                stage = stage.specialization_info(specialization);
+        .map(|shader| {
+            if shader.entry.is_empty() || shader.entry.contains('\0') {
+                return Err(Error::InvalidRange);
             }
-            Ok(stage)
+            // SAFETY: Core validates the shader DeviceId before this SPI call.
+            let module = unsafe { shader.module.native_ref() };
+            let shader_stage = module
+                .entries()
+                .iter()
+                .find(|entry| entry.name == shader.entry)
+                .ok_or(Error::InvalidState)?
+                .stage;
+            stage(shader_stage)?;
+            if !shader.constants.is_empty() {
+                super::super::pipeline::specialization::Specialization::new(
+                    module,
+                    &shader.constants,
+                )?;
+            }
+            Ok(shader_stage)
         })
-        .collect::<Result<_>>()?;
-    let mut groups = Vec::new();
+        .collect::<Result<Vec<_>>>()?;
+    let mut groups = Vec::with_capacity(desc.groups.len());
+    let mut has_raygen = false;
     for group in &desc.groups {
-        let index = |v: Option<u32>, expected: &[api::ShaderStage]| -> Result<u32> {
-            if let Some(i) = v {
-                if !expected.contains(kinds.get(i as usize).ok_or(Error::InvalidRange)?) {
+        if let Some(constants) = group.local_constants {
+            let size =
+                u64::from(properties.shader_group_handle_size) + u64::from(constants.size_bytes);
+            let alignment = u64::from(properties.shader_group_handle_alignment);
+            if constants.size_bytes == 0
+                || constants.size_bytes % 4 != 0
+                || size.div_ceil(alignment) * alignment
+                    > u64::from(properties.max_shader_group_stride)
+            {
+                return Err(Error::InvalidRange);
+            }
+        }
+        let index = |value: Option<u32>, expected: &[api::ShaderStage]| -> Result<u32> {
+            if let Some(index) = value {
+                if !expected.contains(stages.get(index as usize).ok_or(Error::InvalidRange)?) {
                     return Err(Error::InvalidState);
                 }
-                Ok(i)
+                Ok(index)
             } else {
                 Ok(vk::SHADER_UNUSED_KHR)
             }
         };
-        if group
-            .local_constants
-            .is_some_and(|c| c.size_bytes == 0 || c.size_bytes % 4 != 0)
-        {
-            return Err(Error::InvalidRange);
-        }
         let general = index(
             group.general,
             &[
@@ -168,6 +133,7 @@ pub(super) fn create(
             return Err(Error::InvalidState);
         }
         let ty = if general_group {
+            has_raygen |= stages[general as usize] == api::ShaderStage::RayGeneration;
             vk::RayTracingShaderGroupTypeKHR::GENERAL
         } else if intersection != vk::SHADER_UNUSED_KHR {
             vk::RayTracingShaderGroupTypeKHR::PROCEDURAL_HIT_GROUP
@@ -183,6 +149,113 @@ pub(super) fn create(
                 .intersection_shader(intersection),
         );
     }
+    if !has_raygen {
+        return Err(Error::InvalidState);
+    }
+    Ok(AdmittedPipeline { stages, groups })
+}
+
+fn stage(stage: api::ShaderStage) -> Result<vk::ShaderStageFlags> {
+    Ok(match stage {
+        api::ShaderStage::RayGeneration => vk::ShaderStageFlags::RAYGEN_KHR,
+        api::ShaderStage::Miss => vk::ShaderStageFlags::MISS_KHR,
+        api::ShaderStage::ClosestHit => vk::ShaderStageFlags::CLOSEST_HIT_KHR,
+        api::ShaderStage::AnyHit => vk::ShaderStageFlags::ANY_HIT_KHR,
+        api::ShaderStage::Intersection => vk::ShaderStageFlags::INTERSECTION_KHR,
+        api::ShaderStage::Callable => vk::ShaderStageFlags::CALLABLE_KHR,
+        _ => return Err(Error::Unsupported("Vulkan ray shader stage")),
+    })
+}
+pub(super) fn create(
+    device: &VulkanDevice,
+    desc: &api::RayPipelineDesc<Vulkan>,
+) -> Result<VulkanRayPipeline> {
+    let AdmittedPipeline {
+        stages: kinds,
+        groups,
+    } = admit(device, desc)?;
+    let handle_size = device.0.ray_support.shader_group_handle_size as usize;
+    let handle_bytes = groups
+        .len()
+        .checked_mul(handle_size)
+        .ok_or(Error::InvalidRange)?;
+    let loader = device
+        .0
+        .ray_loaders
+        .as_ref()
+        .and_then(|x| x.pipeline.as_ref())
+        .ok_or(Error::Unsupported("Vulkan ray pipeline"))?;
+    // SAFETY: Core checked the requested layout and every module belong to this device.
+    let requested_layout = unsafe { desc.layout.native_ref() };
+    let mut names = Vec::with_capacity(kinds.len());
+    let mut shaders = Vec::with_capacity(kinds.len());
+    for (shader, &kind) in desc.shaders.iter().zip(&kinds) {
+        // SAFETY: Core validated the module's device identity.
+        let module = unsafe { shader.module.native_ref() };
+        let (module, _) = super::super::shader::compile_variant(
+            device,
+            module,
+            requested_layout,
+            &shader.entry,
+            kind,
+            &shader.constants,
+            requested_layout.push_constants().base(kind),
+        )?;
+        shaders.push(module);
+        names.push(CString::new(shader.entry.as_str()).map_err(|_| Error::InvalidRange)?);
+    }
+    let shader_refs: Vec<_> = shaders
+        .iter()
+        .zip(&desc.shaders)
+        .zip(&kinds)
+        .map(|((shader, desc), &kind)| (shader, desc.entry.as_str(), kind))
+        .collect();
+    let layout = requested_layout.for_shaders(&shader_refs)?;
+    shaders.clear();
+    let mut specializations = Vec::with_capacity(kinds.len());
+    for (shader, &kind) in desc.shaders.iter().zip(&kinds) {
+        // SAFETY: Core validated this module's device identity.
+        let module = unsafe { shader.module.native_ref() };
+        let (module, consumed) = super::super::shader::compile_variant(
+            device,
+            module,
+            &layout,
+            &shader.entry,
+            kind,
+            &shader.constants,
+            layout.push_constants().base(kind),
+        )?;
+        let specialization = if consumed || shader.constants.is_empty() {
+            None
+        } else {
+            Some(super::super::pipeline::specialization::Specialization::new(
+                &module,
+                &shader.constants,
+            )?)
+        };
+        specializations.push(specialization);
+        shaders.push(module);
+    }
+    let specialization_infos: Vec<_> = specializations
+        .iter()
+        .map(|spec| spec.as_ref().and_then(|spec| spec.native_info()))
+        .collect();
+    let stages: Vec<_> = shaders
+        .iter()
+        .zip(&names)
+        .zip(&kinds)
+        .zip(&specialization_infos)
+        .map(|(((shader, name), &kind), specialization)| {
+            let mut stage = vk::PipelineShaderStageCreateInfo::default()
+                .stage(stage(kind)?)
+                .module(shader.module())
+                .name(name);
+            if let Some(specialization) = specialization {
+                stage = stage.specialization_info(specialization);
+            }
+            Ok(stage)
+        })
+        .collect::<Result<_>>()?;
     // SAFETY: Core validated layout device identity.
     let info = vk::RayTracingPipelineCreateInfoKHR::default()
         .stages(&stages)
@@ -203,26 +276,23 @@ pub(super) fn create(
             Err((pipelines, error)) => {
                 for p in pipelines {
                     if p != vk::Pipeline::null() {
+                        // SAFETY: a partially created pipeline has no recorded uses.
                         unsafe { device.0.device.destroy_pipeline(p, None) };
                     }
                 }
                 return Err(vk_error(error));
             }
         };
-    let handle_size = device.0.ray_support.shader_group_handle_size as usize;
+    // SAFETY: this pipeline was successfully created with these groups.
     let identifiers = match unsafe {
-        loader.get_ray_tracing_shader_group_handles(
-            native,
-            0,
-            groups.len() as u32,
-            groups.len() * handle_size,
-        )
+        loader.get_ray_tracing_shader_group_handles(native, 0, groups.len() as u32, handle_bytes)
     } {
         Ok(bytes) => bytes
             .chunks_exact(handle_size)
             .map(|x| x.to_vec())
             .collect(),
         Err(error) => {
+            // SAFETY: the pipeline has not been published or recorded.
             unsafe { device.0.device.destroy_pipeline(native, None) };
             return Err(vk_error(error));
         }
@@ -241,9 +311,7 @@ pub(super) fn identifier(p: &VulkanRayPipeline, index: u32) -> Result<Vec<u8>> {
         .ok_or(Error::InvalidRange)
 }
 pub(super) fn bind(e: &mut VulkanEncoder, p: &VulkanRayPipeline) -> Result<()> {
-    if e.raster || e.compute {
-        return Err(Error::InvalidState);
-    }
+    super::acceleration::check_build_lane(e)?;
     let bindings = super::super::raster::prepare_groups(&p.0.layout, &e.ray_bound_groups)?;
     // SAFETY: recording command buffer and same-device live pipeline.
     unsafe {
@@ -309,9 +377,7 @@ pub(super) fn bind_group(
     group: &VulkanBindGroup,
     offsets: &[u32],
 ) -> Result<()> {
-    if e.raster || e.compute {
-        return Err(Error::InvalidState);
-    }
+    super::acceleration::check_build_lane(e)?;
     let offsets = group.validate_dynamic_offsets(offsets)?;
     let layout = e.ray_layout_state.as_ref().ok_or(Error::InvalidState)?;
     let descriptor = layout.native_group(slot, group)?;
@@ -328,93 +394,5 @@ pub(super) fn bind_group(
     };
     e.ray_bound_groups.insert(slot, (group.clone(), offsets));
     e.groups.push(group.clone());
-    Ok(())
-}
-pub(super) fn trace(
-    e: &mut VulkanEncoder,
-    pipeline: &VulkanRayPipeline,
-    table: &api::ShaderTable<Vulkan>,
-    dims: [u32; 3],
-) -> Result<()> {
-    if e.raster
-        || e.compute
-        || e.ray_layout_state.is_none()
-        || dims.contains(&0)
-        || !e
-            .ray_pipelines
-            .last()
-            .is_some_and(|bound| Arc::ptr_eq(&bound.0, &pipeline.0))
-    {
-        return Err(Error::InvalidState);
-    }
-    let count = u64::from(dims[0])
-        .checked_mul(u64::from(dims[1]))
-        .and_then(|n| n.checked_mul(u64::from(dims[2])))
-        .ok_or(Error::InvalidRange)?;
-    if count > u64::from(e.device.ray_support.max_dispatch_invocations) {
-        return Err(Error::InvalidRange);
-    }
-    let properties = e.device.ray_support;
-    if properties.shader_group_handle_size == 0
-        || properties.shader_group_handle_alignment == 0
-        || properties.shader_group_base_alignment == 0
-    {
-        return Err(Error::InvalidState);
-    }
-    let region = |region: Option<&api::ShaderTableRegion<Vulkan>>| -> Result<(
-        vk::StridedDeviceAddressRegionKHR,
-        Option<super::super::VulkanBuffer>,
-    )> {
-        let Some(region) = region else {
-            return Ok((vk::StridedDeviceAddressRegionKHR::default(), None));
-        };
-        // SAFETY: Core checked the table buffer's device identity.
-        let buffer = unsafe { region.buffer.native_ref() };
-        if !buffer.0.usage.contains(api::BufferUsage::SHADER_TABLE)
-            || region
-                .offset
-                .checked_add(region.size)
-                .is_none_or(|end| end > buffer.0.size)
-            || region.stride < u64::from(properties.shader_group_handle_size)
-            || region.stride > u64::from(properties.max_shader_group_stride)
-            || region.stride % u64::from(properties.shader_group_handle_alignment) != 0
-        {
-            return Err(Error::InvalidRange);
-        }
-        let address = buffer
-            .device_address()?
-            .checked_add(region.offset)
-            .ok_or(Error::InvalidRange)?;
-        if address % u64::from(properties.shader_group_base_alignment) != 0 {
-            return Err(Error::InvalidRange);
-        }
-        Ok((
-            vk::StridedDeviceAddressRegionKHR {
-                device_address: address,
-                size: region.size,
-                stride: region.stride,
-            },
-            Some(buffer.clone()),
-        ))
-    };
-    let (raygen, a) = region(Some(&table.raygen))?;
-    let (miss, b) = region(table.miss.as_ref())?;
-    let (hit, c) = region(table.hit.as_ref())?;
-    let (callable, d) = region(table.callable.as_ref())?;
-    let loader = e
-        .device
-        .ray_loaders
-        .as_ref()
-        .and_then(|x| x.pipeline.as_ref())
-        .ok_or(Error::Unsupported("Vulkan ray pipeline"))?;
-    // SAFETY: every address, size, stride, and alignment was checked and buffers
-    // are retained below until the command buffer's completion.
-    unsafe {
-        loader.cmd_trace_rays(
-            e.command, &raygen, &miss, &hit, &callable, dims[0], dims[1], dims[2],
-        )
-    };
-    e.buffers.extend([a, b, c, d].into_iter().flatten());
-    e.ray_pipelines.push(pipeline.clone());
     Ok(())
 }

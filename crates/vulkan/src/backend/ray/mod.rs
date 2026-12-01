@@ -9,6 +9,7 @@ mod measurement;
 mod prepared_input;
 mod refit;
 pub(crate) mod retention;
+mod trace;
 pub(crate) use retention::RecordedRayOp;
 
 mod pipeline;
@@ -27,10 +28,14 @@ impl fluxel_rhi_core::backend::RayOps<Vulkan> for VulkanRay {
     type NativeIndexSnapshot = index_snapshot::VulkanIndexSnapshot;
     type NativePackedTlas = gpu_tlas::VulkanPackedTlas;
     const AVAILABLE: bool = true;
+    const EMPTY_DISPATCH: bool = true;
     const ACCELERATION_CLONE_AVAILABLE: bool = true;
     const INDEX_SNAPSHOTS_AVAILABLE: bool = true;
     const GPU_TLAS_AVAILABLE: bool = true;
     type PipelineFuture<'a> = super::cold_worker::ColdFuture<VulkanRayPipeline>;
+    fn pipeline_support(device: &VulkanDevice, desc: &api::RayPipelineDesc<Vulkan>) -> Result<()> {
+        pipeline::pipeline_support(device, desc)
+    }
     fn create_pipeline<'a>(
         device: &'a VulkanDevice,
         desc: &'a api::RayPipelineDesc<Vulkan>,
@@ -52,7 +57,7 @@ impl fluxel_rhi_core::backend::RayOps<Vulkan> for VulkanRay {
     }
     fn shader_table_properties(device: &VulkanDevice) -> Result<api::ShaderTableProperties> {
         let p = device.0.ray_support;
-        if !p.pipeline {
+        if !p.pipeline || (!device.0.graphics_compute && device.0.compute_queue.is_none()) {
             return Err(Error::Unsupported("Vulkan ray pipeline"));
         }
         Ok(api::ShaderTableProperties {
@@ -159,12 +164,15 @@ impl fluxel_rhi_core::backend::RayOps<Vulkan> for VulkanRay {
         });
         Ok(packed)
     }
+    fn trace_support(table: &api::ShaderTable<Vulkan>, dims: [u32; 3]) -> Result<()> {
+        trace::support(table, dims)
+    }
     fn trace(
         encoder: &mut VulkanEncoder,
         pipeline: &VulkanRayPipeline,
         table: &api::ShaderTable<Vulkan>,
         dims: [u32; 3],
     ) -> Result<()> {
-        pipeline::trace(encoder, pipeline, table, dims)
+        trace::record(encoder, pipeline, table, dims)
     }
 }

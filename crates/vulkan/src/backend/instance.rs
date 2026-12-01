@@ -451,6 +451,9 @@ impl InstanceBackend for Vulkan {
             let has_compute_queue = (separate_compute_family.is_some()
                 || (family_info.queue_count >= 2 && graphics_compute))
                 && timeline_semaphore;
+            let ray_pipeline = ray_support.pipeline
+                && ray_support.acceleration
+                && (graphics_compute || has_compute_queue);
             let sparse_queues = super::queue_support::sparse_queues(
                 sparse_features,
                 family_info.queue_flags,
@@ -1012,7 +1015,7 @@ impl InstanceBackend for Vulkan {
                     multiview,
                     multi_queue: has_compute_queue,
                     sparse: sparse_image && timeline_semaphore,
-                    ray: ray_support.pipeline && ray_support.acceleration,
+                    ray: ray_pipeline,
                     acceleration_structure: ray_support.acceleration,
                     acceleration_structure_update: ray_support.acceleration
                         && (graphics_compute || has_compute_queue),
@@ -1082,6 +1085,16 @@ impl InstanceBackend for Vulkan {
                         }])
                     },
                     limits: DeviceLimits {
+                        max_ray_dispatch_count: if ray_pipeline {
+                            ray_support.max_dispatch_invocations
+                        } else {
+                            0
+                        },
+                        max_ray_recursion_depth: if ray_pipeline {
+                            ray_support.max_recursion_depth
+                        } else {
+                            0
+                        },
                         max_bind_groups: limits.max_bound_descriptor_sets,
                         max_bindings_per_group: core11_properties.max_per_set_descriptors,
                         max_color_attachments: limits.max_color_attachments,

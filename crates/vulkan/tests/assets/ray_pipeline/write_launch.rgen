@@ -1,0 +1,19 @@
+#version 460
+#extension GL_EXT_ray_tracing : require
+
+// glslangValidator --target-env vulkan1.2 -V write_launch.rgen -o write_launch.spv
+layout(set = 0, binding = 0, std430) buffer Output {
+    uint values[];
+} output_buffer;
+
+layout(shaderRecordEXT, std430) buffer Record {
+    uint base;
+} shader_record;
+
+layout(constant_id = 0) const uint bias = 0u;
+
+void main() {
+    uint index = (gl_LaunchIDEXT.z * gl_LaunchSizeEXT.y + gl_LaunchIDEXT.y)
+               * gl_LaunchSizeEXT.x + gl_LaunchIDEXT.x;
+    output_buffer.values[index] = shader_record.base + bias + index;
+}

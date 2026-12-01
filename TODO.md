@@ -1295,6 +1295,20 @@ The `ray_ownership_gpu` fixture verifies ray-query output in both directions
 between native graphics and compute families and rejects a fragment scope
 on the compute-only lane. Same-family transitions use the existing route.
 
+### Vulkan ray pipeline and dispatch admission
+
+**Verified:** Vulkan publishes native recursion and dispatch invocation
+limits. Pipeline checks and native creation share descriptor admission.
+Trace support and recording share the axis, invocation and shader-table
+checks. The `ray_pipeline_gpu` fixture reads back a depth-zero raygen
+dispatch using native shader-record data and specialization, and confirms
+each empty axis preserves the GPU output.
+
+**Open:** Zero-stride optional shader tables still need Vulkan verification.
+Reopen with a traced scene that actually selects the same miss, hit, or
+callable record at multiple indices. Raygen continues to require one
+nonempty record.
+
 ### Vulkan GPU-generated TLAS instances
 
 **Verified:** GPU-written records feed one native pack dispatch, followed by
