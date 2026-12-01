@@ -67,13 +67,28 @@ pub(crate) fn sizes(
     desc: &api::AccelerationDesc<Vulkan>,
     compactable: bool,
 ) -> Result<api::AccelerationSizes> {
+    sizes_for_inputs(device, &Inputs::new(desc, 0)?, compactable)
+}
+
+pub(super) fn gpu_tlas_sizes(
+    device: &VulkanDevice,
+    layout: api::GpuTlasLayout,
+) -> Result<api::AccelerationSizes> {
+    super::gpu_tlas::pack_cost(device, layout.count, 0)?;
+    sizes_for_inputs(device, &Inputs::tlas(layout, 0)?, false)
+}
+
+fn sizes_for_inputs(
+    device: &VulkanDevice,
+    input: &Inputs,
+    compactable: bool,
+) -> Result<api::AccelerationSizes> {
     let loader = &device
         .0
         .ray_loaders
         .as_ref()
         .ok_or(Error::Unsupported("Vulkan acceleration structures"))?
         .acceleration;
-    let input = Inputs::new(desc, 0)?;
     let support = device.0.ray_support;
     let total = input
         .counts
@@ -93,7 +108,7 @@ pub(crate) fn sizes(
     unsafe {
         loader.get_acceleration_structure_build_sizes(
             vk::AccelerationStructureBuildTypeKHR::DEVICE,
-            &build_info(&input, compactable),
+            &build_info(input, compactable),
             &input.counts,
             &mut result,
         )
@@ -113,7 +128,7 @@ pub(crate) fn create(
     compactable: bool,
 ) -> Result<VulkanAcceleration> {
     let size = sizes(device, desc, compactable)?.storage_bytes;
-    let top = matches!(desc.input, api::AccelerationInput::Tlas(_));
+    let top = !matches!(desc.input, api::AccelerationInput::Blas(_));
     allocate(device, size, top, compactable)
 }
 
@@ -221,12 +236,13 @@ pub(super) fn record_build(
         return Err(Error::Unsupported("Vulkan acceleration update input"));
     }
     let sizes = sizes(&encoder.owner, desc, dst.0.compactable)?;
+    let top = !matches!(desc.input, api::AccelerationInput::Blas(_));
     if !scratch.0.usage.contains(api::BufferUsage::ACCEL_SCRATCH)
         || scratch.0.size < sizes.scratch_bytes
         // In-place UPDATE retains the storage layout of the accepted source,
         // including compact copies. A fresh BUILD requires the prebuild bound.
         || (!update && dst.0.size < sizes.storage_bytes)
-        || dst.0.top != matches!(desc.input, api::AccelerationInput::Tlas(_))
+        || dst.0.top != top
     {
         return Err(Error::InvalidRange);
     }
@@ -236,6 +252,18 @@ pub(super) fn record_build(
     }
     let mut instance_address = 0;
     let mut children = Vec::new();
+    let packed = if let api::AccelerationInput::PackedTlas(instances) = &desc.input {
+        // SAFETY: Core checked the packed input's device identity.
+        let packed = unsafe { instances.native_ref() };
+        instance_address = packed.records.device_address()?;
+        if instance_address % 16 != 0 {
+            return Err(Error::InvalidRange);
+        }
+        children.extend(packed.blas.iter().cloned());
+        Some(packed)
+    } else {
+        None
+    };
     if let api::AccelerationInput::Tlas(instances) = &desc.input {
         let mut data = Vec::with_capacity(instances.len());
         for instance in instances {
@@ -336,7 +364,11 @@ pub(super) fn record_build(
         };
         encoder.uploads.push(upload);
     }
-    let input = Inputs::new(desc, instance_address)?;
+    let mut input = Inputs::new(desc, instance_address)?;
+    if let Some(packed) = packed {
+        input.buffers.push(packed.records.clone());
+        input.prepared.push(packed.id.clone());
+    }
     let mut info = build_info(&input, dst.0.compactable)
         .dst_acceleration_structure(dst.0.native)
         .scratch_data(vk::DeviceOrHostAddressKHR {
@@ -365,10 +397,16 @@ pub(super) fn record_build(
     unsafe { loader.cmd_build_acceleration_structures(encoder.command, &[info], &[&ranges]) };
     encoder.buffers.extend(input.buffers);
     encoder.buffers.push(scratch.clone());
-    encoder.accelerations.extend(children.iter().cloned());
     encoder.accelerations.push(dst.clone());
-    let mut blas = Vec::new();
-    extend_unique(&mut blas, children);
+    let blas = if packed.is_some() {
+        // The pack already deduplicated its owned BLAS table.
+        children
+    } else {
+        encoder.accelerations.extend(children.iter().cloned());
+        let mut blas = Vec::new();
+        extend_unique(&mut blas, children);
+        blas
+    };
     encoder
         .ray_ops
         .push(RecordedRayOp::Build(RecordedAccelerationBuild {
@@ -378,7 +416,8 @@ pub(super) fn record_build(
             segment: encoder.external_segments.len(),
             signature,
             update,
-            snapshots: input.snapshots,
+            prepared: input.prepared,
+            validate_blas: packed.is_some(),
             measurement: None,
             copy_source: None,
         }));

@@ -1,7 +1,7 @@
 //! Vulkan acceleration-structure geometry and backing input validation.
 
 use super::super::{Vulkan, VulkanBuffer};
-use super::index_snapshot::SnapshotId;
+use super::prepared_input::PreparedInputId;
 use ash::vk;
 use fluxel_rhi_core::api::{self, Error, Result};
 
@@ -9,7 +9,7 @@ pub(super) struct Inputs {
     pub(super) geometries: Vec<vk::AccelerationStructureGeometryKHR<'static>>,
     pub(super) counts: Vec<u32>,
     pub(super) buffers: Vec<VulkanBuffer>,
-    pub(super) snapshots: Vec<SnapshotId>,
+    pub(super) prepared: Vec<PreparedInputId>,
     pub(super) top: bool,
     flags: vk::BuildAccelerationStructureFlagsKHR,
 }
@@ -43,31 +43,54 @@ fn checked_address(
     Ok(address)
 }
 impl Inputs {
+    pub(super) fn tlas(layout: api::GpuTlasLayout, address: u64) -> Result<Self> {
+        if layout.count == 0 {
+            return Err(Error::InvalidRange);
+        }
+        let data = vk::AccelerationStructureGeometryInstancesDataKHR::default()
+            .array_of_pointers(false)
+            .data(vk::DeviceOrHostAddressConstKHR {
+                device_address: address,
+            });
+        Ok(Self {
+            geometries: vec![
+                vk::AccelerationStructureGeometryKHR::default()
+                    .geometry_type(vk::GeometryTypeKHR::INSTANCES)
+                    .geometry(vk::AccelerationStructureGeometryDataKHR { instances: data }),
+            ],
+            counts: vec![layout.count],
+            buffers: Vec::new(),
+            prepared: Vec::new(),
+            top: true,
+            flags: build_flags(layout.fast_trace, layout.allow_update),
+        })
+    }
+
     pub(super) fn new(desc: &api::AccelerationDesc<Vulkan>, instance_address: u64) -> Result<Self> {
         let mut geometries = Vec::new();
         let mut counts = Vec::new();
         let mut buffers = Vec::new();
-        let mut snapshots = Vec::new();
-        let top = match &desc.input {
+        let mut prepared = Vec::new();
+        match &desc.input {
             api::AccelerationInput::Tlas(instances) => {
-                if instances.is_empty() {
-                    return Err(Error::InvalidRange);
-                }
-                counts.push(u32::try_from(instances.len()).map_err(|_| Error::InvalidRange)?);
-                let data = vk::AccelerationStructureGeometryInstancesDataKHR::default()
-                    .array_of_pointers(false)
-                    .data(vk::DeviceOrHostAddressConstKHR {
-                        device_address: instance_address,
-                    });
-                geometries.push(
-                    vk::AccelerationStructureGeometryKHR::default()
-                        .geometry_type(vk::GeometryTypeKHR::INSTANCES)
-                        .geometry(vk::AccelerationStructureGeometryDataKHR { instances: data }),
+                return Self::tlas(
+                    api::GpuTlasLayout {
+                        count: u32::try_from(instances.len()).map_err(|_| Error::InvalidRange)?,
+                        fast_trace: desc.fast_trace,
+                        allow_update: desc.allow_update,
+                    },
+                    instance_address,
                 );
-                true
             }
-            api::AccelerationInput::PackedTlas(_) => {
-                return Err(Error::Unsupported("Vulkan GPU-produced TLAS"));
+            api::AccelerationInput::PackedTlas(instances) => {
+                return Self::tlas(
+                    api::GpuTlasLayout {
+                        count: instances.count(),
+                        fast_trace: desc.fast_trace,
+                        allow_update: desc.allow_update,
+                    },
+                    instance_address,
+                );
             }
             api::AccelerationInput::Blas(items) => {
                 if items.is_empty() {
@@ -174,7 +197,7 @@ impl Inputs {
                                 } => {
                                     // SAFETY: Core checked snapshot provenance. Builds only read its storage.
                                     let snapshot = unsafe { indices.native_ref() };
-                                    snapshots.push(snapshot.id.clone());
+                                    prepared.push(snapshot.id.clone());
                                     Some((&snapshot.storage, 0, indices.count(), indices.format()))
                                 }
                                 _ => unreachable!("triangle geometry"),
@@ -275,24 +298,15 @@ impl Inputs {
                         }
                     }
                 }
-                false
             }
-        };
-        let mut flags = if desc.fast_trace {
-            vk::BuildAccelerationStructureFlagsKHR::PREFER_FAST_TRACE
-        } else {
-            vk::BuildAccelerationStructureFlagsKHR::PREFER_FAST_BUILD
-        };
-        if desc.allow_update {
-            flags |= vk::BuildAccelerationStructureFlagsKHR::ALLOW_UPDATE;
         }
         Ok(Self {
             geometries,
             counts,
             buffers,
-            snapshots,
-            top,
-            flags,
+            prepared,
+            top: false,
+            flags: build_flags(desc.fast_trace, desc.allow_update),
         })
     }
     pub(super) fn info(&self) -> vk::AccelerationStructureBuildGeometryInfoKHR<'_> {
@@ -306,4 +320,16 @@ impl Inputs {
             .mode(vk::BuildAccelerationStructureModeKHR::BUILD)
             .geometries(&self.geometries)
     }
+}
+
+fn build_flags(fast_trace: bool, allow_update: bool) -> vk::BuildAccelerationStructureFlagsKHR {
+    let mut flags = if fast_trace {
+        vk::BuildAccelerationStructureFlagsKHR::PREFER_FAST_TRACE
+    } else {
+        vk::BuildAccelerationStructureFlagsKHR::PREFER_FAST_BUILD
+    };
+    if allow_update {
+        flags |= vk::BuildAccelerationStructureFlagsKHR::ALLOW_UPDATE;
+    }
+    flags
 }

@@ -1,7 +1,7 @@
 //! Immutable input shapes for native in-place acceleration updates.
 
 use super::super::Vulkan;
-use super::index_snapshot::SnapshotId;
+use super::prepared_input::PreparedInputId;
 use fluxel_rhi_core::api;
 
 #[derive(Eq, PartialEq)]
@@ -13,7 +13,7 @@ pub(super) struct RefitSignature {
 
 #[derive(Eq, PartialEq)]
 enum Shape {
-    Tlas(usize),
+    Tlas { count: usize, all_null: bool },
     Blas(Vec<Geometry>),
 }
 
@@ -24,7 +24,7 @@ enum Geometry {
         format: api::VertexFormat,
         stride: u64,
         opaque: bool,
-        indices: Option<SnapshotId>,
+        indices: Option<PreparedInputId>,
         // Vulkan retains transform presence across an update. The buffer and
         // matrix values can change.
         transformed: bool,
@@ -45,14 +45,24 @@ impl RefitSignature {
             return None;
         }
         let shape = match &desc.input {
-            api::AccelerationInput::Tlas(instances) => Shape::Tlas(instances.len()),
+            api::AccelerationInput::Tlas(instances) => Shape::Tlas {
+                count: instances.len(),
+                all_null: false,
+            },
             api::AccelerationInput::Blas(geometries) => Shape::Blas(
                 geometries
                     .iter()
                     .map(Geometry::from_geometry)
                     .collect::<Option<_>>()?,
             ),
-            api::AccelerationInput::PackedTlas(_) => return None,
+            api::AccelerationInput::PackedTlas(instances) => {
+                // SAFETY: Core validated the packed input's device identity.
+                let packed = unsafe { instances.native_ref() };
+                Shape::Tlas {
+                    count: instances.count() as usize,
+                    all_null: packed.blas.is_empty(),
+                }
+            }
         };
         Some(Self {
             fast_trace: desc.fast_trace,

@@ -279,6 +279,24 @@ queue dependency. For traversal the caller transfers the TLAS and each BLAS
 the receiving family may access. Same-family operations use the ordinary
 acceleration transition and any required queue waits.
 
+GPU TLAS packing is a single explicit compute dispatch over Core's 64-byte
+logical records. The caller orders the record producer and places the source
+range in compute shader-read access. The private output is a native instance
+array, with each typed BLAS address uploaded as two 32-bit words. It can feed a
+later build or compatible refit. The backend supplies visibility for the
+private dispatch output on the same queue. The caller provides any
+cross-queue wait and transfers caller-owned acceleration structures where
+required.
+
+The native build retains all selectable BLAS entries. Submission requires the
+pack and every BLAS build to have been accepted or ordered before the TLAS
+build. Invalid records use an identity transform and zero traversal mask.
+A scaled determinant check excludes degenerate Vulkan instance transforms.
+A nonempty table supplies a valid fallback address to preserve native
+instance activity for refit. An empty table produces null references.
+Vulkan refits preserve instance count and native activity, including when
+switching between CPU instances and a nonempty GPU table.
+
 The Core BC, ETC2/EAC, and ASTC format families have device-checked public
 routes. GPU validation remains format- and device-dependent; the current
 Vulkan GPU fixture covers BC1 block copies. ETC2/EAC and ASTC require a

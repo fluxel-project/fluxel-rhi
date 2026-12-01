@@ -1295,6 +1295,15 @@ The `ray_ownership_gpu` fixture verifies ray-query output in both directions
 between native graphics and compute families and rejects a fragment scope
 on the compute-only lane. Same-family transitions use the existing route.
 
+### Vulkan GPU-generated TLAS instances
+
+**Verified:** GPU-written records feed one native pack dispatch, followed by
+an explicitly ordered Vulkan TLAS build or refit. The hardware fixture
+`gpu_tlas_pack_gpu` covers the typed BLAS table, nonzero source offsets,
+invalid-record exclusion, null references from an empty table, refit across
+accepted packs, and compute-to-graphics build ordering. Submission rejects
+an unaccepted pack and an unbuilt BLAS before handoff.
+
 ### Vulkan acceleration size outputs and BLAS compaction
 
 **Status:** Measured builds and refits can report a compacted size after their

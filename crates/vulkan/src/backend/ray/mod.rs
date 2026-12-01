@@ -3,8 +3,10 @@ mod acceleration;
 mod compaction;
 mod copy;
 mod geometry;
+pub(crate) mod gpu_tlas;
 mod index_snapshot;
 mod measurement;
+mod prepared_input;
 mod refit;
 pub(crate) mod retention;
 pub(crate) use retention::RecordedRayOp;
@@ -23,10 +25,11 @@ pub use pipeline::VulkanRayPipeline;
 pub struct VulkanRay;
 impl fluxel_rhi_core::backend::RayOps<Vulkan> for VulkanRay {
     type NativeIndexSnapshot = index_snapshot::VulkanIndexSnapshot;
-    type NativePackedTlas = ();
+    type NativePackedTlas = gpu_tlas::VulkanPackedTlas;
     const AVAILABLE: bool = true;
     const ACCELERATION_CLONE_AVAILABLE: bool = true;
     const INDEX_SNAPSHOTS_AVAILABLE: bool = true;
+    const GPU_TLAS_AVAILABLE: bool = true;
     type PipelineFuture<'a> = super::cold_worker::ColdFuture<VulkanRayPipeline>;
     fn create_pipeline<'a>(
         device: &'a VulkanDevice,
@@ -120,10 +123,41 @@ impl fluxel_rhi_core::backend::RayOps<Vulkan> for VulkanRay {
     ) -> Result<Self::NativeIndexSnapshot> {
         let snapshot = index_snapshot::record(encoder, source, range)?;
         encoder.ray_ops.push(RecordedRayOp::Initialize {
-            snapshot: snapshot.id.clone(),
+            input: snapshot.id.clone(),
             segment: encoder.external_segments.len(),
         });
         Ok(snapshot)
+    }
+    fn gpu_tlas_pack_cost(
+        device: &VulkanDevice,
+        count: u32,
+        blas_count: u32,
+    ) -> Result<api::GpuTlasPackCost> {
+        gpu_tlas::pack_cost(device, count, blas_count)
+    }
+    fn gpu_tlas_sizes(
+        device: &VulkanDevice,
+        layout: api::GpuTlasLayout,
+    ) -> Result<api::AccelerationSizes> {
+        acceleration::gpu_tlas_sizes(device, layout)
+    }
+    fn create_gpu_tlas(
+        device: &VulkanDevice,
+        layout: api::GpuTlasLayout,
+    ) -> Result<VulkanAcceleration> {
+        let size = acceleration::gpu_tlas_sizes(device, layout)?.storage_bytes;
+        acceleration::allocate(device, size, true, false)
+    }
+    fn pack_tlas_instances(
+        encoder: &mut VulkanEncoder,
+        desc: &api::GpuTlasPackDesc<'_, Vulkan>,
+    ) -> Result<Self::NativePackedTlas> {
+        let packed = gpu_tlas::record(encoder, desc)?;
+        encoder.ray_ops.push(RecordedRayOp::Initialize {
+            input: packed.id.clone(),
+            segment: encoder.external_segments.len(),
+        });
+        Ok(packed)
     }
     fn trace(
         encoder: &mut VulkanEncoder,

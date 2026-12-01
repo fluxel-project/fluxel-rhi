@@ -14,12 +14,33 @@ const QUERY: &[u8] = br#"
 }
 "#;
 
+#[allow(dead_code)]
 pub(super) fn query_and_readback(
+    device: &Device<Vulkan>,
+    lane: LaneId,
+    encoder: CommandEncoder<Vulkan>,
+    tlas: AccelerationStructure<Vulkan>,
+    producer: Option<(LaneId, RecordedWork<Vulkan>, AccessScope)>,
+    ordinal: u64,
+) {
+    query_and_readback_expected(
+        device,
+        lane,
+        encoder,
+        tlas,
+        producer,
+        [255, 0, 0, 255],
+        ordinal,
+    );
+}
+
+pub(super) fn query_and_readback_expected(
     device: &Device<Vulkan>,
     lane: LaneId,
     mut encoder: CommandEncoder<Vulkan>,
     tlas: AccelerationStructure<Vulkan>,
     producer: Option<(LaneId, RecordedWork<Vulkan>, AccessScope)>,
+    expected: [u8; 4],
     ordinal: u64,
 ) {
     let texture = device
@@ -256,7 +277,7 @@ pub(super) fn query_and_readback(
     let bytes = unsafe { block(device.read_after(ticket, &point)).unwrap().bytes };
     assert_eq!(
         &bytes[..4],
-        &[255, 0, 0, 255],
-        "ray query {ordinal} must hit the triangle"
+        &expected,
+        "ray query {ordinal} readback differs"
     );
 }

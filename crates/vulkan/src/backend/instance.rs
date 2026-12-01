@@ -831,6 +831,8 @@ impl InstanceBackend for Vulkan {
                     graphics_sparse_binding: sparse_queues.graphics_binding,
                     graphics_compute,
                     max_compute_workgroups: limits.max_compute_work_group_count,
+                    storage_buffer_alignment: limits.min_storage_buffer_offset_alignment.max(1),
+                    max_storage_buffer_range: u64::from(limits.max_storage_buffer_range),
                     max_compute_workgroup_size: limits.max_compute_work_group_size,
                     max_compute_workgroup_invocations: limits.max_compute_work_group_invocations,
                     texture_compression_astc_hdr: enabled13.texture_compression_astc_hdr
@@ -891,6 +893,7 @@ impl InstanceBackend for Vulkan {
                     mesh,
                     ray_support,
                     ray_loaders,
+                    tlas_pack_cache: Default::default(),
                     shader_clip_distance,
                     multi_draw_indirect,
                     draw_indirect_count,

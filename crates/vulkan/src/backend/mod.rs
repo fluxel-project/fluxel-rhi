@@ -164,6 +164,8 @@ struct DeviceState {
     graphics_sparse_binding: bool,
     graphics_compute: bool,
     max_compute_workgroups: [u32; 3],
+    storage_buffer_alignment: u64,
+    max_storage_buffer_range: u64,
     max_compute_workgroup_size: [u32; 3],
     max_compute_workgroup_invocations: u32,
     /// Raw device-owned queue timelines. Wrappers retained by submitted jobs
@@ -182,6 +184,7 @@ struct DeviceState {
     mesh: Option<mesh::MeshDevice>,
     ray_support: ray::probe::RaySupport,
     ray_loaders: Option<ray::probe::RayLoaders>,
+    tlas_pack_cache: ray::gpu_tlas::TlasPackCache,
     sparse_image: bool,
     timeline_semaphore: bool,
     shader_clip_distance: bool,
@@ -381,6 +384,7 @@ impl Drop for DeviceState {
         self.default_resource_pool.clear();
         self.command_pools.clear();
         self.descriptor_pools.clear();
+        self.tlas_pack_cache.clear();
         if let Some(timelines) = self.queue_timelines.take() {
             for timeline in timelines {
                 // SAFETY: no wrapper outlives this final DeviceState owner;

@@ -21,6 +21,8 @@ pub(super) struct FrameCapture {
 }
 
 pub struct VulkanEncoder {
+    // The private descriptor leases must drop before the device owners below.
+    pub(super) tlas_pack_bindings: Vec<super::ray::gpu_tlas::PackBindings>,
     pub(super) owner: VulkanDevice,
     pub(super) lane: fluxel_rhi_core::api::LaneId,
     pub(super) device: Arc<DeviceState>,
@@ -139,6 +141,7 @@ impl VulkanEncoder {
             mesh_pipelines: Vec::new(),
             accelerations: Vec::new(),
             ray_ops: Vec::new(),
+            tlas_pack_bindings: Vec::new(),
             ray_pipelines: Vec::new(),
             ray_layout_state: None,
             pipelines: Vec::new(),

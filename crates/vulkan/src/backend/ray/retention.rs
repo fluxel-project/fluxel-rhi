@@ -7,7 +7,7 @@
 //! secondary command can be consumed by an inline ray query.
 
 use super::{
-    Vulkan, VulkanAcceleration, compaction::CompactionReceipt, index_snapshot::SnapshotId,
+    Vulkan, VulkanAcceleration, compaction::CompactionReceipt, prepared_input::PreparedInputId,
     refit::RefitSignature,
 };
 use crate::backend::submit::{Completion, RecordedWork};
@@ -20,7 +20,7 @@ use std::{
 /// Ordered acceleration operations in one recorded encoder.
 pub(crate) enum RecordedRayOp {
     Initialize {
-        snapshot: SnapshotId,
+        input: PreparedInputId,
         segment: usize,
     },
     Build(RecordedAccelerationBuild),
@@ -42,7 +42,8 @@ pub(crate) struct RecordedAccelerationBuild {
     pub(crate) segment: usize,
     pub(super) signature: Option<Arc<RefitSignature>>,
     pub(super) update: bool,
-    pub(super) snapshots: Vec<SnapshotId>,
+    pub(super) prepared: Vec<PreparedInputId>,
+    pub(super) validate_blas: bool,
     pub(super) measurement: Option<Arc<CompactionReceipt>>,
     pub(super) copy_source: Option<CopySource>,
 }
@@ -115,7 +116,7 @@ pub(crate) fn validate_steps(steps: &[BoundStep<Vulkan>]) -> Result<()> {
     if !operations.clone().any(|op| match op {
         RecordedRayOp::Initialize { .. } => true,
         RecordedRayOp::Build(build) => {
-            build.update || !build.snapshots.is_empty() || build.copy_source.is_some()
+            build.update || !build.prepared.is_empty() || build.copy_source.is_some()
         }
     }) {
         return Ok(());
@@ -124,8 +125,8 @@ pub(crate) fn validate_steps(steps: &[BoundStep<Vulkan>]) -> Result<()> {
     let mut pending = HashMap::<_, Option<Arc<RefitSignature>>>::new();
     for operation in operations {
         let build = match operation {
-            RecordedRayOp::Initialize { snapshot, .. } => {
-                if !snapshot.is_pending() || !initialized.insert(snapshot.key()) {
+            RecordedRayOp::Initialize { input, .. } => {
+                if !input.is_pending() || !initialized.insert(input.key()) {
                     return Err(Error::InvalidState);
                 }
                 continue;
@@ -133,9 +134,17 @@ pub(crate) fn validate_steps(steps: &[BoundStep<Vulkan>]) -> Result<()> {
             RecordedRayOp::Build(build) => build,
         };
         if build
-            .snapshots
+            .prepared
             .iter()
-            .any(|snapshot| !snapshot.is_accepted() && !initialized.contains(&snapshot.key()))
+            .any(|input| !input.is_accepted() && !initialized.contains(&input.key()))
+        {
+            return Err(Error::InvalidState);
+        }
+        if build.validate_blas
+            && build
+                .blas
+                .iter()
+                .any(|blas| !pending.contains_key(&Arc::as_ptr(&blas.0)) && !accepted(blas).built)
         {
             return Err(Error::InvalidState);
         }
@@ -190,7 +199,7 @@ pub(crate) fn invalidate_segment(work: &RecordedWork, segment: usize) {
         .filter(|operation| operation.segment() == segment)
     {
         match operation {
-            RecordedRayOp::Initialize { snapshot, .. } => snapshot.invalidate(),
+            RecordedRayOp::Initialize { input, .. } => input.invalidate(),
             RecordedRayOp::Build(build) => {
                 let mut committed = accepted(&build.target);
                 committed.built = false;
@@ -214,8 +223,8 @@ pub(crate) fn publish_segment(work: &RecordedWork, segment: usize) {
         .filter(|operation| operation.segment() == segment)
     {
         let build = match operation {
-            RecordedRayOp::Initialize { snapshot, .. } => {
-                snapshot.accept();
+            RecordedRayOp::Initialize { input, .. } => {
+                input.accept();
                 continue;
             }
             RecordedRayOp::Build(build) => build,
@@ -270,11 +279,22 @@ pub(crate) fn pin_batch(work: &mut [super::super::submit::RecordedWork]) {
         return;
     }
     let mut dependencies = Vec::new();
+    let mut seen: HashSet<_> = work[0]
+        .encoder
+        .accelerations
+        .iter()
+        .map(|owner| Arc::as_ptr(&owner.0))
+        .collect();
+    let mut pin = |owner: VulkanAcceleration| {
+        if seen.insert(Arc::as_ptr(&owner.0)) {
+            dependencies.push(owner);
+        }
+    };
     for record in work.iter() {
         for group in &record.encoder.groups {
             for acceleration in group.accelerations() {
                 if acceleration.0.top {
-                    extend_unique(&mut dependencies, committed(acceleration));
+                    committed(acceleration).into_iter().for_each(&mut pin);
                 }
             }
         }
@@ -282,19 +302,19 @@ pub(crate) fn pin_batch(work: &mut [super::super::submit::RecordedWork]) {
             for group in secondary.groups() {
                 for acceleration in group.accelerations() {
                     if acceleration.0.top {
-                        extend_unique(&mut dependencies, committed(acceleration));
+                        committed(acceleration).into_iter().for_each(&mut pin);
                     }
                 }
             }
         }
         for operation in &record.encoder.ray_ops {
             if let RecordedRayOp::Build(build) = operation {
-                extend_unique(&mut dependencies, build.blas.clone());
+                build.blas.iter().cloned().for_each(&mut pin);
                 if let Some(CopySource::Clone(source)) = &build.copy_source {
                     if source.0.top {
                         // A later submission may replace this TLAS's accepted
                         // children while this native copy is still in flight.
-                        extend_unique(&mut dependencies, committed(source));
+                        committed(source).into_iter().for_each(&mut pin);
                     }
                 }
             }
@@ -303,5 +323,5 @@ pub(crate) fn pin_batch(work: &mut [super::super::submit::RecordedWork]) {
     // This encoder is retained by the terminal fence (or leaked for an
     // indeterminate handoff), bounding the union to this native batch rather
     // than accumulating it in TLAS state forever.
-    extend_unique(&mut work[0].encoder.accelerations, dependencies);
+    work[0].encoder.accelerations.extend(dependencies);
 }

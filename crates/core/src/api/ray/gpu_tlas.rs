@@ -77,9 +77,12 @@ pub(super) fn validate_tlas_count(count: u32, limit: u32) -> Result<()> {
 }
 
 impl<B: Backend> RayDomain<'_, B> {
-    /// Reports whether this device can pack GPU-produced TLAS records.
+    /// Reports whether this device can pack GPU-produced TLAS records on a
+    /// compute-capable lane.
     pub fn supports_gpu_tlas(&self) -> bool {
-        self.device.caps.acceleration_structure && B::Ray::GPU_TLAS_AVAILABLE
+        self.device.caps.acceleration_structure
+            && self.device.caps.compute
+            && B::Ray::GPU_TLAS_AVAILABLE
     }
 
     fn require_gpu_tlas(&self, count: u32) -> Result<()> {

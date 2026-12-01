@@ -4,13 +4,7 @@
 //! compute families.  It avoids a hidden queue-ownership policy, while Core
 //! remains responsible for the source transition and all cross-queue ordering.
 
-use std::{
-    ops::Range,
-    sync::{
-        Arc,
-        atomic::{AtomicU8, Ordering},
-    },
-};
+use std::ops::Range;
 
 use ash::vk;
 use fluxel_rhi_core::{
@@ -19,59 +13,12 @@ use fluxel_rhi_core::{
 };
 
 use super::super::{Vulkan, VulkanBuffer, VulkanEncoder, resource};
-
-const PENDING: u8 = 0;
-const ACCEPTED: u8 = 1;
-const INVALID: u8 = 2;
-
-/// Identity and publication state for one immutable native copy.
-///
-/// The token retains its allocation identity through build preflight and the
-/// accepted build signature. Snapshot storage has separate ownership.
-#[derive(Clone)]
-pub(crate) struct SnapshotId(Arc<AtomicU8>);
-
-impl SnapshotId {
-    fn new() -> Self {
-        Self(Arc::new(AtomicU8::new(PENDING)))
-    }
-
-    pub(super) fn key(&self) -> usize {
-        Arc::as_ptr(&self.0) as usize
-    }
-
-    pub(super) fn is_pending(&self) -> bool {
-        self.0.load(Ordering::Acquire) == PENDING
-    }
-
-    pub(super) fn is_accepted(&self) -> bool {
-        self.0.load(Ordering::Acquire) == ACCEPTED
-    }
-
-    pub(super) fn accept(&self) {
-        let previous =
-            self.0
-                .compare_exchange(PENDING, ACCEPTED, Ordering::AcqRel, Ordering::Acquire);
-        debug_assert!(previous.is_ok(), "snapshot initialization was preflighted");
-    }
-
-    pub(super) fn invalidate(&self) {
-        self.0.store(INVALID, Ordering::Release);
-    }
-}
-
-impl PartialEq for SnapshotId {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl Eq for SnapshotId {}
+use super::prepared_input::PreparedInputId;
 
 #[derive(Clone)]
 pub struct VulkanIndexSnapshot {
     pub(super) storage: VulkanBuffer,
-    pub(super) id: SnapshotId,
+    pub(super) id: PreparedInputId,
 }
 
 pub(super) fn record(
@@ -134,6 +81,6 @@ pub(super) fn record(
 
     Ok(VulkanIndexSnapshot {
         storage,
-        id: SnapshotId::new(),
+        id: PreparedInputId::new(),
     })
 }

@@ -71,7 +71,8 @@ pub(super) fn record(
             segment: encoder.external_segments.len(),
             signature,
             update: false,
-            snapshots: Vec::new(),
+            prepared: Vec::new(),
+            validate_blas: false,
             measurement: None,
             copy_source: Some(source),
         }));
