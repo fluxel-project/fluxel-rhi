@@ -48,6 +48,7 @@ pub struct CommandEncoder<B: CommandBackend> {
     pub(crate) direct_texture_upload: bool,
     pub(crate) native_interop: bool,
     shading_rate_image: bool,
+    acceleration_queue_ownership: bool,
     pub(crate) debug_group_depth: u32,
 }
 impl<B: CommandBackend> CommandEncoder<B> {
@@ -85,6 +86,7 @@ impl<B: CommandBackend> CommandEncoder<B> {
                 .caps
                 .shading_rate
                 .is_some_and(|caps| caps.image.is_some()),
+            acceleration_queue_ownership: device.caps.acceleration_queue_ownership,
             debug_group_depth: 0,
         })
     }
@@ -130,8 +132,11 @@ impl<B: CommandBackend> CommandEncoder<B> {
         // Core validates provenance and lane endpoints only. It deliberately
         // does not inspect neighboring commands to infer missing transitions.
         for op in ops {
-            if !op.valid_for(self.device, self.lane) {
-                return Err(Error::WrongDevice);
+            op.validate_for(self.device, self.lane)?;
+            if !self.acceleration_queue_ownership
+                && matches!(op, ResourceTransition::AccelerationOwnership { .. })
+            {
+                return Err(Error::Unsupported("acceleration queue-family ownership"));
             }
             if !self.shading_rate_image
                 && matches!(op, ResourceTransition::Texture(barrier)

@@ -60,6 +60,8 @@ pub struct DeviceCapabilities {
     pub acceleration_structure: bool,
     /// In-place updates of previously built acceleration structures.
     pub acceleration_structure_update: bool,
+    /// Explicit acceleration structure ownership transfers between queue families.
+    pub acceleration_queue_ownership: bool,
     /// Triangle geometry can read a buffer-backed affine transform when built.
     pub acceleration_geometry_transform: bool,
     /// A build can write the resulting acceleration structure size to a buffer.

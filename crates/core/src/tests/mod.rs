@@ -14,6 +14,8 @@ use std::{
     },
 };
 
+#[path = "api/acceleration_ownership.rs"]
+mod acceleration_ownership;
 #[path = "api/binding_arrays.rs"]
 mod binding_arrays;
 #[path = "api/ergonomics.rs"]

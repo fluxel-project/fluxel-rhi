@@ -7,6 +7,8 @@
 //! transition selected by RenderGraph, and retained resource clones keep every
 //! referenced Vulkan handle live until the enclosing encoder completes.
 
+mod acceleration_ownership;
+
 use super::*;
 
 pub(super) fn record(
@@ -19,6 +21,15 @@ pub(super) fn record(
             | api::ResourceTransition::Acceleration { before, after, .. } => {
                 (before.stages, after.stages)
             }
+            api::ResourceTransition::AccelerationOwnership {
+                before,
+                after,
+                ownership,
+                ..
+            } => match ownership {
+                api::OwnershipTransfer::Release { .. } => (before.stages, api::StageMask::EMPTY),
+                api::OwnershipTransfer::Acquire { .. } => (api::StageMask::EMPTY, after.stages),
+            },
             api::ResourceTransition::Buffer(b) => (b.usage.from.stages, b.usage.to.stages),
             api::ResourceTransition::Texture(b) => (b.usage.from.stages, b.usage.to.stages),
             api::ResourceTransition::Aliasing { .. } => {
@@ -59,6 +70,12 @@ pub(super) fn record(
                     .accelerations
                     .push(unsafe { target.native_ref() }.clone());
             }
+            api::ResourceTransition::AccelerationOwnership {
+                target,
+                before,
+                after,
+                ownership,
+            } => acceleration_ownership::record(encoder, target, *before, *after, *ownership)?,
             api::ResourceTransition::Aliasing { before, after } => {
                 let memory = vk::MemoryBarrier::default()
                     .src_access_mask(vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE)

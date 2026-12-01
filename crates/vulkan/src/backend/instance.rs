@@ -1013,6 +1013,10 @@ impl InstanceBackend for Vulkan {
                     acceleration_structure: ray_support.acceleration,
                     acceleration_structure_update: ray_support.acceleration
                         && (graphics_compute || has_compute_queue),
+                    acceleration_queue_ownership: ray_support.acceleration
+                        && has_compute_queue
+                        && family != compute_family
+                        && (graphics_compute || ray_support.query),
                     acceleration_geometry_transform: ray_support.acceleration
                         && (graphics_compute || has_compute_queue),
                     acceleration_compaction_size: ray_support.acceleration

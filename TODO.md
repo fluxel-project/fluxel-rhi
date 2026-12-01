@@ -1287,17 +1287,13 @@ refit. Reopen that route only with a separately provable immutability contract.
 
 ### Vulkan acceleration queue-family ownership
 
-**Status:** Open. Vulkan acceleration storage is an exclusive native buffer.
-The current Core acceleration transition expresses execution and memory
-scopes but carries no queue-family ownership transfer for that storage.
-Caller-provided waits can order uses within one native family. Uses across
-distinct families still lack an ownership route.
-
-**Acceptance:** Define how callers explicitly release and acquire an
-acceleration structure across families, or qualify a storage sharing mode
-whose semantics cover the exposed lanes. Prove a build on one family and
-ordered traversal or copy on another with real GPU readback. Include a TLAS
-and its BLAS dependencies and retain same-family behavior.
+**Verified:** `ResourceTransition::AccelerationOwnership` transfers a
+whole exclusive acceleration allocation between distinct Vulkan queue
+families. The caller supplies a matching release/acquire pair and an explicit
+queue dependency for the TLAS and each BLAS needed by traversal.
+The `ray_ownership_gpu` fixture verifies ray-query output in both directions
+between native graphics and compute families and rejects a fragment scope
+on the compute-only lane. Same-family transitions use the existing route.
 
 ### Vulkan acceleration size outputs and BLAS compaction
 

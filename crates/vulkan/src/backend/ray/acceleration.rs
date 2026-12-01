@@ -42,6 +42,10 @@ impl Drop for AccelerationState {
     }
 }
 impl VulkanAcceleration {
+    pub(in crate::backend) fn backing_buffer(&self) -> vk::Buffer {
+        self.0.buffer
+    }
+
     pub(crate) fn address(&self) -> u64 {
         // SAFETY: the structure and enabled loader remain live through this call.
         unsafe {

@@ -163,6 +163,11 @@ RenderGraph and Renderer choose damage, redraw, and any pixel history they use.
 
 Explicit transitions and cross-lane waits are input to the plan. A wait orders execution only; it does not manufacture memory visibility or infer a missing barrier. Completion checkpoints, mapping, query publication, and CPU reads are separate operations with separate native evidence. This avoids treating a successful submit, process exit, or presentation call as proof that GPU work completed.
 
+Devices that report acceleration queue ownership accept explicit
+release/acquire barriers on an acceleration structure. Each operation covers
+one allocation. The plan orders the matching pair and supplies transfers for
+the BLAS dependencies it will traverse in the receiving family.
+
 The external domain can create a shared resource and return its typed owner
 and an independently owned export handle. Opening the handle does not order
 GPU work or transfer resource state. The bridge supplies matching import

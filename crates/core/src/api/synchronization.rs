@@ -193,13 +193,23 @@ pub enum ResourceTransition<'a, B: Backend> {
         before: AccessScope,
         after: AccessScope,
     },
+    /// Releases or acquires the entire acceleration allocation between native
+    /// queue families. Release uses `before`, acquire uses `after`. The caller
+    /// supplies matching barriers, queue ordering, and separate transfers for
+    /// any referenced BLAS used in the destination family.
+    AccelerationOwnership {
+        target: &'a AccelerationStructure<B>,
+        before: AccessScope,
+        after: AccessScope,
+        ownership: OwnershipTransfer,
+    },
     Aliasing {
         before: Option<AliasedResource<'a, B>>,
         after: Option<AliasedResource<'a, B>>,
     },
 }
 impl<B: Backend> ResourceTransition<'_, B> {
-    pub(crate) fn valid_for(&self, device: DeviceId, lane: LaneId) -> bool {
+    pub(crate) fn validate_for(&self, device: DeviceId, lane: LaneId) -> Result<()> {
         let ownership_ok = |o: Option<OwnershipTransfer>| {
             // Ownership is directional: release is issued by the source lane
             // and acquire by the destination. Core checks endpoints but leaves
@@ -214,14 +224,30 @@ impl<B: Backend> ResourceTransition<'_, B> {
             AliasedResource::Texture(x) => x.device == device,
             AliasedResource::Acceleration(x) => x.device == device,
         };
-        match self {
+        let valid = match self {
             Self::Global { .. } => true,
             Self::Buffer(x) => x.target.buffer.device == device && ownership_ok(x.ownership),
             Self::Texture(x) => x.target.texture.device == device && ownership_ok(x.ownership),
             Self::Acceleration { target, .. } => target.device == device,
+            Self::AccelerationOwnership {
+                target, ownership, ..
+            } => {
+                let (from, to, recording_lane) = match *ownership {
+                    OwnershipTransfer::Release { from, to } => (from, to, from),
+                    OwnershipTransfer::Acquire { from, to } => (from, to, to),
+                };
+                if target.device != device || from.device != device || to.device != device {
+                    return Err(Error::WrongDevice);
+                }
+                if recording_lane != lane || from == to {
+                    return Err(Error::WrongLane);
+                }
+                true
+            }
             Self::Aliasing { before, after } => {
                 before.as_ref().is_none_or(&resource_ok) && after.as_ref().is_none_or(resource_ok)
             }
-        }
+        };
+        valid.then_some(()).ok_or(Error::WrongDevice)
     }
 }

@@ -268,10 +268,16 @@ The source must have an accepted build or copy, including one ordered
 earlier in the packet. The clone inherits the refit shape and, for TLAS,
 retains the same referenced BLAS owners. Refit also requires the flags
 of the cloned build to match the destination's build configuration.
-The caller supplies write visibility and all queue dependencies. This route
-uses exclusive native storage within one queue family. See
-[the open ownership item](../../TODO.md#vulkan-acceleration-queue-family-ownership)
-for transfers between distinct native queue families.
+The caller supplies write visibility and all queue dependencies.
+
+Devices with distinct graphics and compute families can transfer exclusive
+acceleration storage with `ResourceTransition::AccelerationOwnership`.
+Both halves address the same entire backing buffer. A release applies its
+source access scope on the producing family. An acquire applies its
+destination scope on the receiving family after the caller's explicit
+queue dependency. For traversal the caller transfers the TLAS and each BLAS
+the receiving family may access. Same-family operations use the ordinary
+acceleration transition and any required queue waits.
 
 The Core BC, ETC2/EAC, and ASTC format families have device-checked public
 routes. GPU validation remains format- and device-dependent; the current

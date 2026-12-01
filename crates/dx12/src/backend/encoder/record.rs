@@ -381,6 +381,9 @@ impl fluxel_rhi_core::backend::CommandBackend for Dx12 {
                     }
                     encoder.accelerations.push(acceleration.clone());
                 }
+                api::ResourceTransition::AccelerationOwnership { .. } => {
+                    return Err(Error::Unsupported("DX12 acceleration queue ownership"));
+                }
                 api::ResourceTransition::Aliasing { before, after } => {
                     super::aliasing::record(encoder, before, after);
                 }

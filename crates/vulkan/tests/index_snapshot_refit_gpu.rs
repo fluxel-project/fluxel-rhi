@@ -240,7 +240,14 @@ fn run(format: IndexFormat, case: Case) {
     let (mut encoder, producer) = match case {
         Case::CrossQueue => {
             let producer = encoder.finish().unwrap();
-            (device.encoder(lane).unwrap(), Some((direct, producer)))
+            let destination = AccessScope {
+                stages: StageMask::ACCELERATION,
+                accesses: AccessMask::ACCEL_READ,
+            };
+            (
+                device.encoder(lane).unwrap(),
+                Some((direct, producer, destination)),
+            )
         }
         Case::SeparatePackets => {
             let point = submit_accepted(&device, direct, encoder.finish().unwrap(), 891_702);

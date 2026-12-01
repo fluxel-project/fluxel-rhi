@@ -76,6 +76,9 @@ fn validate_all(ops: &[ResourceTransition<'_, super::Metal>]) -> Result<()> {
                     return Err(Error::Unsupported("Metal acceleration transition scope"));
                 }
             }
+            ResourceTransition::AccelerationOwnership { .. } => {
+                return Err(Error::Unsupported("Metal acceleration queue ownership"));
+            }
         }
     }
     Ok(())
@@ -165,7 +168,9 @@ fn contains_untracked_resource(ops: &[ResourceTransition<'_, super::Metal>]) -> 
             );
             !tracked(resource)
         }
-        ResourceTransition::Global { .. } | ResourceTransition::Aliasing { .. } => false,
+        ResourceTransition::AccelerationOwnership { .. }
+        | ResourceTransition::Global { .. }
+        | ResourceTransition::Aliasing { .. } => false,
     })
 }
 

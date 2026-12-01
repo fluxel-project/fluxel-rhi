@@ -19,7 +19,7 @@ pub(super) fn query_and_readback(
     lane: LaneId,
     mut encoder: CommandEncoder<Vulkan>,
     tlas: AccelerationStructure<Vulkan>,
-    producer: Option<(LaneId, RecordedWork<Vulkan>)>,
+    producer: Option<(LaneId, RecordedWork<Vulkan>, AccessScope)>,
     ordinal: u64,
 ) {
     let texture = device
@@ -204,7 +204,7 @@ pub(super) fn query_and_readback(
     };
     let mut descriptors = Vec::new();
     let mut waits = Vec::new();
-    if let Some((producer_lane, _)) = &producer {
+    if let Some((producer_lane, _, producer_destination)) = &producer {
         descriptors.push(StepDesc {
             lane: *producer_lane,
             kind: StepKind::Commands,
@@ -212,10 +212,7 @@ pub(super) fn query_and_readback(
         });
         waits.push(StepWait {
             previous: StepId { plan: id, index: 0 },
-            destination: AccessScope {
-                stages: StageMask::ACCELERATION,
-                accesses: AccessMask::ACCEL_READ,
-            },
+            destination: *producer_destination,
         });
     }
     descriptors.push(StepDesc {
@@ -223,12 +220,12 @@ pub(super) fn query_and_readback(
         kind: StepKind::Commands,
         waits,
     });
-    // SAFETY: the optional predecessor carries the private snapshot copy, and
-    // the explicit wait makes it visible before any consumer acceleration read.
+    // SAFETY: the optional predecessor performs explicitly synchronized
+    // producer work before the consumer's declared wait scope.
     let plan = unsafe { SubmissionPlan::from_compiled(id, Arc::from(descriptors)) };
     let consumer = plan.step(usize::from(producer.is_some()));
     let mut steps = Vec::new();
-    if let Some((_, work)) = producer {
+    if let Some((_, work, _)) = producer {
         steps.push(BoundStep {
             step: plan.step(0),
             payload: StepPayload::Commands(vec![work]),
@@ -238,16 +235,22 @@ pub(super) fn query_and_readback(
         step: consumer,
         payload: StepPayload::Commands(vec![work]),
     });
-    let point = match unsafe {
+    let outcome = unsafe {
         device.queue().submit(SubmitPacket {
             plan,
             steps,
             completion: CompletionRequest::End,
         })
-    } {
-        SubmitOutcome::Accepted(receipt) => receipt.checkpoints.into_iter().next().unwrap().point,
-        _ => panic!("ray query submission {ordinal} rejected"),
     };
+    let SubmitOutcome::Accepted(receipt) = outcome else {
+        panic!("ray query submission {ordinal} rejected");
+    };
+    let point = receipt
+        .checkpoints
+        .into_iter()
+        .find(|checkpoint| checkpoint.covers.lane_frontiers.contains(&(lane, consumer)))
+        .expect("completion must cover ray-query consumer step")
+        .point;
     block(device.wait_completion(&point)).unwrap();
     // SAFETY: the accepted completion covers this readback ticket.
     let bytes = unsafe { block(device.read_after(ticket, &point)).unwrap().bytes };
