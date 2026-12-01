@@ -1311,6 +1311,15 @@ adapter.
 
 ## Evidence boundary
 
+DX12 example 13 (`13_multithreaded_recording`) has inspected original Present
+capture images at frames 0 and 8 on `881effa91e4b2ecc17724ad6645c1b0f7b33b65e`.
+The fleet moved as expected. RenderDoc replay exported blank images. A timed
+capture and discrete frame requests at 4, 40, and 90, with instrumentation
+on and off, yielded no additional frame. Reopen visual coverage when an
+updated or alternative capture tool can take a third distinct Present image
+without activating the window. The independent native smoke and secondary
+command GPU tests passed on the same candidate.
+
 Configured Surface lease invalidation at `b5d569f` has Core contract tests,
 one real WebGPU canvas-resize refusal/reconfigure test, and Rendering's named
 DX12/WGL presentation/resize evidence. Vulkan replacement-creation failure

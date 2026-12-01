@@ -44,17 +44,33 @@ because another configuration succeeds.
 **Coverage:** Basic 01–15 — Pass; native-advanced 16–23 — Pass; DX12 headless
 24–28 — Pass.
 
-**Evidence and limits:** Windows candidate `cbc567a` built and ran all 28
-entries on a Radeon 780M with driver `32.0.31056.16`. The D3D12 debug layer
-reported zero errors. The headless examples verified conditional copies,
-programmable sample coverage, coarse shading, decoded feedback, and the
-classic raster stages through GPU readback. Inspected application readbacks
-cover nine shared scenes, including three fixed time points for example 19.
-Representative window frames cover the 21 RenderDoc candidates. Examples 13
-and 20 use the original images embedded in their capture files. Example 13
-also has a real-GPU offscreen readback of the same 513 secondary packets.
-Display scanout, HDR output, and additional animation points have separate
-evidence requirements.
+**Evidence and limits:** Core and DX12 Stage 8 used code candidate
+`881effa91e4b2ecc17724ad6645c1b0f7b33b65e`. Locked workspace checks and all
+151 Core tests passed on each stable and Rust 1.87.0 combination with Windows
+MSVC and Ubuntu GNU. On Radeon 780M with driver `32.0.31056.16`, 224 DX12
+hardware test targets reported 679 passing tests and zero failed or ignored
+tests. The D3D12 debug layer reported zero errors or corruption diagnostics.
+The run recorded 13 skipped test branches for unavailable capabilities,
+adapter profiles, or output conditions. HDR10-active output and compositor
+damage pixels remain conditional in [TODO.md](../TODO.md).
+
+All 28 numbered examples ran successfully on that adapter. The headless
+examples verified conditional copies, programmable sample coverage, coarse
+shading, decoded feedback, and the classic raster stages through GPU readback.
+Inspected application readbacks cover nine shared scenes, including three
+fixed time points for example 19. Representative Present backbuffers cover
+21 window scenarios. Examples 13 and 20 use the original images embedded in
+their capture files after replay produced a blank image and an exporter
+failure, respectively. The Present evidence covers the application's
+backbuffer up to the compositor boundary.
+
+The animation review observed changing asteroid transforms, rotating cubes,
+dragon reflection, tunnel orientation, fleet positions, and multi-queue
+particles. The tunnel and particle captures include explicit frames 40 and
+90. Sparse texture readbacks at mips 0, 4, and 8 cover a standard region and
+the packed mip tail. Example 13 has original capture images for frames 0 and
+8. [The evidence boundary in TODO.md](../TODO.md#evidence-boundary) records
+the remaining later-frame capture limitation.
 
 The DX12 `comparison_sampler_gpu` fixture verifies passing and failing
 references with a sampled depth view. Fixed partially bound and runtime
