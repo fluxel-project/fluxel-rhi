@@ -19,7 +19,7 @@ fn pipeline_statistics_direct_and_compute_lane_admission() {
     let set = statistics
         .create(&QueryDesc {
             kind: QueryKind::PipelineStatistics,
-            count: 1,
+            count: 2,
         })
         .unwrap();
     let destination = device
@@ -40,8 +40,9 @@ fn pipeline_statistics_direct_and_compute_lane_admission() {
             .id
     };
     let compute = lane(LaneClass::Compute);
+    let graphics = lane(LaneClass::Graphics);
     statistics
-        .resolve_support(lane(LaneClass::Graphics), &set, 0..1, &destination, 0)
+        .resolve_support(graphics, &set, 0..1, &destination, 0)
         .unwrap();
     assert_eq!(
         statistics.resolve_support(compute, &set, 0..1, &destination, 0),
@@ -70,4 +71,74 @@ fn pipeline_statistics_direct_and_compute_lane_admission() {
         Err(Error::Unsupported("DX12 compute queue query kind")),
     );
     assert!(matches!(reset.finish(), Err(Error::InvalidState)));
+
+    let timestamps = device.queries(QueryKind::Timestamp).unwrap();
+    let timestamp_set = timestamps
+        .create(&QueryDesc {
+            kind: QueryKind::Timestamp,
+            count: 1,
+        })
+        .unwrap();
+    let mut wrong_kind = device.encoder(graphics).unwrap();
+    assert_eq!(
+        statistics.begin_statistics(&mut wrong_kind, &timestamp_set, 0),
+        Err(Error::InvalidState),
+    );
+    // Core rejected the mismatched set before backend recording, so this
+    // otherwise empty encoder remains valid.
+    assert!(wrong_kind.finish().is_ok());
+
+    let mut invalid_slot = device.encoder(graphics).unwrap();
+    assert_eq!(
+        statistics.begin_statistics(&mut invalid_slot, &set, 2),
+        Err(Error::InvalidRange),
+    );
+    assert!(invalid_slot.finish().is_ok());
+
+    let mut no_begin = device.encoder(graphics).unwrap();
+    assert_eq!(
+        statistics.end_statistics(&mut no_begin),
+        Err(Error::InvalidState),
+    );
+    assert!(matches!(no_begin.finish(), Err(Error::InvalidState)));
+
+    let mut overlap = device.encoder(graphics).unwrap();
+    statistics.begin_statistics(&mut overlap, &set, 0).unwrap();
+    assert_eq!(
+        statistics.begin_statistics(&mut overlap, &set, 1),
+        Err(Error::InvalidState),
+    );
+    // The second begin was rejected before a second native BeginQuery. Its
+    // Core encoder is deliberately poisoned and never closed or submitted,
+    // so the already recorded begin cannot execute on the queue.
+    assert!(matches!(overlap.finish(), Err(Error::InvalidState)));
+
+    let plain_destination = device
+        .create_buffer(&BufferDesc {
+            label: None,
+            size: QueryKind::PipelineStatistics.result_stride(),
+            usage: BufferUsage::COPY_DST,
+            memory: MemoryClass::Device,
+        })
+        .unwrap();
+    let short_destination = device
+        .create_buffer(&BufferDesc {
+            label: None,
+            size: QueryKind::PipelineStatistics.result_stride() - 8,
+            usage: BufferUsage::QUERY_RESOLVE,
+            memory: MemoryClass::Device,
+        })
+        .unwrap();
+    assert_eq!(
+        statistics.resolve_support(graphics, &set, 0..1, &destination, 4),
+        Err(Error::InvalidRange),
+    );
+    assert_eq!(
+        statistics.resolve_support(graphics, &set, 0..1, &short_destination, 0),
+        Err(Error::InvalidRange),
+    );
+    assert_eq!(
+        statistics.resolve_support(graphics, &set, 0..1, &plain_destination, 0),
+        Err(Error::Unsupported("DX12 query resolve destination usage")),
+    );
 }

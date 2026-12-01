@@ -1568,11 +1568,18 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
 - **R16, UNSUPPORTED — triangle point fill.** Point-list topology is not an
   equivalent rendering mode. Reopen only for an explicitly specified lowering
   with coverage, reuse, and cost evidence.
-- **R17, VERIFYING — query statistics.** Keep `QueryKind::PipelineStatistics` as
-  the native interval query and preserve the existing pass-statistics contract
-  where its fields are available. Do not advertise a DX12 boundary snapshot
-  derived from interval totals. Acceptance covers query interval/readback and
-  every claimed pass-statistics field.
+- **R17, VERIFIED INTERVAL / DEFERRED BOUNDARY SAMPLES — query statistics.**
+  Radeon 780M verifies the 11 native counters across separate and mixed
+  draw/dispatch intervals on a Direct list. Resetting and rewriting one
+  slot preserves the adjacent slot and the bytes surrounding a nonzero
+  resolve offset. Dedicated Compute rejects this query kind.
+  `PassStatistics` remains unavailable on DX12. Reopen when stage boundaries
+  and their available fields can be sampled independently.
+  Portable zero for an absent geometry stage remains unverified. The native
+  counter can increment without a bound geometry shader on some adapters,
+  while Core documents zero for absent stages. Reopen with a discrepant
+  adapter and a scoped contract decision before changing counter semantics.
+  See the [D3D12 native counter definition](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ns-d3d12-d3d12_query_data_pipeline_statistics).
 - **R18, VERIFIED — indexed BLAS refit.** Core records an explicit GPU copy
   into an opaque immutable snapshot. DX12 checks initialization at submission
   and requires the snapshot from the initial build for every refit. The graph

@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 #[path = "query_gpu/pass_timestamps.rs"]
 mod pass_timestamps;
+#[path = "query_gpu/statistics_reuse.rs"]
+mod statistics_reuse;
 use pass_timestamps::{assert_samples, compute_pass_timestamps, submit_readback};
 
 fn query_to_copy(
@@ -362,6 +364,9 @@ fn timestamps_and_pipeline_statistics_measure_explicit_intervals() {
     let compute_counts = decode_slot(1);
     assert_eq!(compute_counts, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12]);
     println!("direct-list intervals: raster {raster_counts:?}, compute {compute_counts:?}");
+    statistics_reuse::check(&d, lane, &sq, &compute_pipeline, raster_counts, |encoder| {
+        draw(encoder, false, 3);
+    });
     compute_pass_timestamps(&d, &compute_pipeline);
 }
 
