@@ -436,6 +436,7 @@ impl InstanceBackend for Vulkan {
                     .get_physical_device_queue_family_properties(physical)
             };
             let family_info = family_properties[family as usize];
+            let graphics_compute = family_info.queue_flags.contains(vk::QueueFlags::COMPUTE);
             let separate_compute_family = family_properties
                 .iter()
                 .enumerate()
@@ -451,8 +452,7 @@ impl InstanceBackend for Vulkan {
             let compute_family = separate_compute_family.unwrap_or(family);
             let compute_info = family_properties[compute_family as usize];
             let has_compute_queue = (separate_compute_family.is_some()
-                || (family_info.queue_count >= 2
-                    && family_info.queue_flags.contains(vk::QueueFlags::COMPUTE)))
+                || (family_info.queue_count >= 2 && graphics_compute))
                 && timeline_semaphore;
             let sparse_queues = super::queue_support::sparse_queues(
                 sparse_features,
@@ -832,7 +832,7 @@ impl InstanceBackend for Vulkan {
                     compute_timestamp_bits: compute_info.timestamp_valid_bits,
                     compute_sparse_binding: sparse_queues.compute_binding,
                     graphics_sparse_binding: sparse_queues.graphics_binding,
-                    graphics_compute: family_info.queue_flags.contains(vk::QueueFlags::COMPUTE),
+                    graphics_compute,
                     max_compute_workgroups: limits.max_compute_work_group_count,
                     max_compute_workgroup_size: limits.max_compute_work_group_size,
                     max_compute_workgroup_invocations: limits.max_compute_work_group_invocations,
@@ -911,8 +911,7 @@ impl InstanceBackend for Vulkan {
                     submit_gate: Mutex::new(()),
                 })),
                 DeviceCapabilities {
-                    compute: family_info.queue_flags.contains(vk::QueueFlags::COMPUTE)
-                        || has_compute_queue,
+                    compute: graphics_compute || has_compute_queue,
                     // Vulkan's core fragment execution mode is always valid;
                     // shader requirements still gate use of the WGSL attribute.
                     shader_early_depth_test: true,
@@ -995,6 +994,9 @@ impl InstanceBackend for Vulkan {
                         && draw_indirect_count
                         && limits.max_draw_indirect_count != 0,
                     timestamp: family_info.timestamp_valid_bits != 0
+                        || (has_compute_queue && compute_info.timestamp_valid_bits != 0),
+                    timestamp_compute_pass: (graphics_compute
+                        && family_info.timestamp_valid_bits != 0)
                         || (has_compute_queue && compute_info.timestamp_valid_bits != 0),
                     occlusion: true,
                     storage_buffers: true,

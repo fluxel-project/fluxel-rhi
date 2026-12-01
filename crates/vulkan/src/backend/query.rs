@@ -303,11 +303,12 @@ pub(super) fn timestamp(
         }) == 0
         || slot >= set.0.count
         || encoder.raster
-        || encoder.compute
     {
         return Err(Error::InvalidState);
     }
-    // SAFETY: pool and index are valid; the command buffer retains the pool.
+    // SAFETY: pool and index are valid, and the recording lane supports timestamps.
+    // A compute pass is a logical encoder scope outside native rendering, so
+    // the query can be reset here. The command buffer retains the pool.
     unsafe {
         encoder
             .device

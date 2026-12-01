@@ -8,25 +8,64 @@ use std::sync::Arc;
 use support::block;
 #[test]
 fn indirect_dynamic_storage_specialization_and_cache() {
-    run(false, 0);
-    run(true, 0);
-    run(true, 1);
-    run(true, 2);
+    run(false, 0, false);
+    run(true, 0, false);
+    run(true, 1, false);
+    run(true, 2, false);
 }
-fn run(wgsl: bool, array: u8) {
+
+#[test]
+fn compute_pass_timestamps_bracket_dispatch_and_resolve() {
+    run(true, 0, true);
+}
+
+fn run(wgsl: bool, array: u8, measure_timestamps: bool) {
     let d = block(VulkanInstance::new().unwrap().open_default()).unwrap();
+    if measure_timestamps && !d.capabilities().timestamp_compute_pass {
+        eprintln!("SKIP: compute-pass timestamps unavailable");
+        return;
+    }
     if (array == 1 && !d.capabilities().binding_arrays)
         || (array == 2 && !d.capabilities().runtime_sized_binding_arrays)
     {
         eprintln!("descriptor array capability unavailable; skipping case {array}");
         return;
     }
-    let lane = d
-        .lanes()
+    let timing = measure_timestamps.then(|| d.queries(QueryKind::Timestamp).unwrap());
+    let lanes = d.lanes();
+    let graphics = lanes
         .iter()
-        .find(|l| l.class == LaneClass::Graphics)
+        .find(|lane| lane.class == LaneClass::Graphics)
         .unwrap()
         .id;
+    let lane = timing
+        .as_ref()
+        .and_then(|queries| {
+            lanes
+                .iter()
+                .find(|lane| {
+                    lane.class == LaneClass::Compute && queries.timestamp_clock(lane.id).is_some()
+                })
+                .map(|lane| lane.id)
+        })
+        .unwrap_or(graphics);
+    let timestamp_output = timing.as_ref().map(|queries| {
+        let set = queries
+            .create(&QueryDesc {
+                kind: QueryKind::Timestamp,
+                count: 2,
+            })
+            .unwrap();
+        let buffer = d
+            .create_buffer(&BufferDesc {
+                label: None,
+                size: 16,
+                usage: BufferUsage::QUERY_RESOLVE | BufferUsage::MAP_READ,
+                memory: MemoryClass::Readback,
+            })
+            .unwrap();
+        (queries, set, buffer)
+    });
     let out = d
         .create_buffer(&BufferDesc {
             label: None,
@@ -182,13 +221,29 @@ fn run(wgsl: bool, array: u8) {
         pass.set_pipeline(&pipeline).unwrap();
         pass.set_bind_group(0, &group, &[256]).unwrap();
         pass.push_constants(0, &5u32.to_le_bytes()).unwrap();
+        if let Some((queries, set, _)) = &timestamp_output {
+            assert_eq!(
+                queries.compute_timestamp(&mut pass, set, 2),
+                Err(Error::InvalidRange)
+            );
+            queries.compute_timestamp(&mut pass, set, 0).unwrap();
+            // The same slot may be reset and written again before the dispatch.
+            queries.compute_timestamp(&mut pass, set, 0).unwrap();
+        }
         pass.dispatch_indirect(&args, 0).unwrap();
+        if let Some((queries, set, _)) = &timestamp_output {
+            queries.compute_timestamp(&mut pass, set, 1).unwrap();
+        }
         pass.finish().unwrap();
     }
     e.transition_resources(&[barrier(&out, 0..512, compute_write, copy_read)])
         .unwrap();
     e.copy_buffer(&out, 256, &dst, 0, 12).unwrap();
     let ticket = e.readback_buffer(&dst, 0..12).unwrap();
+    let timestamp_readback = timestamp_output.as_ref().map(|(queries, set, buffer)| {
+        queries.resolve(&mut e, set, 0..2, buffer, 0).unwrap();
+        (*queries, e.readback_buffer(buffer, 0..16).unwrap())
+    });
     let plan = unsafe {
         SubmissionPlan::from_compiled(
             PlanId {
@@ -220,4 +275,16 @@ fn run(wgsl: bool, array: u8) {
     block(d.wait_completion(&point)).unwrap();
     let bytes = unsafe { block(d.read_after(ticket, &point)).unwrap().bytes };
     assert_eq!(bytes, [47, 0, 0, 0, 48, 0, 0, 0, 49, 0, 0, 0]);
+    if let Some((queries, ticket)) = timestamp_readback {
+        // SAFETY: the accepted checkpoint covers both readback tickets.
+        let bytes = unsafe { block(d.read_after(ticket, &point)).unwrap().bytes };
+        let before = u64::from_ne_bytes(bytes[..8].try_into().unwrap());
+        let after = u64::from_ne_bytes(bytes[8..].try_into().unwrap());
+        let elapsed = queries.elapsed_timestamp_ns(lane, before, after).unwrap();
+        assert!(elapsed > 0.0);
+        eprintln!(
+            "Vulkan compute pass timestamp lane {} elapsed {elapsed} ns",
+            lane.ordinal
+        );
+    }
 }

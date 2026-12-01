@@ -201,6 +201,11 @@ types, multiview, ray/mesh, sparse textures, graphics/compute queues,
 GPU-count multi-draw, and external resources depend on enabled features,
 extensions, formats, limits, and queue support.
 
+Compute-pass timestamps are available on compute-capable lanes with a reported
+timestamp clock. The encoder records a native slot reset and timestamp between
+commands, outside a Vulkan render pass. Raster descriptor timestamps reset
+their slots before native rendering begins.
+
 The Core BC, ETC2/EAC, and ASTC format families have device-checked public
 routes. GPU validation remains format- and device-dependent; the current
 Vulkan GPU fixture covers BC1 block copies. ETC2/EAC and ASTC require a

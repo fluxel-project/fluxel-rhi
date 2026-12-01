@@ -1262,6 +1262,18 @@ profile that separates ordinary raster recording from split recovery. Only
 then choose direct-indexed state or an explicit split-eligible pass contract;
 verify unchanged state restoration after multiple splits.
 
+### Vulkan timestamps inside raster passes
+
+**Status:** Deferred. Raster descriptor begin and end timestamps already have
+a native path. An arbitrary timestamp inside dynamic rendering cannot use the
+ordinary Vulkan slot reset, which requires recording outside a render pass.
+Multiview can also consume more than one query index for a single write.
+
+**Reopen when:** Define how the caller reserves and prepares the required
+query slots before rendering. Acceptance must cover same-slot reuse, slot
+capacity and result layout for multiview, and GPU timestamp readback with
+synchronization validation. Keep query preparation explicit in the contract.
+
 ### Vulkan sampler borders with nonidentity color mappings
 
 **Status:** Deferred. Core Vulkan leaves sampling that combines an opaque-black
