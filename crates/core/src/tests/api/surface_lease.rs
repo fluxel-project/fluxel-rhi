@@ -16,6 +16,8 @@ struct State {
     acquires: AtomicU64,
     hdr_output: AtomicBool,
     metadata_calls: Mutex<Vec<(u64, Option<Hdr10Metadata>)>>,
+    damage_supported: AtomicBool,
+    damage_calls: Mutex<Vec<(u64, Vec<Rect>)>>,
 }
 
 struct Lease {
@@ -28,10 +30,36 @@ struct Lease {
 unsafe impl NativeImageLease for Lease {
     fn try_handoff(&mut self, generation: u64) -> Result<()> {
         if self.is_current(generation) {
+            self.state
+                .damage_calls
+                .lock()
+                .unwrap()
+                .push((generation, Vec::new()));
             Ok(())
         } else {
             Err(Error::SurfaceOutdated)
         }
+    }
+
+    fn damage_support(&self, generation: u64) -> Result<()> {
+        if !self.is_current(generation) {
+            return Err(Error::SurfaceOutdated);
+        }
+        if self.state.damage_supported.load(Ordering::Acquire) {
+            Ok(())
+        } else {
+            Err(Error::Unsupported("test surface damage"))
+        }
+    }
+
+    fn try_handoff_with_damage(&mut self, generation: u64, damage: &[Rect]) -> Result<()> {
+        self.damage_support(generation)?;
+        self.state
+            .damage_calls
+            .lock()
+            .unwrap()
+            .push((generation, damage.to_vec()));
+        Ok(())
     }
 
     fn is_current(&self, generation: u64) -> bool {
@@ -172,6 +200,8 @@ fn state() -> Arc<State> {
         acquires: AtomicU64::new(0),
         hdr_output: AtomicBool::new(true),
         metadata_calls: Mutex::new(Vec::new()),
+        damage_supported: AtomicBool::new(true),
+        damage_calls: Mutex::new(Vec::new()),
     })
 }
 
@@ -342,6 +372,98 @@ fn surface(state: Arc<State>) -> Surface<SurfaceTest> {
     };
     // SAFETY: the test surface belongs to the device created above.
     unsafe { Surface::from_native(&device, SurfaceId::allocate().unwrap(), state) }
+}
+
+#[test]
+fn present_damage_validates_without_replacing_prior_rectangles() {
+    let state = state();
+    let mut surface = surface(state.clone());
+    poll_ready(surface.configure(&configuration(TextureFormat::Rgba8Unorm, [64, 48]))).unwrap();
+    let generation = surface.generation();
+    let image = poll_ready(surface.acquire()).unwrap();
+    let mut binding = PresentBinding::new(image);
+    let valid = Rect {
+        x: 4,
+        y: 6,
+        width: 16,
+        height: 12,
+    };
+    binding.set_damage(vec![valid]).unwrap();
+    for invalid in [
+        Rect { width: 0, ..valid },
+        Rect {
+            x: 63,
+            width: 2,
+            ..valid
+        },
+        Rect {
+            x: u32::MAX,
+            width: 1,
+            ..valid
+        },
+    ] {
+        assert_eq!(binding.set_damage(vec![invalid]), Err(Error::InvalidRange));
+    }
+    // SAFETY: this mock lease is current and this test observes the forwarded payload.
+    unsafe { binding.try_handoff() }.unwrap();
+    let calls = state.damage_calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, generation);
+    assert_eq!(calls[0].1.len(), 1);
+    let forwarded = calls[0].1[0];
+    assert_eq!(
+        (forwarded.x, forwarded.y, forwarded.width, forwarded.height),
+        (valid.x, valid.y, valid.width, valid.height)
+    );
+}
+
+#[test]
+fn present_damage_empty_stale_and_unsupported_follow_lease_contract() {
+    let state = state();
+    let mut surface = surface(state.clone());
+    poll_ready(surface.configure(&configuration(TextureFormat::Rgba8Unorm, [64, 48]))).unwrap();
+    let generation = surface.generation();
+    let rect = Rect {
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 1,
+    };
+
+    let image = poll_ready(surface.acquire()).unwrap();
+    let mut empty = PresentBinding::new(image);
+    empty.set_damage(vec![rect]).unwrap();
+    empty.set_damage(Vec::new()).unwrap();
+    // SAFETY: the empty declaration is a full current-image present.
+    unsafe { empty.try_handoff() }.unwrap();
+    let calls = state.damage_calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, generation);
+    assert!(calls[0].1.is_empty());
+    drop(calls);
+
+    let image = poll_ready(surface.acquire()).unwrap();
+    let mut unsupported = PresentBinding::new(image);
+    state.damage_supported.store(false, Ordering::Release);
+    assert_eq!(
+        unsupported.set_damage(vec![rect]),
+        Err(Error::Unsupported("test surface damage"))
+    );
+    // Rejected nonempty damage leaves the default empty declaration intact.
+    // SAFETY: the image remains current and therefore can still full-present.
+    unsafe { unsupported.try_handoff() }.unwrap();
+    state.damage_supported.store(true, Ordering::Release);
+
+    let image = poll_ready(surface.acquire()).unwrap();
+    let mut stale = PresentBinding::new(image);
+    state.generation.fetch_add(1, Ordering::AcqRel);
+    assert_eq!(stale.set_damage(vec![rect]), Err(Error::SurfaceOutdated));
+    // SAFETY: the native mock rejects the stale lease before any handoff.
+    assert_eq!(unsafe { stale.try_handoff() }, Err(Error::SurfaceOutdated));
+    let calls = state.damage_calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].0, generation);
+    assert!(calls[1].1.is_empty());
 }
 
 #[test]

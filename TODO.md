@@ -1619,13 +1619,18 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   moving to an SDR output. Record DXGI acceptance separately from display
   delivery. Actual scanout timing is `OUT_OF_SCOPE` until a trustworthy
   timing source and visible-output evidence exist.
-- **R23, VERIFYING — damage rectangles.** Opt-in DX12 flip-sequential passes
-  explicit damage rectangles to `Present1`. The caller owns incremental
-  redraw and pixel history. The DX12 RGBA8 FIFO and BGRA8 Immediate desktop
-  probes verified rotation, overlapping updates, full redraw, and resize.
-  Add permanent contract and window tests for invalid damage, first-present
-  and generation recovery, and retain pixel evidence for the candidate.
-  Verify HDR format combinations on an HDR-active output.
+- **R23, VERIFIED HANDOFF / VERIFYING DISPLAY — damage rectangles.** Opt-in
+  DX12 flip-sequential passes explicit damage rectangles to `Present1`.
+  The caller owns incremental redraw and pixel history. Permanent Core and
+  window tests cover invalid damage, first-present gating, and generation
+  reset on RGBA8 FIFO and BGRA8 Immediate. The recovery test intercepts one
+  `Present1` call and verifies that a subsequent painted full present
+  restores partial updates.
+  The historical desktop probe verified preserved pixels, overlapping
+  updates, full redraw, and resize on both modes. The current candidate's
+  pixel acceptance requires the permanent fixture's capture mode on an
+  unlocked SDR desktop. Verify HDR combinations separately on an HDR-active
+  output.
 - **R24 — optional DX12 execution mechanisms.** Qualify each of the five
   shapes below independently. A bounded GPU workload can exercise a native
   mechanism. A shared Core operation also needs a meaningful caller contract.

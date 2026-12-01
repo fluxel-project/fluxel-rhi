@@ -23,3 +23,14 @@ Run one focused GPU target on a DX12 device:
 ```powershell
 cargo test -p fluxel-rhi-dx12 --test sampled_texture_readback_gpu --features hardware-tests -- --test-threads=1
 ```
+
+The `surface_damage_gpu` target runs the window handoff sequence for RGBA8
+FIFO and, where tearing is available, BGRA8 Immediate. Run on an unlocked
+interactive SDR desktop with an evidence directory to require composed
+pixels and save one BMP per matched frame.
+
+```powershell
+$env:FLUXEL_DX12_DAMAGE_EVIDENCE_DIR = '<absolute evidence directory>'
+cargo test -p fluxel-rhi-dx12 --test surface_damage_gpu --features hardware-tests -- --test-threads=1 --nocapture
+Remove-Item Env:/FLUXEL_DX12_DAMAGE_EVIDENCE_DIR
+```

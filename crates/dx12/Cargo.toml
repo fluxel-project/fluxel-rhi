@@ -48,6 +48,9 @@ windows = { version = "=0.62.2", features = [
     "Win32_Security",
 ] }
 
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "=0.62.2", features = ["Win32_UI_HiDpi"] }
+
 [[test]]
 name = "mrt_gpu"
 path = "tests/mrt_gpu/mod.rs"

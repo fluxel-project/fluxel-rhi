@@ -102,6 +102,10 @@ fn present(chain: &IDXGISwapChain3, sync: u32, flags: DXGI_PRESENT, damage: &[Re
             pDirtyRects: rects.as_mut_ptr(),
             ..Default::default()
         };
+        #[cfg(all(test, feature = "hardware-tests"))]
+        if super::submit_test_hook::take_present1_failure() {
+            return Err(Error::Backend("injected DXGI Present1 failure".into()));
+        }
         // SAFETY: the locked swapchain uses flip-sequential. The rectangle
         // storage remains live and DXGI reads it during the synchronous call.
         unsafe { chain.Present1(sync, flags, &params) }
@@ -134,3 +138,7 @@ fn native_rect(rect: &Rect) -> Result<RECT> {
         bottom: edge(rect.y, rect.height)?,
     })
 }
+
+#[cfg(all(test, feature = "hardware-tests"))]
+#[path = "../../tests/backend/surface/present1_recovery_gpu.rs"]
+mod present1_recovery_gpu;
