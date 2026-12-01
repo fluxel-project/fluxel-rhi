@@ -112,7 +112,46 @@ fn native_resource_variants() {
                 },
             )
             .unwrap();
-        eprintln!("mutable sRGB image with linear storage view supported");
+        let srgb_view = TextureViewDesc {
+            format: TextureFormat::Rgba8UnormSrgb,
+            dimension: TextureViewDimension::D2,
+            aspects: TextureAspects::COLOR,
+            mips: 0..1,
+            layers: 0..1,
+        };
+        device
+            .texture_view_usage_support(&texture, &srgb_view, TextureUsage::TEXTURE_BINDING)
+            .unwrap();
+        let view = device
+            .create_texture_view_with_usage(&texture, &srgb_view, TextureUsage::TEXTURE_BINDING)
+            .unwrap();
+        assert_eq!(view.usage(), Some(TextureUsage::TEXTURE_BINDING));
+        let combined_usage = TextureUsage::TEXTURE_BINDING | TextureUsage::STORAGE_BINDING;
+        let linear_view = TextureViewDesc {
+            format: TextureFormat::Rgba8Unorm,
+            ..srgb_view.clone()
+        };
+        device
+            .texture_view_usage_support(&texture, &linear_view, combined_usage)
+            .unwrap();
+        assert_eq!(
+            device
+                .create_texture_view_with_usage(&texture, &linear_view, combined_usage)
+                .unwrap()
+                .usage(),
+            Some(combined_usage)
+        );
+        assert_eq!(
+            device.texture_view_usage_support(
+                &texture,
+                &srgb_view,
+                TextureUsage::RENDER_ATTACHMENT
+            ),
+            Err(Error::InvalidState)
+        );
+        eprintln!(
+            "mutable sRGB image with separate sampled sRGB and linear storage views supported"
+        );
     }
     let sampler = SamplerDesc {
         label: None,

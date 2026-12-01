@@ -146,7 +146,7 @@ impl VulkanTextureView {
         self.0.texture.0.desc.samples
     }
     pub(super) fn usage(&self) -> api::TextureUsage {
-        self.0.texture.0.desc.usage
+        self.0.usage
     }
     /// Dynamic rendering maps multiview indices onto consecutive layers of a
     /// 2D-array attachment.  The public pass owns the selected mask; this
@@ -165,7 +165,7 @@ impl VulkanTextureView {
             || view.aspects.0 & aspects.0 != aspects.0
             || view.mips.end != view.mips.start.checked_add(1)?
             || view.layers.end.checked_sub(view.layers.start)? < layers
-            || !texture.usage.contains(api::TextureUsage::RENDER_ATTACHMENT)
+            || !self.usage().contains(api::TextureUsage::RENDER_ATTACHMENT)
         {
             return None;
         }
@@ -179,6 +179,7 @@ struct TextureViewState {
     texture: VulkanTexture,
     pub(super) view: vk::ImageView,
     desc: api::TextureViewDesc,
+    usage: api::TextureUsage,
 }
 impl Drop for TextureViewState {
     fn drop(&mut self) {
@@ -496,6 +497,98 @@ pub(super) fn create_view(
     texture: &VulkanTexture,
     desc: &api::TextureViewDesc,
 ) -> Result<VulkanTextureView> {
+    let info = image_view_info(device, texture, desc)?;
+    create_image_view(device, texture, desc, texture.0.desc.usage, &info)
+}
+
+pub(super) fn view_usage_support(
+    device: &VulkanDevice,
+    texture: &VulkanTexture,
+    desc: &api::TextureViewDesc,
+    usage: api::TextureUsage,
+) -> Result<()> {
+    let info = image_view_info(device, texture, desc)?;
+    restricted_view_usage(device, texture, desc, info.format, usage).map(|_| ())
+}
+
+pub(super) fn create_view_with_usage(
+    device: &VulkanDevice,
+    texture: &VulkanTexture,
+    desc: &api::TextureViewDesc,
+    usage: api::TextureUsage,
+) -> Result<VulkanTextureView> {
+    let mut info = image_view_info(device, texture, desc)?;
+    let native_usage = restricted_view_usage(device, texture, desc, info.format, usage)?;
+    let mut restricted = vk::ImageViewUsageCreateInfo::default().usage(native_usage);
+    info = info.push_next(&mut restricted);
+    create_image_view(device, texture, desc, usage, &info)
+}
+
+fn restricted_view_usage(
+    device: &VulkanDevice,
+    texture: &VulkanTexture,
+    desc: &api::TextureViewDesc,
+    format: vk::Format,
+    usage: api::TextureUsage,
+) -> Result<vk::ImageUsageFlags> {
+    let roles = api::TextureUsage::TEXTURE_BINDING
+        | api::TextureUsage::STORAGE_BINDING
+        | api::TextureUsage::RENDER_ATTACHMENT;
+    if usage.0 == 0 || !roles.contains(usage) || !texture.0.desc.usage.contains(usage) {
+        return Err(Error::InvalidState);
+    }
+    let mut native = vk::ImageUsageFlags::empty();
+    let mut required = vk::FormatFeatureFlags::empty();
+    if usage.contains(api::TextureUsage::TEXTURE_BINDING) {
+        if desc.aspects.0.count_ones() != 1 {
+            return Err(Error::Unsupported("Vulkan sampled view aspect"));
+        }
+        native |= vk::ImageUsageFlags::SAMPLED;
+        required |= vk::FormatFeatureFlags::SAMPLED_IMAGE;
+    }
+    if usage.contains(api::TextureUsage::STORAGE_BINDING) {
+        if texture.0.desc.samples != 1 {
+            return Err(Error::Unsupported("Vulkan multisampled storage view"));
+        }
+        native |= vk::ImageUsageFlags::STORAGE;
+        required |= vk::FormatFeatureFlags::STORAGE_IMAGE;
+    }
+    if usage.contains(api::TextureUsage::RENDER_ATTACHMENT) {
+        if !matches!(
+            desc.dimension,
+            api::TextureViewDimension::D2 | api::TextureViewDimension::D2Array
+        ) || desc.mips.end - desc.mips.start != 1
+        {
+            return Err(Error::Unsupported("Vulkan attachment view shape"));
+        }
+        if is_depth(desc.format) {
+            native |= vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT;
+            required |= vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT;
+        } else {
+            native |= vk::ImageUsageFlags::COLOR_ATTACHMENT;
+            required |= vk::FormatFeatureFlags::COLOR_ATTACHMENT;
+        }
+    }
+    // SAFETY: the device retains the instance and selected physical device.
+    let features = unsafe {
+        device
+            .0
+            .instance
+            .instance
+            .get_physical_device_format_properties(device.0.physical, format)
+    }
+    .optimal_tiling_features;
+    if !features.contains(required) {
+        return Err(Error::Unsupported("Vulkan texture view format usage"));
+    }
+    Ok(native)
+}
+
+fn image_view_info<'a>(
+    device: &VulkanDevice,
+    texture: &VulkanTexture,
+    desc: &api::TextureViewDesc,
+) -> Result<vk::ImageViewCreateInfo<'a>> {
     if desc.mips.start >= desc.mips.end
         || desc.layers.start >= desc.layers.end
         || desc.mips.end > texture.0.desc.mip_levels
@@ -567,18 +660,28 @@ pub(super) fn create_view(
         base_array_layer: desc.layers.start,
         layer_count: desc.layers.end - desc.layers.start,
     };
-    let info = vk::ImageViewCreateInfo::default()
+    Ok(vk::ImageViewCreateInfo::default()
         .image(texture.0.image)
         .view_type(view_type)
         .format(format)
-        .subresource_range(range);
+        .subresource_range(range))
+}
+
+fn create_image_view(
+    device: &VulkanDevice,
+    texture: &VulkanTexture,
+    desc: &api::TextureViewDesc,
+    usage: api::TextureUsage,
+    info: &vk::ImageViewCreateInfo<'_>,
+) -> Result<VulkanTextureView> {
     // SAFETY: checked ranges, format, and aspect describe the retained image;
     // the view will retain that image through TextureViewState.
-    let view = unsafe { device.0.device.create_image_view(&info, None) }.map_err(vk_error)?;
+    let view = unsafe { device.0.device.create_image_view(info, None) }.map_err(vk_error)?;
     Ok(VulkanTextureView(Arc::new(TextureViewState {
         texture: texture.clone(),
         view,
         desc: desc.clone(),
+        usage,
     })))
 }
 

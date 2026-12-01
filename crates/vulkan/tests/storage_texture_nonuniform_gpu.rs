@@ -29,7 +29,9 @@ fn divergent_storage_texture_array_writes_each_selected_texture() {
                     format: TextureFormat::Rgba8Unorm,
                     mip_levels: 1,
                     samples: 1,
-                    usage: TextureUsage::STORAGE_BINDING | TextureUsage::COPY_SRC,
+                    usage: TextureUsage::STORAGE_BINDING
+                        | TextureUsage::TEXTURE_BINDING
+                        | TextureUsage::COPY_SRC,
                     view_formats: vec![],
                 })
                 .unwrap()
@@ -39,7 +41,7 @@ fn divergent_storage_texture_array_writes_each_selected_texture() {
         .iter()
         .map(|texture| {
             device
-                .create_view(
+                .create_texture_view_with_usage(
                     texture,
                     &TextureViewDesc {
                         format: TextureFormat::Rgba8Unorm,
@@ -48,6 +50,7 @@ fn divergent_storage_texture_array_writes_each_selected_texture() {
                         mips: 0..1,
                         layers: 0..1,
                     },
+                    TextureUsage::STORAGE_BINDING,
                 )
                 .unwrap()
         })
@@ -69,6 +72,33 @@ fn divergent_storage_texture_array_writes_each_selected_texture() {
             }],
         })
         .unwrap();
+    let sampled_only = device
+        .create_texture_view_with_usage(
+            &textures[0],
+            &TextureViewDesc {
+                format: TextureFormat::Rgba8Unorm,
+                dimension: TextureViewDimension::D2,
+                aspects: TextureAspects::COLOR,
+                mips: 0..1,
+                layers: 0..1,
+            },
+            TextureUsage::TEXTURE_BINDING,
+        )
+        .unwrap();
+    assert!(matches!(
+        device.create_bind_group(&BindGroupDesc {
+            label: None,
+            layout: &layout,
+            entries: &[BindGroupEntry {
+                binding: 0,
+                resource: BindingResource::Array(vec![
+                    Some(BindingResource::TextureView(&sampled_only)),
+                    Some(BindingResource::TextureView(&views[1])),
+                ]),
+            }],
+        }),
+        Err(Error::InvalidRange)
+    ));
     let group = device
         .create_bind_group(&BindGroupDesc {
             label: None,

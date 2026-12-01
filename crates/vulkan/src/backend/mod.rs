@@ -452,6 +452,22 @@ impl fluxel_rhi_core::backend::ResourceBackend for Vulkan {
     ) -> Result<VulkanTextureView> {
         resource::create_view(device, texture, desc)
     }
+    fn texture_view_usage_support(
+        device: &VulkanDevice,
+        texture: &VulkanTexture,
+        desc: &api::TextureViewDesc,
+        usage: api::TextureUsage,
+    ) -> Result<()> {
+        resource::view_usage_support(device, texture, desc, usage)
+    }
+    fn create_texture_view_with_usage(
+        device: &VulkanDevice,
+        texture: &VulkanTexture,
+        desc: &api::TextureViewDesc,
+        usage: api::TextureUsage,
+    ) -> Result<VulkanTextureView> {
+        resource::create_view_with_usage(device, texture, desc, usage)
+    }
     fn texture_3d_attachment_slice_support(
         device: &VulkanDevice,
         texture: &VulkanTexture,

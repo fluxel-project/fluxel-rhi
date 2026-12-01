@@ -194,6 +194,11 @@ supporting device for GPU validation. Runtime descriptor-array capacity is a
 caller-selected operational bound; it is not a claim that every descriptor
 array size accepted by a driver is portable.
 
+Explicit texture view usage narrows the inherited image usage with
+`VkImageViewUsageCreateInfo`. Query and creation both verify the selected
+format's features and the view shape. This allows separate sRGB sampled and
+linear storage views of a compatible mutable image.
+
 The GPU-count raster draw profile exposes the device's `maxDrawIndirectCount`
 as a bound on the value in the caller's count buffer. The recorded command
 also applies the explicit per-call maximum, which determines the required

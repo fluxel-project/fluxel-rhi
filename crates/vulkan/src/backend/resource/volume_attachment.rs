@@ -143,6 +143,7 @@ fn create_native_slice(
     Ok(VulkanTextureView(Arc::new(TextureViewState {
         texture: texture.clone(),
         view,
+        usage: api::TextureUsage::RENDER_ATTACHMENT,
         desc: api::TextureViewDesc {
             format,
             dimension: api::TextureViewDimension::D2,
