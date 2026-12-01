@@ -53,20 +53,8 @@ impl PushConstants {
             .iter()
             .filter(|stage| stages.0 & stage.mask.0 != 0)
         {
-            let mut cursor = offset;
-            while cursor < end {
-                let next = self
-                    .ranges
-                    .iter()
-                    .filter(|r| {
-                        r.stages.0 & stage.mask.0 != 0
-                            && r.range.start <= cursor
-                            && r.range.end > cursor
-                    })
-                    .map(|r| r.range.end)
-                    .max()
-                    .ok_or(Error::InvalidRange)?;
-                cursor = next.min(end);
+            if !self.covers(stage.mask, offset, end) {
+                return Err(Error::InvalidRange);
             }
             out.push((
                 stage.native,
@@ -78,6 +66,33 @@ impl PushConstants {
             return Err(Error::InvalidRange);
         }
         Ok(out)
+    }
+
+    pub(crate) fn covers_words(&self, stage: api::ShaderStage, words: u32) -> Result<bool> {
+        let stage = shader_stages(&[stage])?;
+        Ok((0..32)
+            .filter(|word| words & (1 << word) != 0)
+            .all(|word| self.covers(stage, word * 4, word * 4 + 4)))
+    }
+
+    fn covers(&self, stage: api::StageMask, mut offset: u32, end: u32) -> bool {
+        while offset < end {
+            let Some(next) = self
+                .ranges
+                .iter()
+                .filter(|range| {
+                    range.stages.0 & stage.0 != 0
+                        && range.range.start <= offset
+                        && range.range.end > offset
+                })
+                .map(|range| range.range.end)
+                .max()
+            else {
+                return false;
+            };
+            offset = next;
+        }
+        true
     }
 }
 
@@ -94,6 +109,54 @@ pub(crate) struct Layout {
     push_constants: PushConstants,
 }
 impl VulkanPipelineLayout {
+    pub(crate) fn for_immediate_stages(
+        &self,
+        alignments: &[(api::StageMask, u32)],
+    ) -> Result<Self> {
+        if !self
+            .0
+            .push_constants
+            .stages
+            .iter()
+            .any(|stage| stage.base % stage_alignment(alignments, stage.mask) != 0)
+        {
+            return Ok(self.clone());
+        }
+        let device = &self.0.device;
+        // SAFETY: the physical device belongs to the retained instance.
+        let limit = unsafe {
+            device
+                .instance
+                .instance
+                .get_physical_device_properties(device.physical)
+        }
+        .limits
+        .max_push_constants_size;
+        let ranges = self.0.push_constants.ranges.clone();
+        let (push_constants, native_push_ranges) = pack_push_ranges(ranges, limit, alignments)?;
+        let sets: Vec<_> = self
+            .0
+            ._groups
+            .iter()
+            .map(VulkanBindGroupLayout::native)
+            .collect();
+        let info = vk::PipelineLayoutCreateInfo::default()
+            .set_layouts(&sets)
+            .push_constant_ranges(&native_push_ranges);
+        // SAFETY: the original layout retains every set layout through creation.
+        let layout =
+            unsafe { device.device.create_pipeline_layout(&info, None) }.map_err(vk_error)?;
+        Ok(Self(Arc::new(Layout {
+            device: device.clone(),
+            layout,
+            _groups: self.0._groups.clone(),
+            public_groups: self.0.public_groups.clone(),
+            sampler_modes: self.0.sampler_modes.clone(),
+            native_push_ranges,
+            push_constants,
+        })))
+    }
+
     pub(crate) fn for_shaders(
         &self,
         shaders: &[(&super::super::VulkanShader, &str, api::ShaderStage)],
@@ -290,46 +353,8 @@ pub(crate) fn create_layout(
             })
         })
         .collect::<Result<_>>()?;
-    let masks = [
-        api::StageMask::VERTEX,
-        api::StageMask::FRAGMENT,
-        api::StageMask::COMPUTE,
-        api::StageMask::TASK,
-        api::StageMask::MESH,
-        api::StageMask::RAY,
-    ];
-    let mut merged = Vec::new();
-    let mut stages = Vec::new();
-    let mut cursor = 0u32;
-    for mask in masks {
-        let visible: Vec<_> = push_ranges
-            .iter()
-            .filter(|r| r.stages.0 & mask.0 != 0)
-            .collect();
-        if visible.is_empty() {
-            continue;
-        }
-        let start = visible.iter().map(|r| r.range.start).min().unwrap();
-        let end = visible.iter().map(|r| r.range.end).max().unwrap();
-        let base = cursor.saturating_sub(start);
-        let native_end = base.checked_add(end).ok_or(Error::InvalidRange)?;
-        if native_end > limits.max_push_constants_size {
-            return Err(Error::Unsupported("Vulkan push constant size limit"));
-        }
-        let native = push_stages(mask)?;
-        merged.push(
-            vk::PushConstantRange::default()
-                .stage_flags(native)
-                .offset(base + start)
-                .size(end - start),
-        );
-        stages.push(PushStage { mask, native, base });
-        cursor = native_end;
-    }
-    let push_constants = PushConstants {
-        ranges: push_ranges,
-        stages: Arc::from(stages),
-    };
+    let (push_constants, native_push_ranges) =
+        pack_push_ranges(push_ranges, limits.max_push_constants_size, &[])?;
     let groups: Arc<[_]> = desc
         .groups
         .iter()
@@ -343,7 +368,7 @@ pub(crate) fn create_layout(
     let sets: Vec<_> = groups.iter().map(VulkanBindGroupLayout::native).collect();
     let info = vk::PipelineLayoutCreateInfo::default()
         .set_layouts(&sets)
-        .push_constant_ranges(&merged);
+        .push_constant_ranges(&native_push_ranges);
     // SAFETY: the set-layout and push-range slices outlive this call, and all
     // handles belong to the live DeviceState retained by the resulting Layout.
     let layout =
@@ -353,10 +378,68 @@ pub(crate) fn create_layout(
         layout,
         public_groups: groups.clone(),
         sampler_modes: vec![std::collections::HashMap::new(); groups.len()],
-        native_push_ranges: Arc::from(merged),
+        native_push_ranges,
         _groups: groups,
         push_constants,
     })))
+}
+
+fn pack_push_ranges(
+    ranges: Arc<[PushRange]>,
+    limit: u32,
+    alignments: &[(api::StageMask, u32)],
+) -> Result<(PushConstants, Arc<[vk::PushConstantRange]>)> {
+    let masks = [
+        api::StageMask::VERTEX,
+        api::StageMask::FRAGMENT,
+        api::StageMask::COMPUTE,
+        api::StageMask::TASK,
+        api::StageMask::MESH,
+        api::StageMask::RAY,
+    ];
+    let mut merged = Vec::new();
+    let mut stages = Vec::new();
+    let mut cursor = 0u32;
+    for mask in masks {
+        let visible: Vec<_> = ranges.iter().filter(|r| r.stages.0 & mask.0 != 0).collect();
+        if visible.is_empty() {
+            continue;
+        }
+        let start = visible.iter().map(|r| r.range.start).min().unwrap();
+        let end = visible.iter().map(|r| r.range.end).max().unwrap();
+        // Preserve WGSL type alignment when moving a standard immediate block.
+        let base = cursor
+            .saturating_sub(start)
+            .checked_next_multiple_of(stage_alignment(alignments, mask))
+            .ok_or(Error::InvalidRange)?;
+        let native_end = base.checked_add(end).ok_or(Error::InvalidRange)?;
+        if native_end > limit {
+            return Err(Error::Unsupported("Vulkan push constant size limit"));
+        }
+        let native = push_stages(mask)?;
+        merged.push(
+            vk::PushConstantRange::default()
+                .stage_flags(native)
+                .offset(base + start)
+                .size(end - start),
+        );
+        stages.push(PushStage { mask, native, base });
+        cursor = native_end;
+    }
+    Ok((
+        PushConstants {
+            ranges,
+            stages: Arc::from(stages),
+        },
+        Arc::from(merged),
+    ))
+}
+
+fn stage_alignment(alignments: &[(api::StageMask, u32)], stage: api::StageMask) -> u32 {
+    alignments
+        .iter()
+        .find_map(|(mask, alignment)| (mask.0 == stage.0).then_some(*alignment))
+        .unwrap_or(1)
 }
 
 fn validate_sampler_limits(

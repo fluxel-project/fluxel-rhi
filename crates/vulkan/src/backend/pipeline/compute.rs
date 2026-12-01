@@ -62,22 +62,20 @@ pub(crate) fn create_compute(
     // SAFETY: `ComputeDomain::create_pipeline` checked the shader and layout
     // DeviceIds against `device`; this borrow survives pipeline creation only.
     let source: &VulkanShader = unsafe { desc.compute.module.native_ref() };
+    let alignment = source.immediate_alignment(&desc.compute.entry, api::ShaderStage::Compute);
+    let layout = unsafe { desc.layout.native_ref() }
+        .for_immediate_stages(&[(api::StageMask::COMPUTE, alignment)])?;
     let (shader, _consumed) = super::super::shader::compile_variant(
         device,
         source,
-        unsafe { desc.layout.native_ref() },
+        &layout,
         &desc.compute.entry,
         api::ShaderStage::Compute,
         &desc.compute.constants,
-        unsafe { desc.layout.native_ref() }
-            .push_constants()
-            .base(api::ShaderStage::Compute),
+        layout.push_constants().base(api::ShaderStage::Compute),
     )?;
-    let layout = unsafe { desc.layout.native_ref() }.for_shaders(&[(
-        &shader,
-        &desc.compute.entry,
-        api::ShaderStage::Compute,
-    )])?;
+    let layout =
+        layout.for_shaders(&[(&shader, &desc.compute.entry, api::ShaderStage::Compute)])?;
     let (shader, consumed) = super::super::shader::compile_variant(
         device,
         source,

@@ -2,9 +2,7 @@
 
 use fluxel_rhi_core::api::{self, Error, Result};
 
-use crate::backend::pipeline::{MAX_IMMEDIATE_BYTES, PushConstantsRoot};
-
-const STANDARD_IMMEDIATE_BYTES: u32 = 64;
+use crate::backend::pipeline::{PushConstantsRoot, MAX_IMMEDIATE_BYTES};
 
 pub(super) fn required(desc: &api::ShaderDesc) -> bool {
     desc.required_features
@@ -32,59 +30,21 @@ pub(super) fn blocks(
                     "WGSL immediate data cannot have an initializer or binding".into(),
                 ));
             }
-            let bytes = module.types[global.ty].inner.size(module.to_ctx());
-            if bytes == 0 || bytes > STANDARD_IMMEDIATE_BYTES {
-                return Err(Error::InvalidRange);
-            }
-            Ok((handle, accessible_slots(module, global.ty, 0)?))
+            let slots =
+                naga::valid::wgsl_immediate_word_mask(module, global.ty).map_err(|error| {
+                    match error {
+                        naga::valid::WgslImmediateLayoutError::Size => Error::InvalidRange,
+                        naga::valid::WgslImmediateLayoutError::Array => {
+                            Error::Shader("WGSL immediate store types cannot contain arrays".into())
+                        }
+                        naga::valid::WgslImmediateLayoutError::UnsupportedType => {
+                            Error::Unsupported("DX12 WGSL immediate store type")
+                        }
+                    }
+                })?;
+            Ok((handle, slots))
         })
         .collect()
-}
-
-fn accessible_slots(
-    module: &naga::Module,
-    ty: naga::Handle<naga::Type>,
-    offset: u32,
-) -> Result<u32> {
-    use naga::{Scalar, TypeInner, VectorSize};
-    let words = |offset: u32, bytes: u32| {
-        let start = offset / 4;
-        let end = (offset + bytes).div_ceil(4);
-        ((1u32 << (end - start)) - 1) << start
-    };
-    Ok(match module.types[ty].inner {
-        TypeInner::Scalar(scalar) if valid_scalar(scalar) => words(offset, u32::from(scalar.width)),
-        TypeInner::Vector { size, scalar } if valid_scalar(scalar) => {
-            words(offset, size as u32 * u32::from(scalar.width))
-        }
-        TypeInner::Matrix {
-            columns,
-            rows,
-            scalar: scalar @ (Scalar::F32 | Scalar::F16),
-        } => {
-            let width = u32::from(scalar.width);
-            let stride = width * if rows == VectorSize::Bi { 2 } else { 4 };
-            (0..columns as u32).fold(0, |slots, column| {
-                slots | words(offset + column * stride, rows as u32 * width)
-            })
-        }
-        TypeInner::Struct { ref members, .. } => members.iter().try_fold(0, |slots, member| {
-            Ok::<_, Error>(slots | accessible_slots(module, member.ty, offset + member.offset)?)
-        })?,
-        TypeInner::Array { .. } => {
-            return Err(Error::Shader(
-                "WGSL immediate store types cannot contain arrays".into(),
-            ));
-        }
-        _ => return Err(Error::Unsupported("DX12 WGSL immediate store type")),
-    })
-}
-
-fn valid_scalar(scalar: naga::Scalar) -> bool {
-    matches!(
-        scalar,
-        naga::Scalar::I32 | naga::Scalar::U32 | naga::Scalar::F32 | naga::Scalar::F16
-    )
 }
 
 fn block(module: &naga::Module) -> Result<Option<(naga::Handle<naga::GlobalVariable>, u32)>> {

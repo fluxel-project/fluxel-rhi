@@ -340,7 +340,14 @@ fn create(
         }))
         .collect();
     // SAFETY: Core validated the layout and shader identities for this device.
-    let base_layout = unsafe { desc.layout.native_ref() }.clone();
+    let layout = unsafe { desc.layout.native_ref() };
+    let fragment_alignment = desc.fragment.as_ref().map_or(1, |fragment| {
+        // SAFETY: Core validated the fragment shader identity above.
+        unsafe { fragment.module.native_ref() }
+            .immediate_alignment(&fragment.entry, api::ShaderStage::Fragment)
+    });
+    let base_layout =
+        layout.for_immediate_stages(&[(api::StageMask::FRAGMENT, fragment_alignment)])?;
     let compile = |layout: &VulkanPipelineLayout| -> Result<Vec<_>> {
         stage_descs
             .iter()

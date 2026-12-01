@@ -211,6 +211,16 @@ interfaces used by the selected entry. Each such interface requires its
 corresponding Vulkan feature. Concrete 16-bit integers and 64-bit numerics
 use the direct SPIR-V route.
 
+Standard WGSL immediate data uses `var<immediate>` and the `immediate_address_space`
+shader requirement. Its store type is limited to 64 bytes and supports host-shareable
+scalars, vectors, matrices, and array-free structures. Each entry uses at most one
+immediate variable. The pipeline layout must cover its accessible words for that
+entry's stage. Existing explicit push-constant writes use the same logical offsets.
+The backend places the native range on a suitably aligned base in a pipeline layout
+variant when stage separation requires it. A half-precision immediate requires the
+`shader-f16` requirement and Vulkan's `storagePushConstant16` feature for the
+selected entry. The compatibility push-constant source profile is selected separately.
+
 Compute-pass timestamps are available on compute-capable lanes with a reported
 timestamp clock. The encoder records a native slot reset and timestamp between
 commands, outside a Vulkan render pass. Raster descriptor timestamps reset

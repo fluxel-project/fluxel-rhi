@@ -221,6 +221,19 @@ impl<B: ShaderBackend> Device<B> {
         if desc
             .required_features
             .iter()
+            .any(|feature| feature == SHADER_FEATURE_IMMEDIATE_DATA)
+            && (native_source
+                || !self.caps.wgsl_immediate_data
+                || desc
+                    .required_features
+                    .iter()
+                    .any(|feature| feature == SHADER_FEATURE_PUSH_CONSTANTS))
+        {
+            return ShaderRoute::Unsupported;
+        }
+        if desc
+            .required_features
+            .iter()
             .any(|feature| match feature.as_str() {
                 SHADER_FEATURE_F16 => !self.caps.shader_f16,
                 SHADER_FEATURE_I16 => !native_source || !self.caps.shader_i16,

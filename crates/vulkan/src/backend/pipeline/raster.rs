@@ -110,16 +110,26 @@ pub(crate) fn create_raster(
         .transpose()
         .map_err(|_| Error::Shader("shader entry contains NUL".into()))?;
     // SAFETY: Core has validated shader identity against this device.
+    let vertex_source = unsafe { desc.vertex.module.native_ref() };
+    let vertex_alignment =
+        vertex_source.immediate_alignment(&desc.vertex.entry, api::ShaderStage::Vertex);
+    let fragment_alignment = desc.fragment.as_ref().map_or(1, |fragment| {
+        // SAFETY: Core validated the fragment shader identity as well.
+        unsafe { fragment.module.native_ref() }
+            .immediate_alignment(&fragment.entry, api::ShaderStage::Fragment)
+    });
+    let base_layout = unsafe { desc.layout.native_ref() }.for_immediate_stages(&[
+        (api::StageMask::VERTEX, vertex_alignment),
+        (api::StageMask::FRAGMENT, fragment_alignment),
+    ])?;
     let (vertex_shader, _vertex_consumed) = super::super::shader::compile_variant(
         device,
-        unsafe { desc.vertex.module.native_ref() },
-        unsafe { desc.layout.native_ref() },
+        vertex_source,
+        &base_layout,
         &desc.vertex.entry,
         api::ShaderStage::Vertex,
         &desc.vertex.constants,
-        unsafe { desc.layout.native_ref() }
-            .push_constants()
-            .base(api::ShaderStage::Vertex),
+        base_layout.push_constants().base(api::ShaderStage::Vertex),
     )?;
     let fragment_shader = desc
         .fragment
@@ -129,11 +139,11 @@ pub(crate) fn create_raster(
             super::super::shader::compile_variant(
                 device,
                 unsafe { s.module.native_ref() },
-                unsafe { desc.layout.native_ref() },
+                &base_layout,
                 &s.entry,
                 api::ShaderStage::Fragment,
                 &s.constants,
-                unsafe { desc.layout.native_ref() }
+                base_layout
                     .push_constants()
                     .base(api::ShaderStage::Fragment),
             )
@@ -151,10 +161,10 @@ pub(crate) fn create_raster(
             api::ShaderStage::Fragment,
         ));
     }
-    let layout = unsafe { desc.layout.native_ref() }.for_shaders(&shader_refs)?;
+    let layout = base_layout.for_shaders(&shader_refs)?;
     let (vertex_shader, vertex_consumed) = super::super::shader::compile_variant(
         device,
-        unsafe { desc.vertex.module.native_ref() },
+        vertex_source,
         &layout,
         &desc.vertex.entry,
         api::ShaderStage::Vertex,

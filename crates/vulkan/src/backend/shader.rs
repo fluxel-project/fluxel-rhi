@@ -19,7 +19,7 @@ struct ShaderState {
     pub(super) module: vk::ShaderModule,
     pub(super) entries: Vec<api::ShaderEntryPoint>,
     words: Vec<u32>,
-    wgsl: Option<api::ShaderDesc>,
+    wgsl: Option<wgsl::WgslSource>,
 }
 impl Drop for ShaderState {
     fn drop(&mut self) {
@@ -39,6 +39,20 @@ impl VulkanShader {
     }
     pub(crate) fn words(&self) -> &[u32] {
         &self.0.words
+    }
+    pub(crate) fn immediate_alignment(&self, entry: &str, stage: api::ShaderStage) -> u32 {
+        self.immediate_layout(entry, stage).1
+    }
+    fn immediate_layout(&self, entry: &str, stage: api::ShaderStage) -> (u32, u32) {
+        let Some(source) = &self.0.wgsl else {
+            return (0, 1);
+        };
+        self.0
+            .entries
+            .iter()
+            .zip(&source.immediate_layouts)
+            .find_map(|(desc, &layout)| (desc.stage == stage && desc.name == entry).then_some(layout))
+            .unwrap_or((0, 1))
     }
     pub(super) fn mesh_output_mode(&self, entry: &str) -> Option<u32> {
         mesh_output_mode(&self.0.words, entry)

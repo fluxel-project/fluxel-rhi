@@ -2,6 +2,53 @@
 use super::*;
 
 #[test]
+fn standard_immediates_require_wgsl_capability_and_a_single_profile() {
+    ROUTES.with(|v| v.set(0));
+    let device = |supported| {
+        // SAFETY: this mock receives a fresh device identity and the given capabilities.
+        unsafe {
+            Device::<Mock>::from_native(
+                DeviceId::allocate().unwrap(),
+                (),
+                DeviceCapabilities {
+                    wgsl_immediate_data: supported,
+                    ..Default::default()
+                },
+            )
+        }
+    };
+    let mut desc = ShaderDesc {
+        label: None,
+        format: ShaderFormat::Wgsl,
+        bytes: Arc::from([0]),
+        entries: vec![],
+        required_features: vec![SHADER_FEATURE_IMMEDIATE_DATA.into()],
+    };
+    assert!(matches!(
+        device(false).shader_route(&desc),
+        ShaderRoute::Unsupported
+    ));
+    let supported = device(true);
+    assert!(matches!(
+        supported.shader_route(&desc),
+        ShaderRoute::Direct(_)
+    ));
+    desc.format = ShaderFormat::SpirV;
+    assert!(matches!(
+        supported.shader_route(&desc),
+        ShaderRoute::Unsupported
+    ));
+    desc.format = ShaderFormat::Wgsl;
+    desc.required_features
+        .push(SHADER_FEATURE_PUSH_CONSTANTS.into());
+    assert!(matches!(
+        supported.shader_route(&desc),
+        ShaderRoute::Unsupported
+    ));
+    ROUTES.with(|v| assert_eq!(v.get(), 1));
+}
+
+#[test]
 fn numeric_requirements_gate_backend_admission_and_wgsl_types() {
     ROUTES.with(|v| v.set(0));
     let device = |caps| {

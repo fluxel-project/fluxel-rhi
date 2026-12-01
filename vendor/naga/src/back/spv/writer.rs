@@ -1260,14 +1260,6 @@ impl Writer {
                 }
                 if bits == 16 {
                     self.capabilities_used.insert(spirv::Capability::Float16);
-                    self.capabilities_used
-                        .insert(spirv::Capability::StorageBuffer16BitAccess);
-                    self.capabilities_used
-                        .insert(spirv::Capability::UniformAndStorageBuffer16BitAccess);
-                    if self.use_storage_input_output_16 {
-                        self.capabilities_used
-                            .insert(spirv::Capability::StorageInputOutput16);
-                    }
                 }
                 Instruction::type_float(id, bits)
             }
@@ -1353,6 +1345,98 @@ impl Writer {
             }
             _ => {}
         }
+        Ok(())
+    }
+
+    /// Return whether `ty` contains an `f16` leaf.
+    ///
+    /// SPIR-V's 16-bit storage capabilities describe the address space in
+    /// which an `f16` is stored, not the arithmetic type itself. Keep this
+    /// query separate from type declaration so a scalar shared by several
+    /// globals gets only the capabilities its selected entry point uses.
+    fn type_contains_f16(module: &crate::Module, ty: Handle<crate::Type>) -> bool {
+        match module.types[ty].inner {
+            crate::TypeInner::Scalar(crate::Scalar::F16)
+            | crate::TypeInner::Vector {
+                scalar: crate::Scalar::F16,
+                ..
+            }
+            | crate::TypeInner::Matrix {
+                scalar: crate::Scalar::F16,
+                ..
+            } => true,
+            crate::TypeInner::Array { base, .. } | crate::TypeInner::BindingArray { base, .. } => {
+                Self::type_contains_f16(module, base)
+            }
+            crate::TypeInner::Struct { ref members, .. } => members
+                .iter()
+                .any(|member| Self::type_contains_f16(module, member.ty)),
+            _ => false,
+        }
+    }
+
+    /// Request the exact 16-bit storage capability for every emitted global
+    /// and entry-point interface.
+    ///
+    /// `Float16` permits the arithmetic type. The `*16BitAccess` capabilities
+    /// additionally permit that type in a particular storage class, so
+    /// declaring all of them for every `f16` type can make a legal immediate
+    /// data shader require unrelated Vulkan features.
+    fn request_f16_storage_capabilities(
+        &mut self,
+        module: &crate::Module,
+        info: &ModuleInfo,
+        ep_index: Option<usize>,
+    ) -> Result<(), Error> {
+        for (handle, global) in module.global_variables.iter() {
+            if ep_index.is_some_and(|index| info.get_entry_point(index)[handle].is_empty())
+                || !Self::type_contains_f16(module, global.ty)
+            {
+                continue;
+            }
+
+            match global.space {
+                crate::AddressSpace::Storage { .. } => self.require_any(
+                    "16 bit floating-point storage buffers",
+                    &[spirv::Capability::StorageBuffer16BitAccess],
+                )?,
+                crate::AddressSpace::Uniform => self.require_any(
+                    "16 bit floating-point uniform buffers",
+                    &[spirv::Capability::UniformAndStorageBuffer16BitAccess],
+                )?,
+                crate::AddressSpace::PushConstant => self.require_any(
+                    "16 bit floating-point push constants",
+                    &[spirv::Capability::StoragePushConstant16],
+                )?,
+                _ => {}
+            }
+        }
+
+        if self.use_storage_input_output_16
+            && module
+                .entry_points
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| ep_index.is_none_or(|selected| selected == *index))
+                .any(|(_, entry)| {
+                    entry
+                        .function
+                        .arguments
+                        .iter()
+                        .any(|argument| Self::type_contains_f16(module, argument.ty))
+                        || entry
+                            .function
+                            .result
+                            .as_ref()
+                            .is_some_and(|result| Self::type_contains_f16(module, result.ty))
+                })
+        {
+            self.require_any(
+                "16 bit floating-point shader I/O",
+                &[spirv::Capability::StorageInputOutput16],
+            )?;
+        }
+
         Ok(())
     }
 
@@ -2510,6 +2594,7 @@ impl Writer {
             Instruction::extension("SPV_KHR_ray_tracing_position_fetch")
                 .to_words(&mut self.logical_layout.extensions);
         }
+        self.request_f16_storage_capabilities(ir_module, mod_info, ep_index)?;
         Instruction::type_void(self.void_type).to_words(&mut self.logical_layout.declarations);
         Instruction::ext_inst_import(self.gl450_ext_inst_id, "GLSL.std.450")
             .to_words(&mut self.logical_layout.ext_inst_imports);
@@ -2702,3 +2787,7 @@ fn test_write_physical_layout() {
     writer.write_physical_layout();
     assert_eq!(writer.physical_layout.bound, 3);
 }
+
+#[cfg(all(test, feature = "wgsl-in"))]
+#[path = "../../tests/spv/f16_immediate.rs"]
+mod f16_immediate_tests;

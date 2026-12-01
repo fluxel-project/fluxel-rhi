@@ -1581,7 +1581,9 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   Do not add private WGSL syntax.
 - **R12, VERIFIED — standard WGSL immediates.** The real-GPU evidence and
   the condition for reopening deferred native array work are recorded in
-  [inline constants](#dx12-wgsl-inline-constants). See the
+  [inline constants](#dx12-wgsl-inline-constants). The
+  [Vulkan design](crates/vulkan/DESIGN.md) records the corresponding
+  push-constant route. See the
   [WGSL variable declaration rules](https://www.w3.org/TR/2026/CRD-WGSL-20261106/#var-decls).
 - **R13, DEFERRED — unrestricted WGSL pointer parameters.** The blocking
   condition is compiler/frontend and lowering support, rather than absence of

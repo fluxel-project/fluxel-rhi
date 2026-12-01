@@ -121,6 +121,10 @@ mod racy_lock;
 mod span;
 pub mod valid;
 
+#[cfg(test)]
+#[path = "tests/wgsl_immediate_layout.rs"]
+mod wgsl_immediate_layout;
+
 use alloc::string::String;
 
 pub use crate::arena::{Arena, Handle, Range, UniqueArena};

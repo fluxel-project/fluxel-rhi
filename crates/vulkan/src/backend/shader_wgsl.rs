@@ -2,9 +2,10 @@
 use super::*;
 use std::collections::HashSet;
 
-#[cfg(test)]
-#[path = "../tests/backend/shader/wgsl_f16.rs"]
-mod f16_tests;
+pub(super) struct WgslSource {
+    desc: api::ShaderDesc,
+    pub(super) immediate_layouts: Vec<(u32, u32)>,
+}
 
 fn stage(stage: api::ShaderStage) -> Result<naga::ShaderStage> {
     match stage {
@@ -21,74 +22,61 @@ fn requires_f16(desc: &api::ShaderDesc) -> bool {
         .any(|feature| feature == api::SHADER_FEATURE_F16)
 }
 
-fn contains_f16(module: &naga::Module, ty: naga::Handle<naga::Type>) -> bool {
-    use naga::TypeInner as Ty;
-    match &module.types[ty].inner {
-        Ty::Scalar(scalar) | Ty::Vector { scalar, .. } | Ty::Matrix { scalar, .. } => {
-            *scalar == naga::Scalar::F16
-        }
-        Ty::Array { base, .. } | Ty::BindingArray { base, .. } => contains_f16(module, *base),
-        Ty::Struct { members, .. } => members.iter().any(|member| contains_f16(module, member.ty)),
-        _ => false,
-    }
+fn standard_immediate(desc: &api::ShaderDesc) -> bool {
+    desc.required_features
+        .iter()
+        .any(|feature| feature == api::SHADER_FEATURE_IMMEDIATE_DATA)
 }
 
-#[derive(Default)]
-struct F16Interfaces {
-    storage: bool,
-    uniform: bool,
-    input_output: bool,
-}
-
-impl F16Interfaces {
-    fn for_entry(
-        module: &naga::Module,
-        info: &naga::valid::ModuleInfo,
-        stage: naga::ShaderStage,
-        name: &str,
-    ) -> Result<Self> {
-        let (index, entry) = module
-            .entry_points
-            .iter()
-            .enumerate()
-            .find(|(_, entry)| entry.stage == stage && entry.name == name)
-            .ok_or_else(|| Error::Shader(format!("missing shader entry {name}")))?;
-        let entry_info = info.get_entry_point(index);
-        let mut interfaces = Self::default();
-        for (handle, global) in module.global_variables.iter() {
-            // Naga emits globals only for the selected entry and its callees.
-            if entry_info[handle].is_empty() || !contains_f16(module, global.ty) {
-                continue;
-            }
-            match global.space {
-                naga::AddressSpace::Storage { .. } => interfaces.storage = true,
-                naga::AddressSpace::Uniform => interfaces.uniform = true,
-                _ => {}
-            }
-        }
-        interfaces.input_output = entry
-            .function
-            .arguments
-            .iter()
-            .any(|arg| contains_f16(module, arg.ty))
-            || entry
-                .function
-                .result
-                .as_ref()
-                .is_some_and(|result| contains_f16(module, result.ty));
-        Ok(interfaces)
+fn immediate_layouts(
+    desc: &api::ShaderDesc,
+    module: &naga::Module,
+    info: &naga::valid::ModuleInfo,
+) -> Result<Vec<(u32, u32)>> {
+    if !standard_immediate(desc) {
+        return Ok(Vec::new());
     }
-
-    fn needs_capability(&self, capability: u32) -> bool {
-        match capability {
-            // Vulkan independently requires these features for the storage
-            // classes used, even where SPIR-V implies one capability.
-            super::numeric::STORAGE_BUFFER16 => self.storage,
-            super::numeric::UNIFORM_AND_STORAGE_BUFFER16 => self.uniform,
-            super::numeric::STORAGE_INPUT_OUTPUT16 => self.input_output,
-            _ => true,
+    let mut layouts = naga::proc::Layouter::default();
+    layouts
+        .update(module.to_ctx())
+        .map_err(|error| Error::Shader(error.to_string()))?;
+    let mut blocks = Vec::new();
+    for (handle, global) in module.global_variables.iter() {
+        if global.space != naga::AddressSpace::PushConstant {
+            continue;
         }
+        if global.init.is_some() || global.binding.is_some() {
+            return Err(Error::Shader(
+                "WGSL immediate data cannot have an initializer or binding".into(),
+            ));
+        }
+        use naga::valid::{WgslImmediateLayoutError as LayoutError, wgsl_immediate_word_mask};
+        let words = wgsl_immediate_word_mask(module, global.ty).map_err(|error| match error {
+            LayoutError::Size => Error::InvalidRange,
+            LayoutError::Array => {
+                Error::Shader("WGSL immediate store types cannot contain arrays".into())
+            }
+            LayoutError::UnsupportedType => Error::Unsupported("Vulkan WGSL immediate store type"),
+        })?;
+        blocks.push((handle, (words, layouts[global.ty].alignment * 1)));
     }
+    desc.entries
+        .iter()
+        .map(|entry| {
+            let kind = stage(entry.stage)?;
+            let index = module
+                .entry_points
+                .iter()
+                .position(|point| point.stage == kind && point.name == entry.name)
+                .ok_or_else(|| Error::Shader(format!("missing shader entry {}", entry.name)))?;
+            let entry_info = info.get_entry_point(index);
+            // Naga accepts at most one statically referenced immediate per entry.
+            Ok(blocks
+                .iter()
+                .find_map(|&(handle, layout)| (!entry_info[handle].is_empty()).then_some(layout))
+                .unwrap_or((0, 1)))
+        })
+        .collect()
 }
 
 fn parsed(
@@ -97,12 +85,22 @@ fn parsed(
 ) -> Result<(naga::Module, naga::valid::ModuleInfo)> {
     let source =
         std::str::from_utf8(&desc.bytes).map_err(|_| Error::Shader("WGSL is not UTF-8".into()))?;
-    let module = naga::front::wgsl::parse_str(source)
+    let standard = standard_immediate(desc);
+    let mut options = naga::front::wgsl::Options::new();
+    options.immediate_data = standard;
+    options.subgroups = super::subgroup::requested(desc);
+    let module = naga::front::wgsl::Frontend::new_with_options(options)
+        .parse(source)
         .map_err(|e| Error::Shader(e.emit_to_string(source)))?;
     use naga::valid::Capabilities as C;
     let mut caps = C::PUSH_CONSTANT | C::SHADER_FLOAT16_IN_FLOAT32;
     if device.0.shader_precision.float16 && requires_f16(desc) {
         caps |= C::SHADER_FLOAT16;
+        if standard {
+            // Only the variant that actually uses a half immediate requires
+            // StoragePushConstant16, checked on its emitted SPIR-V.
+            caps |= C::FLOAT16_IMMEDIATE_DATA;
+        }
     }
     if desc
         .required_features
@@ -189,6 +187,7 @@ pub(crate) fn create_wgsl(device: &VulkanDevice, desc: &api::ShaderDesc) -> Resu
     for feature in &desc.required_features {
         match feature.as_str() {
             api::SHADER_FEATURE_F16 if device.0.shader_precision.float16 => {}
+            api::SHADER_FEATURE_IMMEDIATE_DATA => {}
             api::SHADER_FEATURE_EARLY_DEPTH_TEST => {}
             api::SHADER_FEATURE_PRIMITIVE_INDEX => {
                 return Err(Error::Unsupported("Vulkan WGSL primitive index"));
@@ -229,13 +228,17 @@ pub(crate) fn create_wgsl(device: &VulkanDevice, desc: &api::ShaderDesc) -> Resu
             _ => return Err(Error::Unsupported("Vulkan WGSL required feature")),
         }
     }
-    parsed(device, desc)?;
+    let (module, info) = parsed(device, desc)?;
+    let immediate_layouts = immediate_layouts(desc, &module, &info)?;
     Ok(VulkanShader(Arc::new(ShaderState {
         device: device.0.clone(),
         module: vk::ShaderModule::null(),
         entries: desc.entries.clone(),
         words: Vec::new(),
-        wgsl: Some(desc.clone()),
+        wgsl: Some(WgslSource {
+            desc: desc.clone(),
+            immediate_layouts,
+        }),
     })))
 }
 /// Returns an owned native module and whether Naga consumed specialization.
@@ -248,10 +251,17 @@ pub(crate) fn compile_variant(
     constants: &[(String, api::SpecializationValue)],
     push_base: u32,
 ) -> Result<(VulkanShader, bool)> {
-    let Some(desc) = &shader.0.wgsl else {
+    let Some(source) = &shader.0.wgsl else {
         let shader = super::push::relocate(device, shader.clone(), push_base)?;
         return Ok((super::sampler::remap(device, shader, layout)?, false));
     };
+    let desc = &source.desc;
+    let (words, _) = shader.immediate_layout(entry, shader_stage);
+    if words != 0 && !layout.push_constants().covers_words(shader_stage, words)? {
+        return Err(Error::Shader(
+            "WGSL immediate data is outside the declared stage ranges".into(),
+        ));
+    }
     let (module, info) = parsed(device, desc)?;
     let mut values = naga::back::PipelineConstants::default();
     let mut seen = HashSet::new();
@@ -305,10 +315,7 @@ pub(crate) fn compile_variant(
     options
         .flags
         .remove(naga::back::spv::WriterFlags::ADJUST_COORDINATE_SPACE);
-    let f16_interfaces = requires_f16(desc)
-        .then(|| F16Interfaces::for_entry(&module, &info, kind, entry))
-        .transpose()?;
-    let mut words = naga::back::spv::write_vec(
+    let words = naga::back::spv::write_vec(
         &module,
         &info,
         &options,
@@ -325,15 +332,6 @@ pub(crate) fn compile_variant(
             return Err(Error::Shader("invalid generated SPIR-V".into()));
         }
         if words[cursor] & 0xffff == 17 && len >= 2 {
-            // Naga 27 declares f16 storage capabilities for every half type.
-            // Keep only the storage interfaces referenced by this entry.
-            if f16_interfaces
-                .as_ref()
-                .is_some_and(|interfaces| !interfaces.needs_capability(words[cursor + 1]))
-            {
-                words.drain(cursor..cursor + len);
-                continue;
-            }
             let supported = match words[cursor + 1] {
                 5306 => device.0.nonuniform_uniform_buffer,
                 5307 => device.0.nonuniform_sampled_image,
@@ -351,6 +349,9 @@ pub(crate) fn compile_variant(
     }
     let mut variant = desc.clone();
     variant.format = api::ShaderFormat::SpirV;
+    variant
+        .required_features
+        .retain(|feature| feature != api::SHADER_FEATURE_IMMEDIATE_DATA);
     // Naga emitted only the selected pipeline entry point above. Keep the
     // temporary SPIR-V descriptor aligned with that artifact so validators
     // don't require sibling WGSL entries that are absent from this module.

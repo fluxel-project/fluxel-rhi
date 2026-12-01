@@ -5,12 +5,12 @@ This directory is a local fork of crates.io `naga` 27.0.3, from the
 `MIT OR Apache-2.0` license; see `LICENSE.MIT` and `LICENSE.APACHE`.
 The upstream crates.io package checksum is
 `066cf25f0e8b11ee0df221219010f213ad429855f57c494f995590c861a9a7d8`.
-Upstream source layout is preserved; local regression tests live in the owning
-DX12 crate rather than introducing a second test hierarchy in this copy.
+Compiler regressions exercise emitted declarations and portable immediate
+layout rules. DX12 and Vulkan GPU fixtures verify the resulting native paths.
 
 ## Scope
 
-Relative to the upstream 27.0.3 release, Fluxel changes only:
+The fixed descriptor array patches are in:
 
 - `src/back/hlsl/storage.rs`
 - `src/back/hlsl/writer.rs`
@@ -23,10 +23,15 @@ arrays rather than invalid arrays of `cbuffer` declarations. Unsupported
 dynamic/nested buffer binding arrays and non-struct uniform element types
 return an HLSL writer error.
 
+The WGSL front end can lower standard immediate declarations for the shared
+DX12 and Vulkan route. The standard layout helper validates types and reports
+accessible words. The SPIR-V writer declares 16-bit storage capabilities for
+the selected resources and shader interfaces, including push constants.
+
 ## Integration
 
-Only Fluxel's DX12 crate selects this fork through a direct path dependency.
-Vulkan, GL, and other crates continue to use their registry Naga dependency.
+Fluxel's DX12 and Vulkan crates select this fork through a direct path
+dependency. Other backend dependencies remain in their crate manifests.
 
 ## Limits and removal
 
@@ -40,4 +45,5 @@ Remove this fork when the selected upstream Naga release provides equivalent
 fixed storage-buffer and uniform binding-array HLSL lowering, including
 descriptor selection distinct from byte offsets where applicable, and Fluxel's
 DX12 HLSL-output and GPU readback regressions pass unchanged against that
-release.
+release. The upstream replacement must also preserve WGSL immediate
+validation and Vulkan SPIR-V and GPU behavior.
