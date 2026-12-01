@@ -1,7 +1,8 @@
 //! Optional Vulkan acceleration structures, ray pipelines, and ray query support.
 mod acceleration;
+mod refit;
 pub(crate) mod retention;
-pub(crate) use retention::RecordedTlasBuild;
+pub(crate) use retention::RecordedAccelerationBuild;
 
 mod pipeline;
 #[cfg(all(test, windows, feature = "hardware-tests"))]
@@ -76,7 +77,15 @@ impl fluxel_rhi_core::backend::RayOps<Vulkan> for VulkanRay {
         scratch: &VulkanBuffer,
         desc: &api::AccelerationDesc<Vulkan>,
     ) -> Result<()> {
-        acceleration::build(encoder, dst, scratch, desc)
+        acceleration::record_build(encoder, dst, scratch, desc, false)
+    }
+    fn update_acceleration(
+        encoder: &mut VulkanEncoder,
+        dst: &VulkanAcceleration,
+        scratch: &VulkanBuffer,
+        desc: &api::AccelerationDesc<Vulkan>,
+    ) -> Result<()> {
+        acceleration::record_build(encoder, dst, scratch, desc, true)
     }
     fn trace(
         encoder: &mut VulkanEncoder,

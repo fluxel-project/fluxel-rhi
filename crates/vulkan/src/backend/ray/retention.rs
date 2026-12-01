@@ -1,4 +1,4 @@
-//! Submission-bound ownership for mutable Vulkan TLAS storage.
+//! Accepted Vulkan acceleration build metadata and in-flight BLAS ownership.
 //!
 //! A Vulkan TLAS stores BLAS device addresses in native memory.  `committed`
 //! therefore changes only after the exact command-buffer segment that writes
@@ -6,15 +6,24 @@
 //! conservative: any acceleration descriptor retained by a primary or
 //! secondary command can be consumed by an inline ray query.
 
-use super::VulkanAcceleration;
-use std::sync::Arc;
+use super::{Vulkan, VulkanAcceleration, refit::RefitSignature};
+use crate::backend::submit::RecordedWork;
+use fluxel_rhi_core::api::{BoundStep, Error, Result, StepPayload};
+use std::{collections::HashMap, sync::Arc};
 
-/// Metadata for one recorded TLAS build.  This is ownership publication
-/// metadata, never an interpreted GPU command for replay.
-pub(crate) struct RecordedTlasBuild {
+/// Metadata for one native build or in-place update.
+pub(crate) struct RecordedAccelerationBuild {
     pub(crate) target: VulkanAcceleration,
     pub(crate) blas: Vec<VulkanAcceleration>,
     pub(crate) segment: usize,
+    pub(super) signature: Option<Arc<RefitSignature>>,
+    pub(super) update: bool,
+}
+
+#[derive(Default)]
+pub(super) struct AcceptedBuild {
+    blas: Vec<VulkanAcceleration>,
+    signature: Option<Arc<RefitSignature>>,
 }
 
 pub(crate) fn extend_unique(
@@ -34,18 +43,82 @@ pub(crate) fn extend_unique(
 pub(crate) fn committed(acceleration: &VulkanAcceleration) -> Vec<VulkanAcceleration> {
     acceleration
         .0
-        .committed_blas
+        .committed_build
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .blas
         .clone()
+}
+
+/// Validates build compatibility in accepted plan order under the submit gate.
+/// The caller still supplies the GPU ordering and visibility dependencies.
+pub(crate) fn validate_steps(steps: &[BoundStep<Vulkan>]) -> Result<()> {
+    let builds = steps
+        .iter()
+        .flat_map(|step| match &step.payload {
+            StepPayload::Commands(work) => work.as_slice(),
+            _ => &[],
+        })
+        .flat_map(|record| {
+            // SAFETY: Core verified the packet's backend and device identity.
+            &unsafe { record.native_ref() }.encoder.ray_builds
+        });
+    if !builds.clone().any(|build| build.update) {
+        return Ok(());
+    }
+    let mut pending = HashMap::<_, Option<&RefitSignature>>::new();
+    for build in builds {
+        let id = Arc::as_ptr(&build.target.0);
+        if build.update {
+            let requested = build.signature.as_deref().ok_or(Error::InvalidState)?;
+            let compatible = match pending.get(&id) {
+                Some(previous) => *previous == Some(requested),
+                None => {
+                    build
+                        .target
+                        .0
+                        .committed_build
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .signature
+                        .as_deref()
+                        == Some(requested)
+                }
+            };
+            if !compatible {
+                return Err(Error::InvalidState);
+            }
+        }
+        pending.insert(id, build.signature.as_deref());
+    }
+    Ok(())
+}
+
+/// A failed native handoff removes refit eligibility until a new build is
+/// accepted. Keep the last known BLAS owners for uncertain traversal.
+pub(crate) fn invalidate_refit(work: &RecordedWork, segment: usize) {
+    for build in work
+        .encoder
+        .ray_builds
+        .iter()
+        .filter(|build| build.segment == segment)
+    {
+        build
+            .target
+            .0
+            .committed_build
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .signature = None;
+    }
 }
 
 /// Publishes only builds in a native command-buffer segment accepted by Vulkan.
 ///
 /// The caller invokes this strictly after the corresponding `queue_submit`
-/// returned success.  Cancelled recorded work and failed/uncertain submission
-/// keep the previously accepted set unchanged.
-pub(crate) fn publish_segment(work: &super::super::submit::RecordedWork, segment: usize) {
+/// returned success. A failed handoff retains the last known BLAS owners and
+/// separately removes refit eligibility.
+pub(crate) fn publish_segment(work: &RecordedWork, segment: usize) {
     for build in work
         .encoder
         .ray_builds
@@ -55,10 +128,11 @@ pub(crate) fn publish_segment(work: &super::super::submit::RecordedWork, segment
         let mut committed = build
             .target
             .0
-            .committed_blas
+            .committed_build
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *committed = build.blas.clone();
+        committed.blas.clone_from(&build.blas);
+        committed.signature.clone_from(&build.signature);
     }
 }
 

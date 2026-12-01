@@ -206,6 +206,15 @@ timestamp clock. The encoder records a native slot reset and timestamp between
 commands, outside a Vulkan render pass. Raster descriptor timestamps reset
 their slots before native rendering begins.
 
+On compute-capable lanes, a native in-place acceleration update can follow a
+compatible build that allowed updates. Vulkan accepts CPU-supplied TLAS
+instances and BLAS inputs made of non-indexed triangles or AABBs. The backend
+checks the build flags and ordered geometry shape against the last accepted
+build, including earlier builds in the same submission. The caller keeps the
+active primitive set stable and supplies GPU execution and visibility
+dependencies. An uncertain native handoff clears update eligibility for the
+affected structures until a new build is accepted.
+
 The Core BC, ETC2/EAC, and ASTC format families have device-checked public
 routes. GPU validation remains format- and device-dependent; the current
 Vulkan GPU fixture covers BC1 block copies. ETC2/EAC and ASTC require a

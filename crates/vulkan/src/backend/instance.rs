@@ -1010,6 +1010,8 @@ impl InstanceBackend for Vulkan {
                     sparse: sparse_image && timeline_semaphore,
                     ray: ray_support.pipeline && ray_support.acceleration,
                     acceleration_structure: ray_support.acceleration,
+                    acceleration_structure_update: ray_support.acceleration
+                        && (graphics_compute || has_compute_queue),
                     ray_query: ray_support.query && ray_support.acceleration,
                     binding_arrays: true,
                     runtime_sized_binding_arrays: enabled12.runtime_descriptor_array == vk::TRUE

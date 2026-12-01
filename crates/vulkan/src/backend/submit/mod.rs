@@ -95,7 +95,8 @@ fn submit_external_records(
                 &segment_waits,
                 &segment_signals,
                 timeline,
-            )?;
+            )
+            .inspect_err(|_| super::ray::retention::invalidate_refit(record, segment_index))?;
             super::ray::retention::publish_segment(record, segment_index);
             first = false;
             if let ExternalBoundary::Wait(semaphore) = &segment.boundary {
@@ -112,6 +113,7 @@ fn submit_external_records(
         if let Some(wait) = pending_wait.take() {
             final_waits.push((wait, 0));
         }
+        let segment = record.encoder.external_segments.len();
         submit_fragment(
             device,
             queue,
@@ -119,8 +121,9 @@ fn submit_external_records(
             &final_waits,
             final_signals,
             timeline,
-        )?;
-        super::ray::retention::publish_segment(record, record.encoder.external_segments.len());
+        )
+        .inspect_err(|_| super::ray::retention::invalidate_refit(record, segment))?;
+        super::ray::retention::publish_segment(record, segment);
         first = false;
     }
     Ok(())
@@ -230,6 +233,12 @@ impl DeferredBackend for Vulkan {
             .submit_gate
             .lock()
             .unwrap_or_else(|p| p.into_inner());
+        if let Err(error) = super::ray::retention::validate_steps(&packet.steps) {
+            return SubmitOutcome::Rejected {
+                error,
+                work: RetryableSubmit::Fresh(packet),
+            };
+        }
         if let Err(error) = super::query::validate_ops(packet.steps.iter().flat_map(|step| {
             match &step.payload {
                 StepPayload::Commands(work) => work.as_slice(),
@@ -423,6 +432,11 @@ impl DeferredBackend for Vulkan {
                             .map_err(vk_error)
                         };
                         if let Err(error) = result {
+                            if !has_external {
+                                for record in &issued[start..] {
+                                    super::ray::retention::invalidate_refit(record, 0);
+                                }
+                            }
                             return indeterminate(error, issued);
                         }
                         for record in &issued[start..] {

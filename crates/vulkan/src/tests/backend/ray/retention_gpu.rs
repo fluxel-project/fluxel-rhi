@@ -198,8 +198,9 @@ fn tlas_commits_only_executed_builds_and_retires_rebuilt_blas() {
         93_001,
     );
     block(device.wait_completion(&point)).unwrap();
-    let state = unsafe { tlas.native_ref() }.0.clone();
-    assert_eq!(state.committed_blas.lock().unwrap().len(), 1);
+    // SAFETY: the native handle is borrowed from this Vulkan TLAS.
+    let native_tlas = unsafe { tlas.native_ref() };
+    assert_eq!(retention::committed(native_tlas).len(), 1);
     drop(first_tlas_desc);
 
     let blas_b_desc = make_blas();
@@ -208,7 +209,7 @@ fn tlas_commits_only_executed_builds_and_retires_rebuilt_blas() {
     let cancelled = record(&blas_b, &blas_b_desc, &tlas_desc(&blas_b));
     drop(cancelled);
     assert!(Arc::ptr_eq(
-        &state.committed_blas.lock().unwrap()[0].0,
+        &retention::committed(native_tlas)[0].0,
         &weak_a.upgrade().unwrap()
     ));
 
@@ -240,7 +241,7 @@ fn tlas_commits_only_executed_builds_and_retires_rebuilt_blas() {
             previous_weak.upgrade().is_none(),
             "round {round} retained old BLAS"
         );
-        assert_eq!(state.committed_blas.lock().unwrap().len(), 1);
+        assert_eq!(retention::committed(native_tlas).len(), 1);
         previous = next;
         previous_desc = next_desc;
     }

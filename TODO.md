@@ -1274,6 +1274,18 @@ query slots before rendering. Acceptance must cover same-slot reuse, slot
 capacity and result layout for multiview, and GPU timestamp readback with
 synchronization validation. Keep query preparation explicit in the contract.
 
+### Vulkan indexed acceleration structure updates
+
+**Status:** Deferred. Vulkan requires the index values to match the previous
+build. The ordinary indexed BLAS route accepts mutable buffers, and the Vulkan
+backend has no immutable acceleration index snapshot route. Indexed builds
+remain available.
+
+**Reopen when:** Implement the existing Core snapshot contract in Vulkan and
+prove that a refit uses the original index values even after the input buffer
+changes. Cover successful traversal after refit and pre-submit rejection of a
+different snapshot.
+
 ### Vulkan sampler borders with nonidentity color mappings
 
 **Status:** Deferred. Core Vulkan leaves sampling that combines an opaque-black

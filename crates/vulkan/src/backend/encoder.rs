@@ -60,7 +60,7 @@ pub struct VulkanEncoder {
     pub(super) mesh_active: Option<bool>,
     pub(super) mesh_pipelines: Vec<super::VulkanMeshPipeline>,
     pub(super) accelerations: Vec<super::VulkanAcceleration>,
-    pub(crate) ray_builds: Vec<super::ray::RecordedTlasBuild>,
+    pub(crate) ray_builds: Vec<super::ray::RecordedAccelerationBuild>,
     pub(super) ray_pipelines: Vec<super::VulkanRayPipeline>,
     pub(super) ray_layout_state: Option<super::pipeline::VulkanPipelineLayout>,
     pub(super) pipelines: Vec<VulkanRasterPipeline>,

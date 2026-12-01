@@ -91,6 +91,7 @@ impl fluxel_rhi_core::backend::MultiQueueBackend for Vulkan {
                     }
                 }
             }
+            super::super::ray::retention::validate_steps(&packet.work.steps)?;
             super::super::query::validate_ops(packet.work.steps.iter().flat_map(|step| {
                 match &step.payload {
                     StepPayload::Commands(work) => work.as_slice(),
@@ -437,6 +438,11 @@ impl fluxel_rhi_core::backend::MultiQueueBackend for Vulkan {
                 .map_err(vk_error)
             };
             if let Err(error) = result {
+                if !has_external {
+                    for record in &issued[start..] {
+                        super::super::ray::retention::invalidate_refit(record, 0);
+                    }
+                }
                 // The queue may have observed the signal semaphore and image lease.
                 std::mem::forget(present_binding);
                 uncertain!(error);

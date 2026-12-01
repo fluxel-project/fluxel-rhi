@@ -1,12 +1,16 @@
 //! Acceleration structure ownership, size queries, and command recording.
 use super::super::{
-    DeviceState, Vulkan, VulkanBuffer, VulkanDevice, VulkanEncoder, resource, vk_error,
+    DeviceState, Vulkan, VulkanBuffer, VulkanDevice, VulkanEncoder, mapping, resource, vk_error,
 };
 use ash::vk;
 use fluxel_rhi_core::api::{self, Error, Result};
+use fluxel_rhi_core::backend::MappingBackend;
 use std::sync::{Arc, Mutex};
 
-use super::retention::{RecordedTlasBuild, extend_unique};
+use super::{
+    refit::RefitSignature,
+    retention::{AcceptedBuild, RecordedAccelerationBuild, extend_unique},
+};
 
 #[derive(Clone)]
 pub struct VulkanAcceleration(pub(crate) Arc<AccelerationState>);
@@ -17,10 +21,8 @@ pub(crate) struct AccelerationState {
     memory: vk::DeviceMemory,
     size: u64,
     pub(crate) top: bool,
-    /// BLAS objects named by the last TLAS build that actually crossed the
-    /// Vulkan queue boundary.  Recording a replacement build is deliberately
-    /// not publication: its command buffer may be cancelled or rejected.
-    pub(super) committed_blas: Mutex<Vec<VulkanAcceleration>>,
+    /// The shape and BLAS owners of the last accepted native build segment.
+    pub(super) committed_build: Mutex<AcceptedBuild>,
 }
 impl Drop for AccelerationState {
     fn drop(&mut self) {
@@ -411,17 +413,25 @@ pub(crate) fn create(
         memory,
         size,
         top,
-        committed_blas: Mutex::new(Vec::new()),
+        committed_build: Mutex::new(AcceptedBuild::default()),
     })))
 }
-pub(crate) fn build(
+pub(super) fn record_build(
     encoder: &mut VulkanEncoder,
     dst: &VulkanAcceleration,
     scratch: &VulkanBuffer,
     desc: &api::AccelerationDesc<Vulkan>,
+    update: bool,
 ) -> Result<()> {
     if encoder.compute || encoder.raster {
         return Err(Error::InvalidState);
+    }
+    if encoder.lane.ordinal == 0 && !encoder.device.graphics_compute {
+        return Err(Error::Unsupported("Vulkan queue lacks compute capability"));
+    }
+    let signature = RefitSignature::from_desc(desc).map(Arc::new);
+    if update && signature.is_none() {
+        return Err(Error::Unsupported("Vulkan acceleration update input"));
     }
     let sizes = sizes(&encoder.owner, desc)?;
     if !scratch.0.usage.contains(api::BufferUsage::ACCEL_SCRATCH)
@@ -500,26 +510,23 @@ pub(crate) fn build(
             &api::BufferDesc {
                 label: None,
                 size: length as u64,
-                usage: api::BufferUsage::ACCEL_BUILD_INPUT,
+                usage: api::BufferUsage::ACCEL_BUILD_INPUT | api::BufferUsage::MAP_WRITE,
                 memory: api::MemoryClass::Upload,
             },
         )?;
-        // SAFETY: this fresh HOST_COHERENT allocation is mapped exclusively;
-        // the native instance slice is fully initialized and fits the allocation.
-        unsafe {
-            let mapped = encoder
-                .device
-                .device
-                .map_memory(
-                    upload.0.memory,
-                    0,
-                    length as u64,
-                    vk::MemoryMapFlags::empty(),
-                )
-                .map_err(vk_error)?;
-            std::ptr::copy_nonoverlapping(data.as_ptr().cast::<u8>(), mapped.cast::<u8>(), length);
-            encoder.device.device.unmap_memory(upload.0.memory);
-        }
+        // The mapping lease applies the buffer's offset within the upload page.
+        let mut map = mapping::map(
+            &encoder.owner,
+            &upload,
+            0..length as u64,
+            api::MapMode::Write,
+        )?;
+        // SAFETY: the native instance layout consists of initialized 32-bit
+        // fields and a 64-bit address with no padding. `length` was checked above.
+        let bytes = unsafe { std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), length) };
+        Vulkan::bytes_mut(&mut map).copy_from_slice(bytes);
+        Vulkan::flush(&mut map, 0..length as u64)?;
+        drop(map);
         instance_address = upload.device_address()?;
         // Host writes finish before queue submission. A HOST->AS barrier makes
         // them available to the build without exposing staging to the caller.
@@ -541,12 +548,17 @@ pub(crate) fn build(
         encoder.uploads.push(upload);
     }
     let input = Inputs::new(desc, instance_address)?;
-    let info = input
+    let mut info = input
         .info()
         .dst_acceleration_structure(dst.0.native)
         .scratch_data(vk::DeviceOrHostAddressKHR {
             device_address: scratch_address,
         });
+    if update {
+        info = info
+            .mode(vk::BuildAccelerationStructureModeKHR::UPDATE)
+            .src_acceleration_structure(dst.0.native);
+    }
     let ranges: Vec<_> = input
         .counts
         .iter()
@@ -561,20 +573,21 @@ pub(crate) fn build(
     // SAFETY: all geometry addresses and scratch ranges were validated; the
     // caller supplies the required preceding resource transitions. The encoder
     // retains every native input and destination through GPU completion.
+    // Submission preflight checks the ordered source shape for UPDATE.
     unsafe { loader.cmd_build_acceleration_structures(encoder.command, &[info], &[&ranges]) };
     encoder.buffers.extend(input.buffers);
     encoder.buffers.push(scratch.clone());
     encoder.accelerations.extend(children.iter().cloned());
     encoder.accelerations.push(dst.clone());
-    if dst.0.top {
-        let mut blas = Vec::new();
-        extend_unique(&mut blas, children);
-        encoder.ray_builds.push(RecordedTlasBuild {
-            target: dst.clone(),
-            blas,
-            // Closed external buffers precede the active command buffer.
-            segment: encoder.external_segments.len(),
-        });
-    }
+    let mut blas = Vec::new();
+    extend_unique(&mut blas, children);
+    encoder.ray_builds.push(RecordedAccelerationBuild {
+        target: dst.clone(),
+        blas,
+        // Closed external buffers precede the active command buffer.
+        segment: encoder.external_segments.len(),
+        signature,
+        update,
+    });
     Ok(())
 }
