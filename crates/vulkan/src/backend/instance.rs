@@ -1013,6 +1013,8 @@ impl InstanceBackend for Vulkan {
                     acceleration_structure: ray_support.acceleration,
                     acceleration_structure_update: ray_support.acceleration
                         && (graphics_compute || has_compute_queue),
+                    acceleration_geometry_transform: ray_support.acceleration
+                        && (graphics_compute || has_compute_queue),
                     ray_query: ray_support.query && ray_support.acceleration,
                     binding_arrays: true,
                     runtime_sized_binding_arrays: enabled12.runtime_descriptor_array == vk::TRUE

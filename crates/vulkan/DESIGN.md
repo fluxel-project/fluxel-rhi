@@ -246,6 +246,13 @@ leaves the snapshot unusable. An indexed update must use the snapshot identity
 from the accepted initial build. Mutable index buffers remain valid for ordinary
 builds.
 
+The triangle geometry transform uses the standard row-major 3×4 affine
+matrix directly from the caller's acceleration build input buffer. Build
+and size queries check the 48-byte range and the 16-byte address alignment.
+The caller supplies an invertible linear part and orders access to the
+buffer. An update may change the matrix contents or input address while
+preserving whether the initial geometry used a transform.
+
 The Core BC, ETC2/EAC, and ASTC format families have device-checked public
 routes. GPU validation remains format- and device-dependent; the current
 Vulkan GPU fixture covers BC1 block copies. ETC2/EAC and ASTC require a

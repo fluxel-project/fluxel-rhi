@@ -24,6 +24,9 @@ enum Geometry {
         stride: u64,
         opaque: bool,
         indices: Option<SnapshotId>,
+        // Vulkan retains transform presence across an update. The buffer and
+        // matrix values can change.
+        transformed: bool,
     },
     Aabbs {
         count: u32,
@@ -64,12 +67,24 @@ impl Geometry {
                 opaque,
                 indices: None,
                 ..
+            }
+            | api::AccelerationGeometry::TransformedTriangles {
+                vertex_count,
+                vertex_format,
+                stride,
+                opaque,
+                indices: None,
+                ..
             } => Some(Self::Triangles {
                 vertices: *vertex_count,
                 format: *vertex_format,
                 stride: *stride,
                 opaque: *opaque,
                 indices: None,
+                transformed: matches!(
+                    geometry,
+                    api::AccelerationGeometry::TransformedTriangles { .. }
+                ),
             }),
             api::AccelerationGeometry::SnapshotTriangles {
                 vertex_count,
@@ -77,7 +92,7 @@ impl Geometry {
                 stride,
                 opaque,
                 indices,
-                transform: None,
+                transform,
                 ..
             } => {
                 // SAFETY: Core validated the snapshot identity. The signature
@@ -89,6 +104,7 @@ impl Geometry {
                     stride: *stride,
                     opaque: *opaque,
                     indices: Some(id),
+                    transformed: transform.is_some(),
                 })
             }
             api::AccelerationGeometry::Aabbs {

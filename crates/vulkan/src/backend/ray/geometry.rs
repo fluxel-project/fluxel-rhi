@@ -84,6 +84,15 @@ impl Inputs {
                             opaque,
                             ..
                         }
+                        | api::AccelerationGeometry::TransformedTriangles {
+                            vertices,
+                            vertex_offset,
+                            vertex_count,
+                            vertex_format,
+                            stride,
+                            opaque,
+                            ..
+                        }
                         | api::AccelerationGeometry::SnapshotTriangles {
                             vertices,
                             vertex_offset,
@@ -91,7 +100,6 @@ impl Inputs {
                             vertex_format,
                             stride,
                             opaque,
-                            transform: None,
                             ..
                         } => {
                             let format =
@@ -147,7 +155,10 @@ impl Inputs {
                             )?;
                             buffers.push(vb.clone());
                             let indices = match item {
-                                api::AccelerationGeometry::Triangles { indices, .. } => {
+                                api::AccelerationGeometry::Triangles { indices, .. }
+                                | api::AccelerationGeometry::TransformedTriangles {
+                                    indices, ..
+                                } => {
                                     indices.as_ref().map(|indices| {
                                         // SAFETY: Core checked the index buffer device identity.
                                         (
@@ -184,6 +195,27 @@ impl Inputs {
                             if n % 3 != 0 {
                                 return Err(Error::InvalidRange);
                             }
+                            let transform = match item {
+                                api::AccelerationGeometry::TransformedTriangles {
+                                    transform,
+                                    transform_offset,
+                                    ..
+                                } => Some((transform, *transform_offset)),
+                                api::AccelerationGeometry::SnapshotTriangles {
+                                    transform, ..
+                                } => transform.as_ref().map(|(buffer, offset)| (buffer, *offset)),
+                                _ => None,
+                            };
+                            let transform_address = if let Some((buffer, offset)) = transform {
+                                // SAFETY: Core checked the transform buffer's device identity.
+                                let buffer = unsafe { buffer.native_ref() };
+                                let bytes = std::mem::size_of::<vk::TransformMatrixKHR>() as u64;
+                                let address = checked_address(buffer, offset, 1, bytes, bytes, 16)?;
+                                buffers.push(buffer.clone());
+                                address
+                            } else {
+                                0
+                            };
                             counts.push(n / 3);
                             let triangles =
                                 vk::AccelerationStructureGeometryTrianglesDataKHR::default()
@@ -196,6 +228,9 @@ impl Inputs {
                                     .index_type(itype)
                                     .index_data(vk::DeviceOrHostAddressConstKHR {
                                         device_address: index_address,
+                                    })
+                                    .transform_data(vk::DeviceOrHostAddressConstKHR {
+                                        device_address: transform_address,
                                     });
                             geometries.push(
                                 vk::AccelerationStructureGeometryKHR::default()
@@ -209,12 +244,6 @@ impl Inputs {
                                         vk::GeometryFlagsKHR::empty()
                                     }),
                             );
-                        }
-                        api::AccelerationGeometry::SnapshotTriangles { .. }
-                        | api::AccelerationGeometry::TransformedTriangles { .. } => {
-                            return Err(Error::Unsupported(
-                                "Vulkan acceleration geometry transform",
-                            ));
                         }
                         api::AccelerationGeometry::Aabbs {
                             data,
