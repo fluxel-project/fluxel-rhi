@@ -13,11 +13,15 @@ use std::sync::Arc;
 
 pub(super) mod allocation;
 mod support;
+mod volume_attachment;
 pub(super) use allocation::allocate_with_address;
 pub(super) use allocation::format;
 pub(super) use allocation::has_compatible_lazy_memory_type;
 use allocation::*;
 pub(super) use support::{buffer_support, texture_support};
+pub(super) use volume_attachment::{
+    create_slice_view, create_volume_attachment_slice, volume_attachment_slice_support,
+};
 
 pub(super) fn sparse_image_usage(
     usage: api::TextureUsage,
@@ -575,66 +579,6 @@ pub(super) fn create_view(
         texture: texture.clone(),
         view,
         desc: desc.clone(),
-    })))
-}
-
-/// Create an internal 2D attachment view of one 3D image slice.
-pub(super) fn create_slice_view(
-    device: &VulkanDevice,
-    texture: &VulkanTexture,
-    mip: u32,
-    slice: u32,
-    aspects: api::TextureAspects,
-) -> Result<VulkanTextureView> {
-    let desc = &texture.0.desc;
-    if desc.dimension != api::TextureDimension::D3
-        || mip >= desc.mip_levels
-        || slice >= (desc.extent[2] >> mip).max(1)
-        || !desc.usage.contains(api::TextureUsage::RENDER_ATTACHMENT)
-    {
-        return Err(Error::InvalidRange);
-    }
-    let mut aspect = vk::ImageAspectFlags::empty();
-    if aspects.0 & api::TextureAspects::COLOR.0 != 0 {
-        aspect |= vk::ImageAspectFlags::COLOR;
-    }
-    if aspects.0 & api::TextureAspects::DEPTH.0 != 0 {
-        aspect |= vk::ImageAspectFlags::DEPTH;
-    }
-    if aspects.0 & api::TextureAspects::STENCIL.0 != 0 {
-        aspect |= vk::ImageAspectFlags::STENCIL;
-    }
-    if aspect.is_empty() {
-        return Err(Error::InvalidRange);
-    }
-    let range = vk::ImageSubresourceRange {
-        aspect_mask: aspect,
-        base_mip_level: mip,
-        level_count: 1,
-        base_array_layer: slice,
-        layer_count: 1,
-    };
-    let info = vk::ImageViewCreateInfo::default()
-        .image(texture.0.image)
-        .view_type(vk::ImageViewType::TYPE_2D)
-        .format(
-            native_format(&device.0, desc.format)
-                .ok_or(Error::Unsupported("Vulkan texture format"))?,
-        )
-        .subresource_range(range);
-    // SAFETY: the image has 2D-array compatibility and the selected mip and
-    // depth slice are in bounds; the returned view retains the image.
-    let view = unsafe { device.0.device.create_image_view(&info, None) }.map_err(vk_error)?;
-    Ok(VulkanTextureView(Arc::new(TextureViewState {
-        texture: texture.clone(),
-        view,
-        desc: api::TextureViewDesc {
-            format: desc.format,
-            dimension: api::TextureViewDimension::D2,
-            aspects,
-            mips: mip..mip + 1,
-            layers: slice..slice + 1,
-        },
     })))
 }
 

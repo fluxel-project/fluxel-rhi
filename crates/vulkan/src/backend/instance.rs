@@ -1031,6 +1031,7 @@ impl InstanceBackend for Vulkan {
                         == vk::TRUE,
                     storage_textures: rgba8_features
                         .contains(vk::FormatFeatureFlags::STORAGE_IMAGE),
+                    texture_3d_attachment_slice: true,
                     push_constants: limits.max_push_constants_size != 0,
                     // Vulkan 1.3 dynamic rendering supplies the inherited
                     // rendering-info path used by `secondary.rs`.

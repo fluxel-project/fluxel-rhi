@@ -14,3 +14,5 @@ mod rect_attachment;
 mod subresources;
 #[path = "validation.rs"]
 mod validation;
+#[path = "volume_attachment.rs"]
+mod volume_attachment;

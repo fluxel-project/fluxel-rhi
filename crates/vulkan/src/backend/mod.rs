@@ -452,6 +452,22 @@ impl fluxel_rhi_core::backend::ResourceBackend for Vulkan {
     ) -> Result<VulkanTextureView> {
         resource::create_view(device, texture, desc)
     }
+    fn texture_3d_attachment_slice_support(
+        device: &VulkanDevice,
+        texture: &VulkanTexture,
+        desc: &api::TextureViewDesc,
+        depth_slice: u32,
+    ) -> Result<()> {
+        resource::volume_attachment_slice_support(device, texture, desc, depth_slice)
+    }
+    fn create_texture_3d_attachment_slice(
+        device: &VulkanDevice,
+        texture: &VulkanTexture,
+        desc: &api::TextureViewDesc,
+        depth_slice: u32,
+    ) -> Result<VulkanTextureView> {
+        resource::create_volume_attachment_slice(device, texture, desc, depth_slice)
+    }
     fn create_sampler(device: &VulkanDevice, desc: &api::SamplerDesc) -> Result<VulkanSampler> {
         resource::create_sampler(device, desc)
     }

@@ -172,6 +172,11 @@ attachment, resolve, multiview, depth/stencil read-only, and pipeline-signature
 checks. This adaptation stays at the backend boundary so examples and renderer
 workloads use one cross-backend coordinate contract.
 
+A 3D color-attachment slice is an attachment-only Vulkan 2D view of one
+specified depth slice in one mip. The selected view format must be declared
+and support color attachment use. The view retains the image, and explicit
+image transitions still address the whole mip.
+
 ## Capability model and limits
 
 The public route includes graphics and compute, multiple render targets,
