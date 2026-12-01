@@ -38,23 +38,29 @@ fn divergent_sampled_texture_array_indices_read_distinct_texels() {
                 .unwrap()
         })
         .collect::<Vec<_>>();
-    let views = textures
-        .iter()
-        .map(|texture| {
-            device
-                .create_view(
-                    texture,
-                    &TextureViewDesc {
-                        format: TextureFormat::Rgba8Unorm,
-                        dimension: TextureViewDimension::D2,
-                        aspects: TextureAspects::COLOR,
-                        mips: 0..1,
-                        layers: 0..1,
-                    },
-                )
-                .unwrap()
-        })
-        .collect::<Vec<_>>();
+    let view = TextureViewDesc {
+        format: TextureFormat::Rgba8Unorm,
+        dimension: TextureViewDimension::D2,
+        aspects: TextureAspects::COLOR,
+        mips: 0..1,
+        layers: 0..1,
+    };
+    let mapping = TextureComponentMapping([
+        TextureComponent::Blue,
+        TextureComponent::Red,
+        TextureComponent::Zero,
+        TextureComponent::One,
+    ]);
+    device
+        .sampled_texture_view_support(&textures[1], &view, mapping)
+        .unwrap();
+    let views = [
+        device.create_view(&textures[0], &view).unwrap(),
+        device
+            .create_sampled_texture_view(&textures[1], &view, mapping)
+            .unwrap(),
+    ];
+    assert_eq!(views[1].usage(), Some(TextureUsage::TEXTURE_BINDING));
     let sampler = device
         .create_sampler(&SamplerDesc {
             label: Some("nonuniform sampled nearest".into()),
@@ -165,7 +171,7 @@ fn divergent_sampled_texture_array_indices_read_distinct_texels() {
     let shader = block_on(device.shader(ShaderDesc {
         label: Some("divergent sampled-texture array".into()),
         format: ShaderFormat::Wgsl,
-        bytes: Arc::from(b"@group(0) @binding(0) var images: binding_array<texture_2d<f32>, 2>; @group(0) @binding(1) var image_sampler: sampler; @group(0) @binding(2) var<storage, read_write> output: array<u32, 2>; @compute @workgroup_size(2) fn main(@builtin(local_invocation_index) i: u32) { output[i] = u32(round(textureSampleLevel(images[i], image_sampler, vec2f(0.5), 0.0).r * 255.0)); }".as_slice()),
+        bytes: Arc::from(b"@group(0) @binding(0) var images: binding_array<texture_2d<f32>, 2>; @group(0) @binding(1) var image_sampler: sampler; @group(0) @binding(2) var<storage, read_write> output: array<u32, 2>; @compute @workgroup_size(2) fn main(@builtin(local_invocation_index) i: u32) { output[i] = pack4x8unorm(textureSampleLevel(images[i], image_sampler, vec2f(0.5), 0.0)); }".as_slice()),
         entries: vec![ShaderEntryPoint { name: "main".into(), stage: ShaderStage::Compute, workgroup_size: Some([2, 1, 1]) }],
         required_features: vec![],
     })).unwrap();
@@ -203,7 +209,7 @@ fn divergent_sampled_texture_array_indices_read_distinct_texels() {
                     bytes_per_row: 4,
                     rows_per_image: 1,
                 },
-                &[red, 0, 0, 255],
+                &[red, 51, 79, 135],
             )
             .unwrap();
     }
@@ -305,6 +311,6 @@ fn divergent_sampled_texture_array_indices_read_distinct_texels() {
     };
     block_on(device.wait_completion(&point)).unwrap();
     let bytes = unsafe { block_on(device.read_after(ticket, &point)).unwrap().bytes };
-    assert_eq!(u32::from_le_bytes(bytes[0..4].try_into().unwrap()), 17);
-    assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 93);
+    assert_eq!(&bytes[0..4], &[17, 51, 79, 135]);
+    assert_eq!(&bytes[4..8], &[79, 93, 0, 255]);
 }

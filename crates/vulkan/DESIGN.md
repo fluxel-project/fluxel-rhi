@@ -198,6 +198,11 @@ Explicit texture view usage narrows the inherited image usage with
 `VkImageViewUsageCreateInfo`. Query and creation both verify the selected
 format's features and the view shape. This allows separate sRGB sampled and
 linear storage views of a compatible mutable image.
+Sampled color views can also remap channels and supply constant zero or one
+through the native component mapping. A mapped view is scoped to sampling.
+Shaders must pair nonidentity mappings with samplers that use a border other
+than opaque black, or that never use a border. The backend does not enable
+`VK_EXT_border_color_swizzle`. See the [Vulkan sampling requirements](https://docs.vulkan.org/spec/latest/chapters/textures.html).
 
 The GPU-count raster draw profile exposes the device's `maxDrawIndirectCount`
 as a bound on the value in the caller's count buffer. The recorded command

@@ -361,6 +361,8 @@ impl<B: ResourceBackend> Device<B> {
     }
     /// Creates a color view usable for sampled bindings only. Storage and
     /// attachment uses require a separate view, including with identity mapping.
+    /// On Vulkan, a nonidentity mapping requires a sampler without an opaque
+    /// black border. Sampler and image bindings may be paired by the shader.
     pub fn create_sampled_texture_view(
         &self,
         texture: &Texture<B>,

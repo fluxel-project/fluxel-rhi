@@ -1262,6 +1262,20 @@ profile that separates ordinary raster recording from split recovery. Only
 then choose direct-indexed state or an explicit split-eligible pass contract;
 verify unchanged state restoration after multiple splits.
 
+### Vulkan sampler borders with nonidentity color mappings
+
+**Status:** Deferred. Core Vulkan leaves sampling that combines an opaque-black
+border with a nonidentity image-view mapping undefined. Fluxel does not enable
+`VK_EXT_border_color_swizzle`. Shaders can pair independently bound views and
+samplers across binding arrays, so bind-group creation cannot identify every
+pair. Vulkan mapped views require a compatible sampler as documented in the
+Core API and Vulkan design.
+
+**Reopen when:** A caller needs this exact combination. Qualify the extension
+and enabled feature or an explicit sampler mapping contract. Acceptance must
+read back mapped floating-point and integer borders and verify that an
+unsupported sampler route exposes an actionable capability fact.
+
 ### P4-AS-ARRAY-VK — Vulkan fixed acceleration-structure arrays
 
 **Status:** Unavailable; the bounded reconstruction failed and temporary

@@ -1031,6 +1031,7 @@ impl InstanceBackend for Vulkan {
                         == vk::TRUE,
                     storage_textures: rgba8_features
                         .contains(vk::FormatFeatureFlags::STORAGE_IMAGE),
+                    sampled_texture_component_mapping: true,
                     texture_view_usage: true,
                     texture_3d_attachment_slice: true,
                     push_constants: limits.max_push_constants_size != 0,
