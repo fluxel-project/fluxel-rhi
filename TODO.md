@@ -1715,13 +1715,14 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   The enumerated WARP entries return a feature query error and expose no
   domain. An explicit successful selector result with `Supported = FALSE`
   remains unobserved. Repeat the capability fixture on such a runtime.
-- **R25, VERIFYING — native interop.** Scoped native recording and explicit
-  shared allocation use static backend boundaries. Distinct Core devices
-  in one process verified wrong-device rejection and in-flight retention.
-  A separate-process GPU probe exchanged Core-created resources via NT
-  buffers, textures and release fences on one adapter. Native removal rejects
-  pending imports, and a nonzero committed allocation offset is rejected and
-  its consumed handle closed. Add permanent coverage for these paths.
+- **R25, VERIFIED SAME-ADAPTER PATH — native interop.** Scoped native
+  recording and explicit shared allocation use static backend boundaries.
+  Permanent tests verify wrong-device refusal, cross-process NT handle
+  transfer of Core-created buffers, textures and release fences, and exact
+  GPU readback after caller-owned resource handles are dropped. The import
+  admission test verifies buffer, texture and fence refusal after native
+  device removal. It also checks that a rejected nonzero committed offset
+  closes the consumed handle.
   Add cross-adapter export only with a concrete consumer, explicit
   cross-adapter heap and fence semantics, and a two-adapter workload. A dynamic
   backend dispatcher is `OUT_OF_SCOPE`: it would weaken typed device identity

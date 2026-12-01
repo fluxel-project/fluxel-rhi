@@ -19,6 +19,9 @@ use windows::{
 mod support;
 use support::block;
 
+#[path = "external_gpu/cross_process.rs"]
+mod cross_process;
+
 fn native_device(device: &Device<fluxel_rhi_dx12::Dx12>) -> ID3D12Device {
     let domain = device.native_interop().unwrap();
     // SAFETY: the guard holds the RHI-owned device interface while we clone a
@@ -119,8 +122,9 @@ fn shared_resource_fence_boundaries_cross_independent_devices() {
         )
     }
     .unwrap();
+    let ready_value = 1;
     let producer_fence =
-        unsafe { native.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_SHARED) }.unwrap();
+        unsafe { native.CreateFence::<ID3D12Fence>(ready_value, D3D12_FENCE_FLAG_SHARED) }.unwrap();
     let initial_fence_handle =
         unsafe { native.CreateSharedHandle(&producer_fence, None, GENERIC_ALL.0, PCWSTR::null()) }
             .unwrap();
@@ -153,7 +157,7 @@ fn shared_resource_fence_boundaries_cross_independent_devices() {
     let initial = unsafe {
         external.import_sync(Dx12ExternalHandle::Fence {
             handle: owned(initial_fence_handle),
-            value: 0,
+            value: ready_value,
         })
     }
     .unwrap();
@@ -364,8 +368,7 @@ fn shared_texture_roundtrips_through_external_layout_boundaries() {
     .unwrap();
     let ready_value = 1;
     let initial_fence =
-        unsafe { native.CreateFence::<ID3D12Fence>(ready_value, D3D12_FENCE_FLAG_SHARED) }
-            .unwrap();
+        unsafe { native.CreateFence::<ID3D12Fence>(ready_value, D3D12_FENCE_FLAG_SHARED) }.unwrap();
     let initial_fence_handle =
         unsafe { native.CreateSharedHandle(&initial_fence, None, GENERIC_ALL.0, PCWSTR::null()) }
             .unwrap();
