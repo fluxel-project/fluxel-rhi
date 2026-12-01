@@ -432,7 +432,21 @@ impl fluxel_rhi_core::backend::PipelineBackend for Vulkan {
     ) -> Self::RasterPipelineFuture<'a> {
         let device = device.clone();
         let desc = desc.clone();
-        cold_worker::submit(move || pipeline::create_raster(&device, &desc, dynamic_depth_bias))
+        cold_worker::submit(move || {
+            pipeline::create_raster(&device, &desc, dynamic_depth_bias, None)
+        })
+    }
+    fn create_raster_pipeline_with_stencil_masks(
+        device: &VulkanDevice,
+        desc: &api::RasterPipelineDesc<Self>,
+        dynamic_depth_bias: Option<api::DynamicDepthBias>,
+        masks: api::StencilMasks,
+    ) -> impl std::future::Future<Output = Result<VulkanRasterPipeline>> {
+        let device = device.clone();
+        let desc = desc.clone();
+        cold_worker::submit(move || {
+            pipeline::create_raster(&device, &desc, dynamic_depth_bias, Some(masks))
+        })
     }
 }
 

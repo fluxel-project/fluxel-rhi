@@ -180,11 +180,7 @@ pub(crate) fn compare(v: api::CompareFunction) -> vk::CompareOp {
         api::CompareFunction::Always => vk::CompareOp::ALWAYS,
     }
 }
-pub(crate) fn stencil_face(
-    face: api::StencilFaceState,
-    read: u32,
-    write: u32,
-) -> vk::StencilOpState {
+fn stencil_face(face: api::StencilFaceState, read: u32, write: u32) -> vk::StencilOpState {
     vk::StencilOpState::default()
         .fail_op(stencil_op(face.fail))
         .pass_op(stencil_op(face.pass))
@@ -205,7 +201,7 @@ fn stencil_op(op: api::StencilOperation) -> vk::StencilOp {
         api::StencilOperation::DecrementWrap => vk::StencilOp::DECREMENT_AND_WRAP,
     }
 }
-pub(crate) fn stencil_disabled(state: &api::DepthStencilState) -> bool {
+fn stencil_disabled(state: &api::DepthStencilState) -> bool {
     matches!(state.stencil_front.compare, api::CompareFunction::Always)
         && matches!(state.stencil_back.compare, api::CompareFunction::Always)
         && [state.stencil_front, state.stencil_back]
@@ -217,11 +213,31 @@ pub(crate) fn stencil_disabled(state: &api::DepthStencilState) -> bool {
             })
 }
 
-pub(crate) fn stencil_writes(d: &api::DepthStencilState) -> bool {
-    d.stencil_write_mask != 0
-        && [d.stencil_front, d.stencil_back].iter().any(|f| {
-            [f.fail, f.depth_fail, f.pass]
-                .iter()
-                .any(|op| !matches!(op, api::StencilOperation::Keep))
-        })
+pub(crate) fn depth_stencil_state(
+    desc: &api::DepthStencilState,
+    masks: Option<api::StencilMasks>,
+) -> vk::PipelineDepthStencilStateCreateInfo<'static> {
+    let shared = (desc.stencil_read_mask, desc.stencil_write_mask);
+    let (front, back) = masks.map_or((shared, shared), |masks| {
+        (
+            (u32::from(masks.front_read), u32::from(masks.front_write)),
+            (u32::from(masks.back_read), u32::from(masks.back_write)),
+        )
+    });
+    vk::PipelineDepthStencilStateCreateInfo::default()
+        .depth_test_enable(true)
+        .depth_write_enable(desc.depth_write_enabled)
+        .depth_compare_op(compare(desc.depth_compare))
+        .stencil_test_enable(!stencil_disabled(desc))
+        .front(stencil_face(desc.stencil_front, front.0, front.1))
+        .back(stencil_face(desc.stencil_back, back.0, back.1))
+}
+
+pub(crate) fn stencil_writes(state: &vk::PipelineDepthStencilStateCreateInfo<'_>) -> bool {
+    [state.front, state.back].into_iter().any(|face| {
+        face.write_mask != 0
+            && [face.fail_op, face.depth_fail_op, face.pass_op]
+                .into_iter()
+                .any(|op| op != vk::StencilOp::KEEP)
+    })
 }

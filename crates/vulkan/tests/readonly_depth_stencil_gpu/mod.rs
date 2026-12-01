@@ -1,5 +1,7 @@
 //! Real GPU checks for read-only depth and stencil attachments.
 #![cfg(all(windows, feature = "hardware-tests"))]
+#[path = "face_masks.rs"]
+mod face_masks;
 #[path = "face_references.rs"]
 mod face_references;
 #[path = "../support/mod.rs"]

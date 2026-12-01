@@ -42,6 +42,7 @@ struct MeshPipeline {
     device: Arc<DeviceState>,
     pipeline: vk::Pipeline,
     desc: api::MeshPipelineDesc<Vulkan>,
+    stencil_masks: Option<api::StencilMasks>,
     variants: Mutex<HashMap<u32, VulkanMeshPipeline>>,
     layout: VulkanPipelineLayout,
     task: bool,
@@ -65,7 +66,16 @@ impl fluxel_rhi_core::backend::MeshOps<Vulkan> for Mesh {
     ) -> Self::PipelineFuture<'a> {
         let device = d.clone();
         let desc = copy_desc(desc);
-        super::cold_worker::submit(move || create(&device, &desc, 0))
+        super::cold_worker::submit(move || create(&device, &desc, 0, None))
+    }
+    fn create_pipeline_with_stencil_masks(
+        device: &VulkanDevice,
+        desc: &api::MeshPipelineDesc<Vulkan>,
+        masks: api::StencilMasks,
+    ) -> impl std::future::Future<Output = Result<VulkanMeshPipeline>> {
+        let device = device.clone();
+        let desc = copy_desc(desc);
+        super::cold_worker::submit(move || create(&device, &desc, 0, Some(masks)))
     }
     fn bind_pipeline(e: &mut VulkanEncoder, p: &VulkanMeshPipeline) -> Result<()> {
         if !e.raster
@@ -91,7 +101,12 @@ impl fluxel_rhi_core::backend::MeshOps<Vulkan> for Mesh {
             if let Some(variant) = variants.get(&mask) {
                 variant.clone()
             } else {
-                let variant = create(&VulkanDevice(e.device.clone()), &p.0.desc, mask)?;
+                let variant = create(
+                    &VulkanDevice(e.device.clone()),
+                    &p.0.desc,
+                    mask,
+                    p.0.stencil_masks,
+                )?;
                 variants.insert(mask, variant.clone());
                 variant
             }
@@ -268,6 +283,7 @@ fn create(
     device: &VulkanDevice,
     desc: &api::MeshPipelineDesc<Vulkan>,
     multiview_mask: u32,
+    stencil_masks: Option<api::StencilMasks>,
 ) -> Result<VulkanMeshPipeline> {
     let mesh = device
         .0
@@ -479,23 +495,10 @@ fn create(
         .collect();
     let blends = blends?;
     let cb = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blends);
-    let depth = desc.depth_stencil.as_ref().map(|d| {
-        vk::PipelineDepthStencilStateCreateInfo::default()
-            .depth_test_enable(true)
-            .depth_write_enable(d.depth_write_enabled)
-            .depth_compare_op(super::pipeline::fixed::compare(d.depth_compare))
-            .stencil_test_enable(!super::pipeline::fixed::stencil_disabled(d))
-            .front(super::pipeline::fixed::stencil_face(
-                d.stencil_front,
-                d.stencil_read_mask,
-                d.stencil_write_mask,
-            ))
-            .back(super::pipeline::fixed::stencil_face(
-                d.stencil_back,
-                d.stencil_read_mask,
-                d.stencil_write_mask,
-            ))
-    });
+    let depth = desc
+        .depth_stencil
+        .as_ref()
+        .map(|d| super::pipeline::fixed::depth_stencil_state(d, stencil_masks));
     let formats: Result<Vec<_>> = desc
         .targets
         .iter()
@@ -581,6 +584,7 @@ fn create(
         device: device.0.clone(),
         pipeline,
         desc: copy_desc(desc),
+        stencil_masks,
         variants: Mutex::new(HashMap::new()),
         layout,
         task: desc.task.is_some(),
@@ -588,8 +592,7 @@ fn create(
             .depth_stencil
             .as_ref()
             .is_some_and(|d| d.depth_write_enabled),
-        stencil_writes: desc
-            .depth_stencil
+        stencil_writes: depth
             .as_ref()
             .is_some_and(super::pipeline::fixed::stencil_writes),
         signature: (

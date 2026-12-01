@@ -175,6 +175,9 @@ Inline raster passes and inherited secondary work use separate native front
 and back stencil-reference commands. Each reference uses its low eight bits.
 Secondary work can also set a shared stencil reference and blend constants
 for its subsequent draws.
+Raster and mesh pipelines accept independent stencil compare and write masks
+for each face. Read-only stencil admission checks whether a face has both a
+nonzero write mask and an operation that can modify the attachment.
 
 A 3D color-attachment slice is an attachment-only Vulkan 2D view of one
 specified depth slice in one mip. The selected view format must be declared

@@ -5,6 +5,8 @@
 mod direct;
 #[path = "generated.rs"]
 mod generated;
+#[path = "masks.rs"]
+mod masks;
 #[path = "scenario.rs"]
 mod scenario;
 #[path = "../support/mod.rs"]

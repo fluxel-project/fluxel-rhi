@@ -1,29 +1,14 @@
 //! Native front and back stencil references in inline and secondary draws.
 
 use super::*;
+use fluxel_rhi_vulkan::Vulkan;
 
-const WIDTH: u32 = 16;
-const HEIGHT: u32 = 8;
-const PITCH: u32 = 256;
-const SIZE: u64 = (PITCH * HEIGHT) as u64;
-const FORMAT: TextureFormat = TextureFormat::Stencil8;
-
-#[test]
-fn inline_and_secondary_stencil_references_preserve_both_faces() {
-    let device = block_on(VulkanInstance::new().unwrap().open_default()).unwrap();
-    let lane = device
-        .lanes()
-        .iter()
-        .find(|lane| lane.class == LaneClass::Graphics)
-        .unwrap()
-        .id;
-    let stages = [("vs", ShaderStage::Vertex), ("fs", ShaderStage::Fragment)];
-    let shader = block_on(
-        device.shader(ShaderDesc {
-            label: None,
-            format: ShaderFormat::Wgsl,
-            bytes: Arc::from(
-                br#"
+pub(crate) const WIDTH: u32 = 16;
+pub(crate) const HEIGHT: u32 = 8;
+pub(crate) const PITCH: u32 = 256;
+pub(crate) const SIZE: u64 = (PITCH * HEIGHT) as u64;
+pub(crate) const FORMAT: TextureFormat = TextureFormat::Stencil8;
+pub(crate) const FACE_SHADER_WGSL: &[u8] = br#"
 @vertex fn vs(@builtin(vertex_index) vertex: u32) -> @builtin(position) vec4f {
     let positions = array(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
     let reverse = array(0u, 2u, 1u);
@@ -31,40 +16,22 @@ fn inline_and_secondary_stencil_references_preserve_both_faces() {
     return vec4f(positions[index], 0, 1);
 }
 @fragment fn fs() {}
-"#
-                .as_slice(),
-            ),
-            entries: stages
-                .iter()
-                .map(|&(name, stage)| ShaderEntryPoint {
-                    name: name.into(),
-                    stage,
-                    workgroup_size: None,
-                })
-                .collect(),
-            required_features: vec![],
-        }),
-    )
-    .unwrap();
+"#;
+
+pub(crate) fn stencil_pipeline_desc(
+    layout: PipelineLayout<Vulkan>,
+    shader: Shader<Vulkan>,
+    front: StencilFaceState,
+    back: StencilFaceState,
+    read_mask: u32,
+    write_mask: u32,
+) -> RasterPipelineDesc<Vulkan> {
     let stage = |entry: &str| PipelineStage {
         module: shader.clone(),
         entry: entry.into(),
         constants: vec![],
     };
-    let stencil = StencilFaceState {
-        compare: CompareFunction::Always,
-        fail: StencilOperation::Keep,
-        depth_fail: StencilOperation::Keep,
-        pass: StencilOperation::Replace,
-    };
-    let layout = device
-        .create_pipeline_layout(&PipelineLayoutDesc {
-            label: None,
-            groups: &[],
-            push_constants: &[],
-        })
-        .unwrap();
-    let pipeline = block_on(device.raster_pipeline(RasterPipelineDesc {
+    RasterPipelineDesc {
         label: None,
         layout,
         vertex: stage("vs"),
@@ -84,13 +51,13 @@ fn inline_and_secondary_stencil_references_preserve_both_faces() {
             format: FORMAT,
             depth_write_enabled: false,
             depth_compare: CompareFunction::Always,
-            stencil_front: stencil,
-            stencil_back: stencil,
-            stencil_read_mask: 0xff,
-            stencil_write_mask: 0xff,
+            stencil_front: front,
+            stencil_back: back,
+            stencil_read_mask: read_mask,
+            stencil_write_mask: write_mask,
             depth_bias_constant: 0,
-            depth_bias_slope_scale: 0.,
-            depth_bias_clamp: 0.,
+            depth_bias_slope_scale: 0.0,
+            depth_bias_clamp: 0.0,
         }),
         multisample: MultisampleState {
             count: 1,
@@ -99,7 +66,52 @@ fn inline_and_secondary_stencil_references_preserve_both_faces() {
         },
         multiview: None,
         cache: None,
-    }))
+    }
+}
+
+#[test]
+fn inline_and_secondary_stencil_references_preserve_both_faces() {
+    let device = block_on(VulkanInstance::new().unwrap().open_default()).unwrap();
+    let lane = device
+        .lanes()
+        .iter()
+        .find(|lane| lane.class == LaneClass::Graphics)
+        .unwrap()
+        .id;
+    let stages = [("vs", ShaderStage::Vertex), ("fs", ShaderStage::Fragment)];
+    let shader = block_on(
+        device.shader(ShaderDesc {
+            label: None,
+            format: ShaderFormat::Wgsl,
+            bytes: Arc::from(FACE_SHADER_WGSL),
+            entries: stages
+                .iter()
+                .map(|&(name, stage)| ShaderEntryPoint {
+                    name: name.into(),
+                    stage,
+                    workgroup_size: None,
+                })
+                .collect(),
+            required_features: vec![],
+        }),
+    )
+    .unwrap();
+    let stencil = StencilFaceState {
+        compare: CompareFunction::Always,
+        fail: StencilOperation::Keep,
+        depth_fail: StencilOperation::Keep,
+        pass: StencilOperation::Replace,
+    };
+    let layout = device
+        .create_pipeline_layout(&PipelineLayoutDesc {
+            label: None,
+            groups: &[],
+            push_constants: &[],
+        })
+        .unwrap();
+    let pipeline = block_on(device.raster_pipeline(stencil_pipeline_desc(
+        layout, shader, stencil, stencil, 0xff, 0xff,
+    )))
     .unwrap();
 
     let rect = |x, width| Rect {

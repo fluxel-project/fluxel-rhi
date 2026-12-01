@@ -7,8 +7,8 @@
 
 use super::super::{DeviceState, VulkanDevice, VulkanShader, vk_error};
 use super::fixed::{
-    blend_factor, blend_op, compare, polygon_mode, stencil_disabled, stencil_face,
-    validate_attachment_format, validate_blends, validate_primitive,
+    blend_factor, blend_op, depth_stencil_state, polygon_mode, validate_attachment_format,
+    validate_blends, validate_primitive,
 };
 use super::layout::{PushConstants, VulkanPipelineLayout};
 use super::vertex_format::vformat;
@@ -91,6 +91,7 @@ pub(crate) fn create_raster(
     device: &VulkanDevice,
     desc: &api::RasterPipelineDesc<super::super::Vulkan>,
     dynamic_depth_bias: Option<api::DynamicDepthBias>,
+    stencil_masks: Option<api::StencilMasks>,
 ) -> Result<VulkanRasterPipeline> {
     if dynamic_depth_bias.is_some() && desc.depth_stencil.is_none() {
         return Err(Error::InvalidState);
@@ -391,23 +392,10 @@ pub(crate) fn create_raster(
         .collect();
     let blends = blends?;
     let cb = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blends);
-    let depth = desc.depth_stencil.as_ref().map(|d| {
-        vk::PipelineDepthStencilStateCreateInfo::default()
-            .depth_test_enable(true)
-            .depth_write_enable(d.depth_write_enabled)
-            .depth_compare_op(compare(d.depth_compare))
-            .stencil_test_enable(!stencil_disabled(d))
-            .front(stencil_face(
-                d.stencil_front,
-                d.stencil_read_mask,
-                d.stencil_write_mask,
-            ))
-            .back(stencil_face(
-                d.stencil_back,
-                d.stencil_read_mask,
-                d.stencil_write_mask,
-            ))
-    });
+    let depth = desc
+        .depth_stencil
+        .as_ref()
+        .map(|d| depth_stencil_state(d, stencil_masks));
     let formats: Result<Vec<_>> = desc
         .color_targets
         .iter()
@@ -516,10 +504,7 @@ pub(crate) fn create_raster(
             .depth_stencil
             .as_ref()
             .is_some_and(|d| d.depth_write_enabled),
-        stencil_writes: desc
-            .depth_stencil
-            .as_ref()
-            .is_some_and(super::fixed::stencil_writes),
+        stencil_writes: depth.as_ref().is_some_and(super::fixed::stencil_writes),
         dynamic_depth_bias: dynamic_depth_bias.is_some(),
     })))
 }
