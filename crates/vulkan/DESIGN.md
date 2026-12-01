@@ -179,6 +179,10 @@ image transitions still address the whole mip.
 
 ## Capability model and limits
 
+Core device limits expose the selected Vulkan adapter's image dimensions,
+vertex input stride, compute invocation and shared-memory budgets, and uniform
+binding range. Image format support and exact pipeline admission still apply.
+
 The public route includes graphics and compute, multiple render targets,
 indirect drawing and dispatch, queries, secondary recording, clears/resolves,
 pipeline caches, mapping, placed memory, and native interop. Descriptor

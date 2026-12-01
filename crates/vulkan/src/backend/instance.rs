@@ -1064,12 +1064,18 @@ impl InstanceBackend for Vulkan {
                         max_bind_groups: limits.max_bound_descriptor_sets,
                         max_bindings_per_group: core11_properties.max_per_set_descriptors,
                         max_color_attachments: limits.max_color_attachments,
+                        max_texture_dimension_1d: limits.max_image_dimension1_d,
                         max_texture_dimension_2d: limits.max_image_dimension2_d,
+                        max_texture_dimension_3d: limits.max_image_dimension3_d,
                         max_texture_array_layers: limits.max_image_array_layers,
                         max_buffer_bytes: maintenance4_properties.max_buffer_size,
                         max_vertex_buffers: limits.max_vertex_input_bindings,
+                        max_vertex_buffer_array_stride: limits.max_vertex_input_binding_stride,
                         max_compute_workgroups: limits.max_compute_work_group_count,
                         max_compute_workgroup_size: limits.max_compute_work_group_size,
+                        max_compute_invocations_per_workgroup: limits
+                            .max_compute_work_group_invocations,
+                        max_compute_workgroup_storage_size: limits.max_compute_shared_memory_size,
                         max_vertex_attributes: limits.max_vertex_input_attributes,
                         max_push_constant_bytes: limits.max_push_constants_size,
                         max_multiview_views,
@@ -1079,6 +1085,7 @@ impl InstanceBackend for Vulkan {
                             0
                         },
                         uniform_offset_alignment: limits.min_uniform_buffer_offset_alignment,
+                        max_uniform_buffer_binding_size: u64::from(limits.max_uniform_buffer_range),
                         storage_offset_alignment: limits.min_storage_buffer_offset_alignment,
                         ..Default::default()
                     },

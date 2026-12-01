@@ -198,6 +198,72 @@ fn native_resource_variants() {
 }
 
 #[test]
+fn device_capacity_requests_use_native_basic_limits() {
+    let instance = VulkanInstance::new().unwrap().instance().unwrap();
+    let adapter = instance.enumerate().unwrap()[0].id;
+    let request = || DeviceRequest {
+        adapter,
+        required_features: vec![],
+    };
+    let device = block_on(instance.open(request())).unwrap();
+    let limits = device.capabilities().limits;
+    let exact = [
+        DeviceCapacity::TextureDimension1d(limits.max_texture_dimension_1d),
+        DeviceCapacity::TextureDimension3d(limits.max_texture_dimension_3d),
+        DeviceCapacity::VertexBufferArrayStride(limits.max_vertex_buffer_array_stride),
+        DeviceCapacity::ComputeInvocationsPerWorkgroup(
+            limits.max_compute_invocations_per_workgroup,
+        ),
+        DeviceCapacity::ComputeWorkgroupStorageSize(limits.max_compute_workgroup_storage_size),
+        DeviceCapacity::UniformBufferBindingSize(limits.max_uniform_buffer_binding_size),
+    ];
+    assert!(limits.max_texture_dimension_1d >= 4096);
+    assert!(limits.max_texture_dimension_3d >= 256);
+    assert!(limits.max_vertex_buffer_array_stride >= 2048);
+    assert!(limits.max_compute_invocations_per_workgroup >= 128);
+    assert!(limits.max_compute_workgroup_storage_size >= 16384);
+    assert!(limits.max_uniform_buffer_binding_size >= 16384);
+    block_on(instance.open_with_capacities(request(), &exact)).unwrap();
+
+    let over_limit = [
+        limits
+            .max_texture_dimension_1d
+            .checked_add(1)
+            .map(DeviceCapacity::TextureDimension1d),
+        limits
+            .max_texture_dimension_3d
+            .checked_add(1)
+            .map(DeviceCapacity::TextureDimension3d),
+        limits
+            .max_vertex_buffer_array_stride
+            .checked_add(1)
+            .map(DeviceCapacity::VertexBufferArrayStride),
+        limits
+            .max_compute_invocations_per_workgroup
+            .checked_add(1)
+            .map(DeviceCapacity::ComputeInvocationsPerWorkgroup),
+        limits
+            .max_compute_workgroup_storage_size
+            .checked_add(1)
+            .map(DeviceCapacity::ComputeWorkgroupStorageSize),
+        limits
+            .max_uniform_buffer_binding_size
+            .checked_add(1)
+            .map(DeviceCapacity::UniformBufferBindingSize),
+    ];
+    for requirement in over_limit.into_iter().flatten() {
+        assert!(
+            matches!(
+                block_on(instance.open_with_capacities(request(), &[requirement])),
+                Err(Error::Unsupported("requested device capacity"))
+            ),
+            "{requirement:?}"
+        );
+    }
+    eprintln!("Vulkan device accepted exact capacity requirements {exact:?}");
+}
+
+#[test]
 fn memory_observation_tracks_default_pool_buffer_lifetime() {
     let device = block_on(VulkanInstance::new().unwrap().open_default()).unwrap();
     let observation = device
