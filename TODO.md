@@ -1704,12 +1704,17 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   or corrected device result. The caller supplies depth pattern provenance
   and explicit dependencies.
   [Programmable sample positions](https://github.com/microsoft/DirectX-Specs/blob/ae2cc81d8f97df9ce8597e25d84405273f09d08c/d3d/ProgrammableSamplePositions.md)
-- **R24e, VERIFYING — predication.** Native predicate commands validate and
+- **R24e, VERIFIED — predication.** Native predicate commands validate and
   retain a caller-produced aligned 64-bit indirect buffer word. GPU readback
   verified both comparisons and reset, a snapshot after modifying the
-  source, and distinct raster, dispatch and copy outcomes. Add permanent
-  cases for query producers, bundle inheritance, shared indirect/predicate
-  buffers, unsupported devices, and explicit queue boundary rejection.
+  source, and distinct raster, dispatch and copy outcomes. Permanent GPU
+  coverage verifies occlusion resolve as a producer, bundle inheritance,
+  a shared predicate and indirect argument buffer, and refusal at an active
+  native queue split on both lanes. Clearing the predicate permits the split
+  and the following readback. The Radeon legacy probe exposes the domain.
+  The enumerated WARP entries return a feature query error and expose no
+  domain. An explicit successful selector result with `Supported = FALSE`
+  remains unobserved. Repeat the capability fixture on such a runtime.
 - **R25, VERIFYING — native interop.** Scoped native recording and explicit
   shared allocation use static backend boundaries. Distinct Core devices
   in one process verified wrong-device rejection and in-flight retention.

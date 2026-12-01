@@ -9,6 +9,12 @@ use std::sync::Arc;
 mod support;
 use support::block;
 
+#[path = "predication_gpu/admission.rs"]
+mod admission;
+#[path = "predication_gpu/bundle.rs"]
+mod bundle;
+#[path = "predication_gpu/query.rs"]
+mod query;
 #[path = "predication_gpu/raster.rs"]
 mod raster;
 
@@ -115,6 +121,17 @@ fn predication_captures_64_bit_values_and_survives_resource_drop() {
             domain.set(&mut e, condition(16, PredicateOp::SkipIfZero)),
             Err(Error::InvalidRange)
         ));
+        assert!(matches!(
+            domain.set(
+                &mut e,
+                Some(Predicate {
+                    buffer: &data,
+                    offset: 0,
+                    op: PredicateOp::SkipIfZero
+                })
+            ),
+            Err(Error::Unsupported("DX12 predicate buffer usage or heap"))
+        ));
         domain
             .set(&mut e, condition(0, PredicateOp::SkipIfZero))
             .unwrap();
@@ -160,7 +177,7 @@ fn predication_captures_64_bit_values_and_survives_resource_drop() {
 }
 
 #[test]
-fn compute_pass_skips_exactly_one_dispatch() {
+fn shared_predicate_and_indirect_argument_buffer_skips_selected_dispatches() {
     let d = block(Dx12Instance::new().unwrap().open_default()).unwrap();
     let Some(lane) = d
         .lanes()
@@ -184,7 +201,7 @@ fn compute_pass_skips_exactly_one_dispatch() {
         })
         .unwrap()
     };
-    let predicate = make(16, BufferUsage::COPY_DST | BufferUsage::INDIRECT);
+    let arguments = make(40, BufferUsage::COPY_DST | BufferUsage::INDIRECT);
     let output = make(
         4,
         BufferUsage::COPY_SRC | BufferUsage::COPY_DST | BufferUsage::STORAGE,
@@ -257,8 +274,9 @@ fn compute_pass_skips_exactly_one_dispatch() {
     )
     .unwrap();
     let mut e = d.encoder(lane).unwrap();
-    e.write_buffer(&predicate, 0, &[0u64, 1].map(u64::to_le_bytes).concat())
-        .unwrap();
+    let mut words = [0u64, 1].map(u64::to_le_bytes).concat();
+    words.extend([7u32, 1, 1, 3, 1, 1].into_iter().flat_map(u32::to_le_bytes));
+    e.write_buffer(&arguments, 0, &words).unwrap();
     e.write_buffer(&output, 0, &[0u8; 4]).unwrap();
     let usage = |stages, accesses| BufferUses { stages, accesses };
     let empty = usage(StageMask::EMPTY, AccessMask::EMPTY);
@@ -279,8 +297,8 @@ fn compute_pass_skips_exactly_one_dispatch() {
     };
     transition(
         &mut e,
-        &predicate,
-        16,
+        &arguments,
+        40,
         empty,
         usage(StageMask::INDIRECT, AccessMask::INDIRECT_READ),
     );
@@ -288,18 +306,19 @@ fn compute_pass_skips_exactly_one_dispatch() {
     let mut pass = compute.begin(&mut e).unwrap();
     pass.set_pipeline(&pipeline).unwrap();
     pass.set_bind_group(0, &group, &[]).unwrap();
-    for offset in [0, 8] {
+    for (offset, args_offset) in [(0, 16), (8, 28)] {
         domain
             .set_compute(
                 &mut pass,
                 Some(Predicate {
-                    buffer: &predicate,
+                    buffer: &arguments,
                     offset,
                     op: PredicateOp::SkipIfZero,
                 }),
             )
             .unwrap();
         pass.dispatch([1, 1, 1]).unwrap();
+        pass.dispatch_indirect(&arguments, args_offset).unwrap();
     }
     domain.set_compute(&mut pass, None).unwrap();
     pass.finish().unwrap();
@@ -315,5 +334,6 @@ fn compute_pass_skips_exactly_one_dispatch() {
     block(d.wait_completion(&point)).unwrap();
     let bytes = unsafe { block(d.read_after(ticket, &point)).unwrap().bytes };
     let result = u32::from_le_bytes(bytes.try_into().unwrap());
-    assert_eq!(result, 1);
+    assert_eq!(result, 4);
+    println!("shared predicate and argument buffer: zero skips 1+7 groups, nonzero runs 1+3");
 }

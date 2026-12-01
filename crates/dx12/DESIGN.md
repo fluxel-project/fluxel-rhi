@@ -736,6 +736,11 @@ retain the buffer. The backend respects an explicit unsupported feature
 result. On runtimes that return E_NOTIMPL for the capability selector, it
 uses the legacy graphics and compute command-list contract.
 
+An occlusion resolve can produce predicate words in a buffer with query
+resolve and indirect usage. DX12 restores the query destination to COMMON
+after its native copy-destination interval. The caller transitions that
+buffer from COMMON to indirect read before binding the predicate.
+
 Conditional native operations include draws, dispatches, transfers, and
 eligible clears and resolves. State changes, barriers, and query commands
 retain their normal execution semantics. Clear predication before a native
