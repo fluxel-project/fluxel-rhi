@@ -2,6 +2,15 @@
 use super::*;
 #[test]
 fn depth_clear_controls_depth_test() {
+    check_depth_bias(false);
+}
+
+#[test]
+fn secondary_depth_bias_is_applied_and_reset_on_rebind() {
+    check_depth_bias(true);
+}
+
+fn check_depth_bias(use_secondary: bool) {
     let d = block_on(VulkanInstance::new().unwrap().open_default()).unwrap();
     let lane = d
         .lanes()
@@ -238,6 +247,32 @@ fn depth_clear_controls_depth_test() {
     .unwrap();
     e.clear_texture(&depth, 0..1, 0..3, TextureClearValue::Depth(1.0))
         .unwrap();
+    let signature = use_secondary.then(|| SecondaryRasterDesc {
+        color_formats: vec![Some(TextureFormat::Rgba8Unorm)],
+        depth_stencil_format: Some(TextureFormat::Depth32Float),
+        samples: 1,
+        multiview_mask: None,
+    });
+    let viewport = Viewport {
+        x: 0.0,
+        y: 0.0,
+        width: 16.0,
+        height: 16.0,
+        min_depth: 0.0,
+        max_depth: 1.0,
+    };
+    let area = Rect {
+        x: 0,
+        y: 0,
+        width: 16,
+        height: 16,
+    };
+    // The unbiased z=0.5 triangle passes LESS against depth one.
+    let bias = DynamicDepthBias {
+        constant: 16_777_216,
+        slope_scale: 0.0,
+        clamp: 0.0,
+    };
     for layer in 0..3 {
         let attachments = [Some(ColorAttachment {
             view: AttachmentView::Texture(&colors[layer]),
@@ -257,58 +292,45 @@ fn depth_clear_controls_depth_test() {
                 label: None,
                 colors: &attachments,
                 depth_stencil: Some(depth_attachment),
-                render_area: Rect {
-                    x: 0,
-                    y: 0,
-                    width: 16,
-                    height: 16,
-                },
+                render_area: area,
                 multiview_mask: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
-                secondary_inheritance: None,
+                secondary_inheritance: signature.clone(),
             })
             .unwrap();
-        pass.viewport(Viewport {
-            x: 0.0,
-            y: 0.0,
-            width: 16.0,
-            height: 16.0,
-            min_depth: 0.0,
-            max_depth: 1.0,
-        })
-        .unwrap();
-        pass.scissor(Rect {
-            x: 0,
-            y: 0,
-            width: 16,
-            height: 16,
-        })
-        .unwrap();
-        pass.set_pipeline(&pipeline).unwrap();
-        if layer == 1 {
-            // The original z=0.5 triangle passes LESS against depth one. A
-            // large positive factor makes this otherwise identical draw fail.
-            pass.set_depth_bias(DynamicDepthBias {
-                constant: 16_777_216,
-                slope_scale: 0.0,
-                clamp: 0.0,
-            })
-            .unwrap();
-        }
-        if layer == 2 {
-            pass.set_depth_bias(DynamicDepthBias {
-                constant: 16_777_216,
-                slope_scale: 0.0,
-                clamp: 0.0,
-            })
-            .unwrap();
-            // Binding resets dynamic values to the pipeline's initial zero
-            // bias, so this draw must pass again.
+        if let Some(signature) = &signature {
+            let domain = d.secondary().unwrap();
+            let mut secondary = domain.begin(signature).unwrap();
+            assert_eq!(secondary.set_depth_bias(bias), Err(Error::InvalidState));
+            secondary.viewport(viewport).unwrap();
+            secondary.scissor(area).unwrap();
+            secondary.set_pipeline(&pipeline).unwrap();
+            if layer != 0 {
+                secondary.set_depth_bias(bias).unwrap();
+            }
+            if layer == 2 {
+                secondary.set_pipeline(&pipeline).unwrap();
+            }
+            secondary.set_vertex_buffer(0, &vertex, 0..72).unwrap();
+            secondary.draw(0..3, 0..1).unwrap();
+            domain
+                .execute(&mut pass, &domain.finish(secondary).unwrap())
+                .unwrap();
+        } else {
+            pass.viewport(viewport).unwrap();
+            pass.scissor(area).unwrap();
             pass.set_pipeline(&pipeline).unwrap();
+            if layer != 0 {
+                pass.set_depth_bias(bias).unwrap();
+            }
+            if layer == 2 {
+                // Rebinding the pipeline restores its initial zero bias.
+                pass.set_pipeline(&pipeline).unwrap();
+            }
+            pass.set_vertex_buffer(0, &vertex, 0..72).unwrap();
+            pass.draw(0..3, 0..1).unwrap();
         }
-        pass.set_vertex_buffer(0, &vertex, 0..72).unwrap();
-        pass.draw(0..3, 0..1).unwrap();
         pass.finish().unwrap();
     }
     e.transition_resources(&[barrier(

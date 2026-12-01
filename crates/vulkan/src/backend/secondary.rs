@@ -70,6 +70,7 @@ impl Drop for VulkanSecondaryEncoder {
 }
 
 impl fluxel_rhi_core::backend::SecondaryBackend for Vulkan {
+    const SECONDARY_DYNAMIC_DEPTH_BIAS_AVAILABLE: bool = true;
     const SECONDARY_BLEND_AND_STENCIL_AVAILABLE: bool = true;
     const SECONDARY_PER_FACE_STENCIL_AVAILABLE: bool = true;
     type NativeSecondaryEncoder = VulkanSecondaryEncoder;
@@ -230,6 +231,21 @@ impl fluxel_rhi_core::backend::SecondaryBackend for Vulkan {
         encoder.push_constants = Some(pipeline.push_constants());
         encoder.pipelines.push(pipeline.clone());
         Ok(())
+    }
+
+    fn secondary_depth_bias(
+        encoder: &mut VulkanSecondaryEncoder,
+        value: api::DynamicDepthBias,
+    ) -> Result<()> {
+        if !encoder
+            .pipelines
+            .last()
+            .is_some_and(VulkanRasterPipeline::has_dynamic_depth_bias)
+        {
+            return Err(Error::InvalidState);
+        }
+        // SAFETY: this recording graphics buffer owns its pool and has a dynamic pipeline bound.
+        unsafe { super::raster::record_depth_bias(&encoder.device, encoder.command, value) }
     }
 
     fn secondary_set_bind_group(

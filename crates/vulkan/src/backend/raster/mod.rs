@@ -325,23 +325,8 @@ impl fluxel_rhi_core::backend::RasterBackend for Vulkan {
         if !e.raster || e.secondary_signature.is_some() || !e.raster_dynamic_depth_bias {
             return Err(Error::InvalidState);
         }
-        if !value.slope_scale.is_finite() || !value.clamp.is_finite() {
-            return Err(Error::InvalidRange);
-        }
-        if value.clamp != 0.0 && e.device.features.depth_bias_clamp != vk::TRUE {
-            return Err(Error::Unsupported("Vulkan depth bias clamp"));
-        }
-        // SAFETY: the active pipeline was created with DEPTH_BIAS dynamic
-        // state and enabled depth bias; values have been validated above.
-        unsafe {
-            e.device.device.cmd_set_depth_bias(
-                e.command,
-                value.constant as f32,
-                value.clamp,
-                value.slope_scale,
-            )
-        };
-        Ok(())
+        // SAFETY: the primary buffer is recording with a dynamic-depth-bias pipeline.
+        unsafe { record_depth_bias(&e.device, e.command, value) }
     }
     fn draw(e: &mut VulkanEncoder, v: std::ops::Range<u32>, i: std::ops::Range<u32>) -> Result<()> {
         if e.secondary_signature.is_some() {
@@ -452,6 +437,32 @@ impl fluxel_rhi_core::backend::RasterBackend for Vulkan {
             e.secondary_signature = None;
         }
     }
+}
+
+/// # Safety
+/// The command buffer must be recording graphics work on this device under
+/// exclusive command-pool ownership, with a dynamic depth-bias pipeline bound.
+pub(super) unsafe fn record_depth_bias(
+    device: &DeviceState,
+    command: vk::CommandBuffer,
+    value: api::DynamicDepthBias,
+) -> Result<()> {
+    if !value.slope_scale.is_finite() || !value.clamp.is_finite() {
+        return Err(Error::InvalidRange);
+    }
+    if value.clamp != 0.0 && device.features.depth_bias_clamp != vk::TRUE {
+        return Err(Error::Unsupported("Vulkan depth bias clamp"));
+    }
+    // SAFETY: the caller guarantees the recording state, and the factors suit this device.
+    unsafe {
+        device.device.cmd_set_depth_bias(
+            command,
+            value.constant as f32,
+            value.clamp,
+            value.slope_scale,
+        )
+    };
+    Ok(())
 }
 
 /// # Safety

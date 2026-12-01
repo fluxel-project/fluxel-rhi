@@ -175,6 +175,9 @@ Inline raster passes and inherited secondary work use separate native front
 and back stencil-reference commands. Each reference uses its low eight bits.
 Secondary work can also set a shared stencil reference and blend constants
 for its subsequent draws.
+Secondary work records dynamic depth bias for a pipeline that declares it.
+Each bind restores the pipeline's initial bias, and nonzero clamp still
+requires the corresponding Vulkan device feature.
 Raster and mesh pipelines accept independent stencil compare and write masks
 for each face. Read-only stencil admission checks whether a face has both a
 nonzero write mask and an operation that can modify the attachment.
