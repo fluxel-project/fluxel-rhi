@@ -5,8 +5,12 @@ use fluxel_rhi_core::api::*;
 use fluxel_rhi_dx12::{Dx12, Dx12Instance};
 use std::sync::Arc;
 
+#[path = "sample_positions_gpu/combined.rs"]
+mod combined;
 #[path = "support/mod.rs"]
 mod support;
+#[path = "sample_positions_gpu/tier.rs"]
+mod tier;
 use support::block;
 
 fn submit(
@@ -44,7 +48,7 @@ fn submit(
     };
     match outcome {
         SubmitOutcome::Accepted(receipt) => receipt.checkpoints.into_iter().next().unwrap().point,
-        _ => panic!("predicate workload submission failed"),
+        _ => panic!("sample positions submission failed"),
     }
 }
 

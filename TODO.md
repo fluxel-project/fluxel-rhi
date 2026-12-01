@@ -1682,12 +1682,22 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   standard geometry or tessellation stages. The Microsoft Bézier sample
   supplies a tessellation reference.
   [SimpleBezierPC12](https://github.com/microsoft/Xbox-ATG-Samples/tree/ff629a6e4876e38fe8761ead116a0e53f634ca67/PCSamples/IntroGraphics/SimpleBezierPC12)
-- **R24d, VERIFYING — programmable sample positions.** The graphics encoder
+- **R24d, LIMITED — programmable sample positions.** The graphics encoder
   executes explicit sample patterns and validates pass and PSO counts. Tier 2
   hardware verified single-pixel and 2×2 edge coverage and full depth copy
-  followed by native MIN/MAX resolve in `sample_positions_gpu`. Tier 1 hardware
-  and combined depth/stencil plane and format coverage remain open. Depth
-  AVERAGE is deferred. AMD Radeon 780M returned the minimum sample for
+  followed by native D32 MIN/MAX resolve in `sample_positions_gpu`. For
+  D24S8 and D32S8, one-pixel and 2×2 patterns survived independent 4× depth
+  and stencil plane copies, verified through separate raster tests. The
+  Radeon 780M exposes no `MULTISAMPLE_RESOLVE` support on either combined
+  format's depth plane or DSV format. Support and recording refuse the
+  depth-plane resolve. Reopen on an adapter reporting support for the
+  exact depth plane and verify distinguishable MIN/MAX readback. A physical
+  Tier 1 adapter and absent-capability adapter still require native evidence.
+  Verify 4× single-pixel coverage and 2×2 refusal on Tier 1, and absence of
+  the sample-position domain on the unsupported adapter. Stencil resolve
+  remains outside the depth-only API. Reopen with a consumer requiring
+  stencil-plane reduction and a separate native admission contract.
+  Depth AVERAGE is deferred. AMD Radeon 780M returned the minimum sample for
   mixed-sample D32 pixels after native copy, even with a clean debug-layer
   run. Reopen with a direct-vs-copied AVERAGE probe and an independent driver
   or corrected device result. The caller supplies depth pattern provenance

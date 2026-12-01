@@ -621,21 +621,24 @@ pub(super) fn begin(
                 .ClearRenderTargetView(handle, &color, clear_rectangles);
         }
         for &handle in &depth_clear_handles {
-            if let Some(value) = depth_clear {
-                encoder.list.ClearDepthStencilView(
-                    handle,
-                    D3D12_CLEAR_FLAG_DEPTH,
-                    value,
-                    0,
-                    clear_rectangles,
-                );
-            }
+            // Clear stencil first so the depth clear establishes the final
+            // sample pattern on a combined attachment. The D3D12 debug layer
+            // otherwise sees default positions after the stencil-only clear.
             if let Some(value) = stencil_clear {
                 encoder.list.ClearDepthStencilView(
                     handle,
                     D3D12_CLEAR_FLAG_STENCIL,
                     0.0,
                     value,
+                    clear_rectangles,
+                );
+            }
+            if let Some(value) = depth_clear {
+                encoder.list.ClearDepthStencilView(
+                    handle,
+                    D3D12_CLEAR_FLAG_DEPTH,
+                    value,
+                    0,
                     clear_rectangles,
                 );
             }

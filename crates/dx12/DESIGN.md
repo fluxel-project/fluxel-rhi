@@ -721,7 +721,9 @@ that splits the native list. Internal integer clears and mip blit draws
 use standard positions and restore the caller's state.
 
 The caller reestablishes the pattern that produced retained depth before
-its transitions, full copies, and resolves. Standalone depth MIN/MAX
+its transitions, full copies, and resolves. A raster pass that clears both
+planes clears stencil first so the D3D12 debug layer retains the depth
+clear's sample pattern. Standalone depth MIN/MAX
 resolve uses the supported non-integer plane format of matching sampleable
 depth attachments. The caller establishes explicit ResolveSrc/ResolveDst
 states and initializes attachments where their allocation requires it.
