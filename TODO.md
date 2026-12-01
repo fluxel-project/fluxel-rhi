@@ -1668,12 +1668,14 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   including descriptor range and stage checks. Layout inference requires a
   reliable source for the shader's feedback mode. WGSL has no standard
   sampler feedback operation.
-- **R24c, VERIFYING — geometry and tessellation stages.** Core exposes
+- **R24c, VERIFIED — geometry and tessellation stages.** Core exposes
   native geometry and paired tessellation stages with explicit patch size
   or adjacency topology. DX12 HLSL and DXIL readback verified geometry
   amplification and distinct factor-one and factor-four patch output.
-  The `classic_raster_gpu` fixture also covers adjacency and combined stages.
-  Resource visibility and the PSO stream path remain open.
+  `classic_raster_gpu` covers adjacency and the combined hull, domain, and
+  geometry stages in ordinary and two-view stream PSOs. GPU readback checks
+  a uniform-driven patch cull and per-stage color contributions in both
+  views. Support and creation reject a CBV hidden from each consuming stage.
   Conservative rasterization with patch or
   non-triangle IA topology remains deferred. Reopen with debug-layer and
   coverage evidence for the native PSO/rasterizer combination. WGSL has no
