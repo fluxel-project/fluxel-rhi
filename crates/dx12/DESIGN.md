@@ -691,7 +691,8 @@ when used. DX12 supplies fine shading outside a smaller image's extent.
 
 Sampler feedback allocates a dedicated opaque map with the sampled texture's
 base dimensions, mip count and array size. OPTIONS7, Device8, and SM 6.5
-qualify the native HLSL and DXIL route. Explicit layouts bind the map through
+qualify the native HLSL and DXIL route, including compute and fragment writes.
+DXR library bindings remain unavailable. Explicit layouts bind the map through
 a single paired sampler feedback UAV. PSV metadata checks the UAV's dimension
 and stage visibility and rejects ordinary UAVs at feedback registers. The
 caller uses the same sampled texture and feedback mode in the shader and

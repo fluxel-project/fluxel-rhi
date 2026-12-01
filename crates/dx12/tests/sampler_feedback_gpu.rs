@@ -5,9 +5,18 @@ use fluxel_rhi_core::api::*;
 use fluxel_rhi_dx12::{Dx12, Dx12Instance};
 use std::sync::Arc;
 
+#[path = "sampler_feedback_gpu/admission.rs"]
+mod admission;
+#[path = "sampler_feedback_gpu/array.rs"]
+mod array;
+#[path = "sampler_feedback_gpu/raster.rs"]
+mod raster;
 #[path = "support/mod.rs"]
 mod support;
 use support::block;
+
+const DECODE_ROW_BYTES: u32 = 256;
+const DECODE_LAYER_BYTES: u64 = 8 * DECODE_ROW_BYTES as u64;
 
 fn submit(
     device: &Device<Dx12>,
@@ -69,13 +78,25 @@ fn decode_readback(
     mut encoder: CommandEncoder<Dx12>,
     ordinal: u64,
 ) -> Vec<u8> {
+    let ticket = record_decode_readback(device, domain, map, &mut encoder);
+    readback(device, lane, ordinal, encoder, ticket)
+}
+
+fn record_decode_readback(
+    device: &Device<Dx12>,
+    domain: &SamplerFeedbackDomain<'_, Dx12>,
+    map: &SamplerFeedbackMap<Dx12>,
+    encoder: &mut CommandEncoder<Dx12>,
+) -> ReadbackTicket<Dx12> {
     let shape = map.decode_layout();
+    assert_eq!(shape.minimum_extent, [8, 8]);
+    let size = DECODE_LAYER_BYTES * u64::from(shape.array_layers);
     let decoded = device
         .create_texture(&TextureDesc {
             label: None,
             dimension: TextureDimension::D2,
             extent: [8, 8, 1],
-            array_layers: 1,
+            array_layers: shape.array_layers,
             format: TextureFormat::R8Uint,
             mip_levels: shape.mip_levels,
             samples: 1,
@@ -86,7 +107,7 @@ fn decode_readback(
     let dst = device
         .create_buffer(&BufferDesc {
             label: None,
-            size: 2048,
+            size,
             memory: MemoryClass::Readback,
             usage: BufferUsage::COPY_DST | BufferUsage::MAP_READ,
         })
@@ -104,7 +125,7 @@ fn decode_readback(
             target: Subresources {
                 texture: &decoded,
                 mips: 0..shape.mip_levels,
-                layers: 0..1,
+                layers: 0..shape.array_layers,
                 aspects: TextureAspects::COLOR,
             },
             ownership: None,
@@ -114,7 +135,7 @@ fn decode_readback(
     };
     domain
         .transition(
-            &mut encoder,
+            encoder,
             map,
             SamplerFeedbackState::UnorderedAccess,
             SamplerFeedbackState::ResolveSource,
@@ -130,7 +151,7 @@ fn decode_readback(
             (ImageLayout::Common, ImageLayout::ResolveDst),
         )])
         .unwrap();
-    domain.decode(&mut encoder, map, &decoded).unwrap();
+    domain.decode(encoder, map, &decoded).unwrap();
     encoder
         .transition_resources(&[barrier(
             write,
@@ -138,32 +159,41 @@ fn decode_readback(
             (ImageLayout::ResolveDst, ImageLayout::CopySrc),
         )])
         .unwrap();
-    encoder
-        .texture_to_buffer(
-            TextureRegion {
-                texture: &decoded,
-                mip: 0,
-                origin: [0; 3],
-                extent: [8, 8, 1],
-                aspect: TextureAspects::COLOR,
-            },
-            &dst,
-            TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: 256,
-                rows_per_image: 8,
-            },
-        )
-        .unwrap();
-    let ticket = encoder.readback_buffer(&dst, 0..2048).unwrap();
+    for layer in 0..shape.array_layers {
+        encoder
+            .texture_to_buffer(
+                TextureRegion {
+                    texture: &decoded,
+                    mip: 0,
+                    origin: [0, 0, layer],
+                    extent: [8, 8, 1],
+                    aspect: TextureAspects::COLOR,
+                },
+                &dst,
+                TexelCopyBufferLayout {
+                    offset: u64::from(layer) * DECODE_LAYER_BYTES,
+                    bytes_per_row: DECODE_ROW_BYTES,
+                    rows_per_image: 8,
+                },
+            )
+            .unwrap();
+    }
+    encoder.readback_buffer(&dst, 0..size).unwrap()
+}
+
+fn readback(
+    device: &Device<Dx12>,
+    lane: LaneId,
+    ordinal: u64,
+    encoder: CommandEncoder<Dx12>,
+    ticket: ReadbackTicket<Dx12>,
+) -> Vec<u8> {
     let point = submit(device, lane, ordinal, encoder.finish().unwrap());
     block(device.wait_completion(&point)).unwrap();
-    unsafe {
-        block(device.read_after(ticket, &point))
-            .unwrap()
-            .bytes
-            .to_vec()
-    }
+    // SAFETY: the waited point covers the single recording's copy and readback.
+    unsafe { block(device.read_after(ticket, &point)) }
+        .unwrap()
+        .bytes
 }
 
 #[test]

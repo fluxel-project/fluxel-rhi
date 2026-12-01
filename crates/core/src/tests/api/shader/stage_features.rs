@@ -48,6 +48,54 @@ fn ray_query_requirement_is_checked_before_shader_backend() {
 }
 
 #[test]
+fn sampler_feedback_requirement_forwards_compute_and_fragment_when_available() {
+    ROUTES.with(|v| v.set(0));
+    let device = |sampler_feedback| unsafe {
+        Device::<Mock>::from_native(
+            DeviceId::allocate().unwrap(),
+            (),
+            DeviceCapabilities {
+                sampler_feedback,
+                ..Default::default()
+            },
+        )
+    };
+    let desc = |entries| ShaderDesc {
+        label: None,
+        format: ShaderFormat::Dxil,
+        bytes: Arc::from([1]),
+        entries,
+        required_features: vec![SHADER_FEATURE_SAMPLER_FEEDBACK.into()],
+    };
+    let entry = |stage| ShaderEntryPoint {
+        name: "main".into(),
+        stage,
+        workgroup_size: (stage == ShaderStage::Compute).then_some([1, 1, 1]),
+    };
+
+    let unavailable = device(None);
+    assert!(matches!(
+        unavailable.shader_route(&desc(vec![entry(ShaderStage::Compute)])),
+        ShaderRoute::Unsupported
+    ));
+
+    let supported = device(Some(SamplerFeedbackTier::Tier10));
+    assert!(matches!(
+        supported.shader_route(&desc(vec![entry(ShaderStage::Compute)])),
+        ShaderRoute::Direct(_)
+    ));
+    assert!(matches!(
+        supported.shader_route(&desc(vec![entry(ShaderStage::Fragment)])),
+        ShaderRoute::Direct(_)
+    ));
+    assert!(matches!(
+        supported.shader_route(&desc(vec![])),
+        ShaderRoute::Unsupported
+    ));
+    ROUTES.with(|v| assert_eq!(v.get(), 2));
+}
+
+#[test]
 fn early_depth_test_requirement_is_fragment_only_and_checked_before_backend() {
     ROUTES.with(|v| v.set(0));
     let device = |supported| unsafe {

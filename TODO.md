@@ -1650,13 +1650,19 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   that shape with a workload that needs mesh-generated rates. Secondary
   lists do not record their own rate state. Reopen if a caller needs that
   route and can qualify bundle inheritance and restoration.
-- **R24b, VERIFYING — sampler feedback.** Opaque MinMip and MipRegionUsed
+- **R24b, LIMITED — sampler feedback.** Opaque MinMip and MipRegionUsed
   maps support explicit clear, paired UAV binding, state transitions, and
-  decode. Tier 1.0 GPU readback verified cleared values and explicit mip-zero
-  writes through HLSL 2D and precompiled DXIL 2D-array compute shaders.
-  The `sampler_feedback_gpu` target covers clear, decode, and HLSL 2D writes.
-  Add permanent DXIL array, raster write, tier restriction, binding lifetime,
-  and unsupported-device coverage. DXR library bindings and
+  decode. `sampler_feedback_gpu` verified both modes on Radeon Tier 1.0:
+  clear and decode, HLSL 2D compute and fragment writes, precompiled DXIL
+  2D-array compute writes to a selected layer, and recording retention after
+  caller handles are dropped. Core tests verify the early shader-route gate.
+  The enumerated hardware and software adapters expose Tier 1.0. Reopen
+  adapter-specific verification when Tier 0.9 hardware or an adapter with
+  no feedback support is available. Verify feedback readback with a full
+  paired SRV and a clamp or wrap sampler on Tier 0.9, and structured domain
+  and binding-layout refusal on the unsupported adapter. The sampler and SRV
+  pairing restrictions are caller preconditions on the unsafe binding.
+  DXR library bindings and
   arrays of feedback descriptors are deferred. Reopen with a concrete
   workload and native metadata validation for the corresponding layout,
   including descriptor range and stage checks. Layout inference requires a

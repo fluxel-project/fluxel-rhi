@@ -40,6 +40,8 @@ pub struct ShaderEntryPoint {
 /// artifacts; Core does not inspect native bytecode.
 pub const SHADER_FEATURE_RAY_QUERY: &str = "ray-query";
 /// Native opaque sampler-feedback UAV and texture-feedback shader operations.
+/// The device must expose a feedback tier. The backend qualifies the shader
+/// format and stages for its native route.
 pub const SHADER_FEATURE_SAMPLER_FEEDBACK: &str = "sampler-feedback";
 /// The shader uses layout-declared inline constants.
 pub const SHADER_FEATURE_PUSH_CONSTANTS: &str = "push-constants";
@@ -221,7 +223,6 @@ impl<B: ShaderBackend> Device<B> {
                 .all(|entry| entry.stage == ShaderStage::Compute);
         if desc.required_features.iter().any(|feature| {
             let supported = match feature.as_str() {
-                SHADER_FEATURE_SAMPLER_FEEDBACK => self.caps.sampler_feedback.is_some(),
                 SHADER_FEATURE_TEXTURE_ATOMIC_R32UINT_EXCHANGE => {
                     self.caps.texture_atomic_r32uint_exchange_compute
                 }
@@ -250,7 +251,9 @@ impl<B: ShaderBackend> Device<B> {
             return ShaderRoute::Unsupported;
         }
         if desc.required_features.iter().any(|feature| {
-            (feature == SHADER_FEATURE_RAY_QUERY && !self.caps.ray_query)
+            (feature == SHADER_FEATURE_SAMPLER_FEEDBACK
+                && (self.caps.sampler_feedback.is_none() || desc.entries.is_empty()))
+                || (feature == SHADER_FEATURE_RAY_QUERY && !self.caps.ray_query)
                 || (feature == SHADER_FEATURE_DX12_MESH_FULL_ARRAY_INDEX
                     && (desc.format != ShaderFormat::Dxil
                         || !self.caps.mesh
