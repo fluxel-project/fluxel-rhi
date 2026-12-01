@@ -54,13 +54,14 @@ pub const SHADER_FEATURE_VIEW_INDEX: &str = "view-index";
 pub const SHADER_FEATURE_DX12_MESH_FULL_ARRAY_INDEX: &str = "dx12-mesh-full-array-index";
 /// The WGSL shader requires implicit dereference for composite pointer access.
 pub const SHADER_FEATURE_POINTER_COMPOSITE_ACCESS: &str = "pointer_composite_access";
-/// The shader requires native half-precision floating-point types.
+/// The shader requires native half-precision floating-point types. WGSL source
+/// must also use the standard `enable f16;` directive to use the type.
 pub const SHADER_FEATURE_F16: &str = "shader-f16";
-/// The shader requires exact native signed or unsigned 16-bit integers.
+/// The native shader requires exact signed or unsigned 16-bit integers.
 pub const SHADER_FEATURE_I16: &str = "shader-i16";
-/// The shader requires native double-precision floating-point types.
+/// The native shader requires double-precision floating-point types.
 pub const SHADER_FEATURE_F64: &str = "shader-f64";
-/// The shader requires native signed or unsigned 64-bit integer types.
+/// The native shader requires signed or unsigned 64-bit integer types.
 /// Atomic operations have separate requirements.
 pub const SHADER_FEATURE_INT64: &str = "shader-int64";
 /// A fragment shader requires the API's early depth-test semantics.
@@ -213,6 +214,20 @@ impl<B: ShaderBackend> Device<B> {
             .entries
             .iter()
             .any(|entry| !self.caps.supports_raster_stage(entry.stage))
+        {
+            return ShaderRoute::Unsupported;
+        }
+        let native_source = desc.format != ShaderFormat::Wgsl;
+        if desc
+            .required_features
+            .iter()
+            .any(|feature| match feature.as_str() {
+                SHADER_FEATURE_F16 => !self.caps.shader_f16,
+                SHADER_FEATURE_I16 => !native_source || !self.caps.shader_i16,
+                SHADER_FEATURE_F64 => !native_source || !self.caps.shader_f64,
+                SHADER_FEATURE_INT64 => !native_source || !self.caps.shader_int64,
+                _ => false,
+            })
         {
             return ShaderRoute::Unsupported;
         }

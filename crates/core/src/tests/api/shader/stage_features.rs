@@ -2,6 +2,51 @@
 use super::*;
 
 #[test]
+fn numeric_requirements_gate_backend_admission_and_wgsl_types() {
+    ROUTES.with(|v| v.set(0));
+    let device = |caps| {
+        // SAFETY: each test device receives a fresh identity and its own capabilities.
+        unsafe { Device::<Mock>::from_native(DeviceId::allocate().unwrap(), (), caps) }
+    };
+    let unavailable = device(DeviceCapabilities::default());
+    let available = device(DeviceCapabilities {
+        shader_f16: true,
+        shader_i16: true,
+        shader_f64: true,
+        shader_int64: true,
+        ..Default::default()
+    });
+    for feature in [
+        SHADER_FEATURE_F16,
+        SHADER_FEATURE_I16,
+        SHADER_FEATURE_F64,
+        SHADER_FEATURE_INT64,
+    ] {
+        let mut desc = ShaderDesc {
+            label: None,
+            format: ShaderFormat::SpirV,
+            bytes: Arc::from([0]),
+            entries: vec![],
+            required_features: vec![feature.into()],
+        };
+        assert!(matches!(
+            unavailable.shader_route(&desc),
+            ShaderRoute::Unsupported
+        ));
+        assert!(matches!(
+            available.shader_route(&desc),
+            ShaderRoute::Direct(_)
+        ));
+        desc.format = ShaderFormat::Wgsl;
+        assert_eq!(
+            matches!(available.shader_route(&desc), ShaderRoute::Direct(_)),
+            feature == SHADER_FEATURE_F16
+        );
+    }
+    ROUTES.with(|v| assert_eq!(v.get(), 5));
+}
+
+#[test]
 fn ray_query_requirement_is_checked_before_shader_backend() {
     ROUTES.with(|v| v.set(0));
     let device = |supported| unsafe {

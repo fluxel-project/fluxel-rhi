@@ -1571,14 +1571,14 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   evidence.
 - **R10, UNSUPPORTED — WGSL I16/U16.** Fluxel accepts standard WGSL and
   standardized WGSL extensions. It will not import a backend-specific shader
-  language extension for these types. Native HLSL/DXIL 16-bit integers remain
-  separately feature-gated. Reopen only after a standardized WGSL extension
-  defines arithmetic, layout, validation, and target availability.
+  language extension for these types. HLSL/DXIL and SPIR-V 16-bit integers
+  have separate native feature gates. Reopen only after a standardized WGSL
+  extension defines arithmetic, layout, validation, and target availability.
 - **R11, UNSUPPORTED — WGSL 64-bit scalar routes.** Standard WGSL currently
-  supplies no 64-bit integer or floating scalar route. Native HLSL/DXIL
-  capability remains separately gated and does not extend WGSL. Reopen only
-  after a standardized scalar route, frontend support, exact lowering, and
-  boundary-value evidence exist. Do not add private WGSL syntax.
+  supplies no 64-bit integer or floating scalar route. HLSL/DXIL and SPIR-V
+  have separate native feature gates. Reopen only after a standardized scalar
+  route, frontend support, exact lowering, and boundary-value evidence exist.
+  Do not add private WGSL syntax.
 - **R12, VERIFIED — standard WGSL immediates.** The real-GPU evidence and
   the condition for reopening deferred native array work are recorded in
   [inline constants](#dx12-wgsl-inline-constants). See the

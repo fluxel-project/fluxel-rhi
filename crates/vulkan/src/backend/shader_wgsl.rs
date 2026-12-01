@@ -2,6 +2,10 @@
 use super::*;
 use std::collections::HashSet;
 
+#[cfg(test)]
+#[path = "../tests/backend/shader/wgsl_f16.rs"]
+mod f16_tests;
+
 fn stage(stage: api::ShaderStage) -> Result<naga::ShaderStage> {
     match stage {
         api::ShaderStage::Vertex => Ok(naga::ShaderStage::Vertex),
@@ -10,6 +14,83 @@ fn stage(stage: api::ShaderStage) -> Result<naga::ShaderStage> {
         _ => Err(Error::Unsupported("WGSL shader stage")),
     }
 }
+
+fn requires_f16(desc: &api::ShaderDesc) -> bool {
+    desc.required_features
+        .iter()
+        .any(|feature| feature == api::SHADER_FEATURE_F16)
+}
+
+fn contains_f16(module: &naga::Module, ty: naga::Handle<naga::Type>) -> bool {
+    use naga::TypeInner as Ty;
+    match &module.types[ty].inner {
+        Ty::Scalar(scalar) | Ty::Vector { scalar, .. } | Ty::Matrix { scalar, .. } => {
+            *scalar == naga::Scalar::F16
+        }
+        Ty::Array { base, .. } | Ty::BindingArray { base, .. } => contains_f16(module, *base),
+        Ty::Struct { members, .. } => members.iter().any(|member| contains_f16(module, member.ty)),
+        _ => false,
+    }
+}
+
+#[derive(Default)]
+struct F16Interfaces {
+    storage: bool,
+    uniform: bool,
+    input_output: bool,
+}
+
+impl F16Interfaces {
+    fn for_entry(
+        module: &naga::Module,
+        info: &naga::valid::ModuleInfo,
+        stage: naga::ShaderStage,
+        name: &str,
+    ) -> Result<Self> {
+        let (index, entry) = module
+            .entry_points
+            .iter()
+            .enumerate()
+            .find(|(_, entry)| entry.stage == stage && entry.name == name)
+            .ok_or_else(|| Error::Shader(format!("missing shader entry {name}")))?;
+        let entry_info = info.get_entry_point(index);
+        let mut interfaces = Self::default();
+        for (handle, global) in module.global_variables.iter() {
+            // Naga emits globals only for the selected entry and its callees.
+            if entry_info[handle].is_empty() || !contains_f16(module, global.ty) {
+                continue;
+            }
+            match global.space {
+                naga::AddressSpace::Storage { .. } => interfaces.storage = true,
+                naga::AddressSpace::Uniform => interfaces.uniform = true,
+                _ => {}
+            }
+        }
+        interfaces.input_output = entry
+            .function
+            .arguments
+            .iter()
+            .any(|arg| contains_f16(module, arg.ty))
+            || entry
+                .function
+                .result
+                .as_ref()
+                .is_some_and(|result| contains_f16(module, result.ty));
+        Ok(interfaces)
+    }
+
+    fn needs_capability(&self, capability: u32) -> bool {
+        match capability {
+            // Vulkan independently requires these features for the storage
+            // classes used, even where SPIR-V implies one capability.
+            super::numeric::STORAGE_BUFFER16 => self.storage,
+            super::numeric::UNIFORM_AND_STORAGE_BUFFER16 => self.uniform,
+            super::numeric::STORAGE_INPUT_OUTPUT16 => self.input_output,
+            _ => true,
+        }
+    }
+}
+
 fn parsed(
     device: &VulkanDevice,
     desc: &api::ShaderDesc,
@@ -20,6 +101,9 @@ fn parsed(
         .map_err(|e| Error::Shader(e.emit_to_string(source)))?;
     use naga::valid::Capabilities as C;
     let mut caps = C::PUSH_CONSTANT | C::SHADER_FLOAT16_IN_FLOAT32;
+    if device.0.shader_precision.float16 && requires_f16(desc) {
+        caps |= C::SHADER_FLOAT16;
+    }
     if desc
         .required_features
         .iter()
@@ -47,12 +131,6 @@ fn parsed(
     }
     if features.image_cube_array == vk::TRUE {
         caps |= C::CUBE_ARRAY_TEXTURES;
-    }
-    if features.shader_float64 == vk::TRUE {
-        caps |= C::FLOAT64;
-    }
-    if features.shader_int64 == vk::TRUE {
-        caps |= C::SHADER_INT64;
     }
     if features.shader_cull_distance == vk::TRUE {
         caps |= C::CULL_DISTANCE;
@@ -110,6 +188,7 @@ fn parsed(
 pub(crate) fn create_wgsl(device: &VulkanDevice, desc: &api::ShaderDesc) -> Result<VulkanShader> {
     for feature in &desc.required_features {
         match feature.as_str() {
+            api::SHADER_FEATURE_F16 if device.0.shader_precision.float16 => {}
             api::SHADER_FEATURE_EARLY_DEPTH_TEST => {}
             api::SHADER_FEATURE_PRIMITIVE_INDEX => {
                 return Err(Error::Unsupported("Vulkan WGSL primitive index"));
@@ -215,10 +294,10 @@ pub(crate) fn compile_variant(
     )
     .map_err(|e| Error::Shader(e.to_string()))?;
     let mut options = naga::back::spv::Options::default();
-    // Vulkan's subgroup capabilities require SPIR-V 1.3. The backend's
-    // advertised target is Vulkan 1.3, so emit that version instead of
-    // Naga's conservative 1.0 default when subgroup builtins are present.
-    if super::subgroup::requested(desc) {
+    // Subgroups and the 16-bit storage capabilities that Naga can emit for
+    // f16 are core SPIR-V 1.3. This also covers temporary f16 types generated
+    // during entry-point lowering, where Naga 27 can omit the 1.0 extension.
+    if super::subgroup::requested(desc) || requires_f16(desc) {
         options.lang_version = (1, 3);
     }
     // Raster recording already uses a negative-height viewport to match the
@@ -226,7 +305,10 @@ pub(crate) fn compile_variant(
     options
         .flags
         .remove(naga::back::spv::WriterFlags::ADJUST_COORDINATE_SPACE);
-    let words = naga::back::spv::write_vec(
+    let f16_interfaces = requires_f16(desc)
+        .then(|| F16Interfaces::for_entry(&module, &info, kind, entry))
+        .transpose()?;
+    let mut words = naga::back::spv::write_vec(
         &module,
         &info,
         &options,
@@ -243,6 +325,15 @@ pub(crate) fn compile_variant(
             return Err(Error::Shader("invalid generated SPIR-V".into()));
         }
         if words[cursor] & 0xffff == 17 && len >= 2 {
+            // Naga 27 declares f16 storage capabilities for every half type.
+            // Keep only the storage interfaces referenced by this entry.
+            if f16_interfaces
+                .as_ref()
+                .is_some_and(|interfaces| !interfaces.needs_capability(words[cursor + 1]))
+            {
+                words.drain(cursor..cursor + len);
+                continue;
+            }
             let supported = match words[cursor + 1] {
                 5306 => device.0.nonuniform_uniform_buffer,
                 5307 => device.0.nonuniform_sampled_image,

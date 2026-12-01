@@ -1,0 +1,33 @@
+#version 460
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+layout(std430, set = 0, binding = 0) buffer Results {
+    uint values[8];
+} results;
+
+layout(constant_id = 0) const float16_t half_left = float16_t(0.0);
+layout(constant_id = 1) const float16_t half_right = float16_t(0.0);
+layout(constant_id = 2) const int16_t short_left = int16_t(0);
+layout(constant_id = 3) const int16_t short_right = int16_t(0);
+layout(constant_id = 4) const double double_left = 0.0;
+layout(constant_id = 5) const double double_right = 0.0;
+layout(constant_id = 6) const int64_t wide_left = int64_t(0);
+layout(constant_id = 7) const int64_t wide_right = int64_t(0);
+
+layout(local_size_x = 1) in;
+
+void main() {
+    uint invocation = gl_GlobalInvocationID.x;
+    float16_t half_value = half_left + half_right + float16_t(invocation);
+    int16_t short_value = short_left + short_right + int16_t(invocation);
+    double double_value = double_left + double_right + double(invocation);
+    int64_t wide_value = wide_left + wide_right + (int64_t(invocation) << 32);
+
+    uint base = invocation * 4;
+    results.values[base + 0] = uint(half_value);
+    results.values[base + 1] = uint(int(short_value) + 32768);
+    results.values[base + 2] = uint(double_value);
+    results.values[base + 3] = uint(wide_value >> 32);
+}

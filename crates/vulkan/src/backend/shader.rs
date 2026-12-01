@@ -127,6 +127,10 @@ fn create_spirv(
 ) -> Result<VulkanShader> {
     for feature in &desc.required_features {
         match feature.as_str() {
+            api::SHADER_FEATURE_F16 if device.0.shader_precision.float16 => {}
+            api::SHADER_FEATURE_I16 if device.0.features.shader_int16 == vk::TRUE => {}
+            api::SHADER_FEATURE_F64 if device.0.features.shader_float64 == vk::TRUE => {}
+            api::SHADER_FEATURE_INT64 if device.0.features.shader_int64 == vk::TRUE => {}
             api::SHADER_FEATURE_MEMORY_COHERENT_SPIRV => {}
             api::SHADER_FEATURE_MEMORY_VOLATILE_SPIRV => {}
             api::SHADER_FEATURE_EARLY_DEPTH_TEST => {}

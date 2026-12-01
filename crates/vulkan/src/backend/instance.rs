@@ -69,9 +69,6 @@ impl InstanceBackend for Vulkan {
         request: &'a DeviceRequest,
     ) -> Self::OpenFuture<'a> {
         ready((|| {
-            if !request.required_features.is_empty() {
-                return Err(Error::Unsupported("requested Vulkan device features"));
-            }
             // SAFETY: the instance remains retained throughout device opening.
             let physical =
                 unsafe { instance.0.instance.enumerate_physical_devices() }.map_err(|error| {
@@ -764,7 +761,7 @@ impl InstanceBackend for Vulkan {
                     .get_physical_device_format_properties(physical, vk::Format::R8G8B8A8_UNORM)
             }
             .optimal_tiling_features;
-            Ok((
+            let (native, caps) = (
                 VulkanDevice(Arc::new(DeviceState {
                     upload_pool: super::upload::UploadPool::default(),
                     upload_copy_offset_alignment: limits
@@ -912,6 +909,10 @@ impl InstanceBackend for Vulkan {
                 })),
                 DeviceCapabilities {
                     compute: graphics_compute || has_compute_queue,
+                    shader_f16: vulkan12.shader_float16 == vk::TRUE,
+                    shader_i16: enabled_features.shader_int16 == vk::TRUE,
+                    shader_f64: enabled_features.shader_float64 == vk::TRUE,
+                    shader_int64: enabled_features.shader_int64 == vk::TRUE,
                     // Vulkan's core fragment execution mode is always valid;
                     // shader requirements still gate use of the WGSL attribute.
                     shader_early_depth_test: true,
@@ -1097,7 +1098,9 @@ impl InstanceBackend for Vulkan {
                     },
                     ..Default::default()
                 },
-            ))
+            );
+            caps.require_named_features(&request.required_features)?;
+            Ok((native, caps))
         })())
     }
 }

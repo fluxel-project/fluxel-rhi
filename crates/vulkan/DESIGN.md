@@ -201,6 +201,16 @@ types, multiview, ray/mesh, sparse textures, graphics/compute queues,
 GPU-count multi-draw, and external resources depend on enabled features,
 extensions, formats, limits, and queue support.
 
+The `shader-f16`, `shader-i16`, `shader-f64`, and `shader-int64` capabilities
+and device requirements reflect enabled Vulkan arithmetic features. Direct
+SPIR-V admits those requirements and independently validates the binary's
+arithmetic and storage capabilities. Standard WGSL `enable f16;` uses native
+half arithmetic with the explicit shader requirement. Lowering targets
+SPIR-V 1.3 for this profile and retains 16-bit storage declarations only for
+interfaces used by the selected entry. Each such interface requires its
+corresponding Vulkan feature. Concrete 16-bit integers and 64-bit numerics
+use the direct SPIR-V route.
+
 Compute-pass timestamps are available on compute-capable lanes with a reported
 timestamp clock. The encoder records a native slot reset and timestamp between
 commands, outside a Vulkan render pass. Raster descriptor timestamps reset
