@@ -35,7 +35,7 @@ impl RecordedRayOp {
     }
 }
 
-/// Metadata for one native build or in-place update.
+/// Metadata for one native build, update or copy.
 pub(crate) struct RecordedAccelerationBuild {
     pub(crate) target: VulkanAcceleration,
     pub(crate) blas: Vec<VulkanAcceleration>,
@@ -44,12 +44,15 @@ pub(crate) struct RecordedAccelerationBuild {
     pub(super) update: bool,
     pub(super) snapshots: Vec<SnapshotId>,
     pub(super) measurement: Option<Arc<CompactionReceipt>>,
-    pub(super) copy_source: Option<CompactionSource>,
+    pub(super) copy_source: Option<CopySource>,
 }
 
-pub(super) struct CompactionSource {
-    pub(super) acceleration: VulkanAcceleration,
-    pub(super) revision: Arc<()>,
+pub(super) enum CopySource {
+    Clone(VulkanAcceleration),
+    Compaction {
+        acceleration: VulkanAcceleration,
+        revision: Arc<()>,
+    },
 }
 
 #[derive(Default)]
@@ -57,6 +60,7 @@ pub(super) struct AcceptedBuild {
     pub(super) blas: Vec<VulkanAcceleration>,
     pub(super) signature: Option<Arc<RefitSignature>>,
     revision: Option<Arc<()>>,
+    built: bool,
 }
 
 impl AcceptedBuild {
@@ -81,14 +85,18 @@ pub(crate) fn extend_unique(
     }
 }
 
-pub(crate) fn committed(acceleration: &VulkanAcceleration) -> Vec<VulkanAcceleration> {
+pub(super) fn accepted(
+    acceleration: &VulkanAcceleration,
+) -> std::sync::MutexGuard<'_, AcceptedBuild> {
     acceleration
         .0
         .committed_build
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .blas
-        .clone()
+}
+
+pub(crate) fn committed(acceleration: &VulkanAcceleration) -> Vec<VulkanAcceleration> {
+    accepted(acceleration).blas.clone()
 }
 
 /// Validates initialization and build compatibility in plan order under the submit gate.
@@ -113,7 +121,7 @@ pub(crate) fn validate_steps(steps: &[BoundStep<Vulkan>]) -> Result<()> {
         return Ok(());
     }
     let mut initialized = HashSet::new();
-    let mut pending = HashMap::<_, Option<&RefitSignature>>::new();
+    let mut pending = HashMap::<_, Option<Arc<RefitSignature>>>::new();
     for operation in operations {
         let build = match operation {
             RecordedRayOp::Initialize { snapshot, .. } => {
@@ -132,48 +140,47 @@ pub(crate) fn validate_steps(steps: &[BoundStep<Vulkan>]) -> Result<()> {
             return Err(Error::InvalidState);
         }
         let id = Arc::as_ptr(&build.target.0);
-        if let Some(source) = &build.copy_source {
-            // A measured copy can only reference an already completed build.
-            // A prior write in this packet supersedes that revision even if
-            // the write uses the same descriptor or measured byte count.
-            if pending.contains_key(&Arc::as_ptr(&source.acceleration.0))
-                || !source
-                    .acceleration
-                    .0
-                    .committed_build
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .matches_revision(&source.revision)
-            {
-                return Err(Error::InvalidState);
+        let signature = match &build.copy_source {
+            Some(CopySource::Clone(source)) => match pending.get(&Arc::as_ptr(&source.0)) {
+                Some(signature) => signature.clone(),
+                None => {
+                    let prior = accepted(source);
+                    if !prior.built {
+                        return Err(Error::InvalidState);
+                    }
+                    prior.signature.clone()
+                }
+            },
+            Some(CopySource::Compaction {
+                acceleration,
+                revision,
+            }) => {
+                // Any write preceding a measured copy supersedes the ticket.
+                if pending.contains_key(&Arc::as_ptr(&acceleration.0))
+                    || !accepted(acceleration).matches_revision(revision)
+                {
+                    return Err(Error::InvalidState);
+                }
+                build.signature.clone()
             }
-        }
+            None => build.signature.clone(),
+        };
         if build.update {
             let requested = build.signature.as_deref().ok_or(Error::InvalidState)?;
             let compatible = match pending.get(&id) {
-                Some(previous) => *previous == Some(requested),
-                None => {
-                    build
-                        .target
-                        .0
-                        .committed_build
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .signature
-                        .as_deref()
-                        == Some(requested)
-                }
+                Some(previous) => previous.as_deref() == Some(requested),
+                None => accepted(&build.target).signature.as_deref() == Some(requested),
             };
             if !compatible {
                 return Err(Error::InvalidState);
             }
         }
-        pending.insert(id, build.signature.as_deref());
+        pending.insert(id, signature);
     }
     Ok(())
 }
 
-/// An uncertain native handoff cannot establish a usable snapshot or refit source.
+/// An uncertain native handoff cannot establish a usable snapshot or copy source.
 /// Keep the last known BLAS owners for uncertain traversal.
 pub(crate) fn invalidate_segment(work: &RecordedWork, segment: usize) {
     for operation in work
@@ -185,12 +192,8 @@ pub(crate) fn invalidate_segment(work: &RecordedWork, segment: usize) {
         match operation {
             RecordedRayOp::Initialize { snapshot, .. } => snapshot.invalidate(),
             RecordedRayOp::Build(build) => {
-                let mut committed = build
-                    .target
-                    .0
-                    .committed_build
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner());
+                let mut committed = accepted(&build.target);
+                committed.built = false;
                 committed.signature = None;
                 committed.revision = None;
             }
@@ -202,7 +205,7 @@ pub(crate) fn invalidate_segment(work: &RecordedWork, segment: usize) {
 ///
 /// The caller invokes this strictly after the corresponding `queue_submit`
 /// returned success. A failed handoff retains the last known BLAS owners and
-/// separately removes refit eligibility.
+/// separately removes clone and refit eligibility.
 pub(crate) fn publish_segment(work: &RecordedWork, segment: usize) {
     for operation in work
         .encoder
@@ -217,14 +220,22 @@ pub(crate) fn publish_segment(work: &RecordedWork, segment: usize) {
             }
             RecordedRayOp::Build(build) => build,
         };
-        let mut committed = build
-            .target
-            .0
-            .committed_build
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        committed.blas.clone_from(&build.blas);
-        committed.signature.clone_from(&build.signature);
+        let mut committed = if let Some(CopySource::Clone(source)) = &build.copy_source {
+            let prior = accepted(source);
+            let owners = prior.blas.clone();
+            let signature = prior.signature.clone();
+            drop(prior);
+            let mut target = accepted(&build.target);
+            target.blas = owners;
+            target.signature = signature;
+            target
+        } else {
+            let mut target = accepted(&build.target);
+            target.blas.clone_from(&build.blas);
+            target.signature.clone_from(&build.signature);
+            target
+        };
+        committed.built = true;
         committed.revision = build
             .measurement
             .as_ref()
@@ -279,6 +290,13 @@ pub(crate) fn pin_batch(work: &mut [super::super::submit::RecordedWork]) {
         for operation in &record.encoder.ray_ops {
             if let RecordedRayOp::Build(build) = operation {
                 extend_unique(&mut dependencies, build.blas.clone());
+                if let Some(CopySource::Clone(source)) = &build.copy_source {
+                    if source.0.top {
+                        // A later submission may replace this TLAS's accepted
+                        // children while this native copy is still in flight.
+                        extend_unique(&mut dependencies, committed(source));
+                    }
+                }
             }
         }
     }

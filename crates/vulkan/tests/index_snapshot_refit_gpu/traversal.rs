@@ -1,4 +1,4 @@
-//! Inline ray-query readback for the immutable-index snapshot fixture.
+//! Headless inline ray-query readback shared by acceleration fixtures.
 
 use super::*;
 
@@ -246,7 +246,7 @@ pub(super) fn query_and_readback(
         })
     } {
         SubmitOutcome::Accepted(receipt) => receipt.checkpoints.into_iter().next().unwrap().point,
-        _ => panic!("snapshot traversal submission rejected"),
+        _ => panic!("ray query submission {ordinal} rejected"),
     };
     block(device.wait_completion(&point)).unwrap();
     // SAFETY: the accepted completion covers this readback ticket.
@@ -254,6 +254,6 @@ pub(super) fn query_and_readback(
     assert_eq!(
         &bytes[..4],
         &[255, 0, 0, 255],
-        "immutable index refit must hit at the moved vertices"
+        "ray query {ordinal} must hit the triangle"
     );
 }

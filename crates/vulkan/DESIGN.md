@@ -262,6 +262,17 @@ The exact-size copy is available for TLAS and retains its referenced BLAS
 owners. The caller explicitly orders source reads and makes the copied TLAS
 visible to its next use. See [the open compaction items](../../TODO.md#vulkan-acceleration-size-outputs-and-blas-compaction).
 
+Explicit acceleration clones record one native copy into a separate
+caller-owned allocation of the same kind and at least the source capacity.
+The source must have an accepted build or copy, including one ordered
+earlier in the packet. The clone inherits the refit shape and, for TLAS,
+retains the same referenced BLAS owners. Refit also requires the flags
+of the cloned build to match the destination's build configuration.
+The caller supplies write visibility and all queue dependencies. This route
+uses exclusive native storage within one queue family. See
+[the open ownership item](../../TODO.md#vulkan-acceleration-queue-family-ownership)
+for transfers between distinct native queue families.
+
 The Core BC, ETC2/EAC, and ASTC format families have device-checked public
 routes. GPU validation remains format- and device-dependent; the current
 Vulkan GPU fixture covers BC1 block copies. ETC2/EAC and ASTC require a

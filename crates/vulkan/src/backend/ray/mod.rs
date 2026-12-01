@@ -1,6 +1,7 @@
 //! Optional Vulkan acceleration structures, ray pipelines, and ray query support.
 mod acceleration;
 mod compaction;
+mod copy;
 mod geometry;
 mod index_snapshot;
 mod measurement;
@@ -24,6 +25,7 @@ impl fluxel_rhi_core::backend::RayOps<Vulkan> for VulkanRay {
     type NativeIndexSnapshot = index_snapshot::VulkanIndexSnapshot;
     type NativePackedTlas = ();
     const AVAILABLE: bool = true;
+    const ACCELERATION_CLONE_AVAILABLE: bool = true;
     const INDEX_SNAPSHOTS_AVAILABLE: bool = true;
     type PipelineFuture<'a> = super::cold_worker::ColdFuture<VulkanRayPipeline>;
     fn create_pipeline<'a>(
@@ -95,6 +97,13 @@ impl fluxel_rhi_core::backend::RayOps<Vulkan> for VulkanRay {
         desc: &api::AccelerationDesc<Vulkan>,
     ) -> Result<()> {
         acceleration::record_build(encoder, dst, scratch, desc, false)
+    }
+    fn clone_acceleration(
+        encoder: &mut VulkanEncoder,
+        dst: &VulkanAcceleration,
+        src: &VulkanAcceleration,
+    ) -> Result<()> {
+        copy::record_clone(encoder, dst, src)
     }
     fn update_acceleration(
         encoder: &mut VulkanEncoder,

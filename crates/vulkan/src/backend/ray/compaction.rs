@@ -3,7 +3,6 @@
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use ash::vk;
 use fluxel_rhi_core::{
     api::{self, CompletionState, Error, Result},
     backend::{AccelerationCompactionBackend, CompletionBackend},
@@ -12,8 +11,9 @@ use fluxel_rhi_core::{
 use super::{
     Vulkan, VulkanAcceleration, VulkanBuffer, VulkanEncoder,
     acceleration::{allocate, check_build_lane, record_build},
+    copy,
     measurement::Measurement,
-    retention::{CompactionSource, RecordedAccelerationBuild, RecordedRayOp},
+    retention::{CopySource, RecordedRayOp, accepted},
 };
 use crate::backend::{VulkanDevice, submit::Completion};
 
@@ -103,49 +103,23 @@ impl AccelerationCompactionBackend for Vulkan {
         }
         let size = Self::compacted_size(ticket)?.ok_or(Error::InvalidState)?;
         let (blas, signature) = {
-            let accepted = source
-                .0
-                .committed_build
-                .lock()
-                .unwrap_or_else(|p| p.into_inner());
-            if !accepted.matches_revision(&ticket.receipt.revision) {
+            let prior = accepted(source);
+            if !prior.matches_revision(&ticket.receipt.revision) {
                 return Err(Error::InvalidState);
             }
-            (accepted.blas.clone(), accepted.signature.clone())
+            (prior.blas.clone(), prior.signature.clone())
         };
         let target = allocate(&encoder.owner, size, source.0.top, source.0.compactable)?;
-        let info = vk::CopyAccelerationStructureInfoKHR::default()
-            .src(source.0.native)
-            .dst(target.0.native)
-            .mode(vk::CopyAccelerationStructureModeKHR::COMPACT);
-        let loader = &encoder
-            .device
-            .ray_loaders
-            .as_ref()
-            .expect("source allocated with acceleration support")
-            .acceleration;
-        // SAFETY: both native structures are retained through execution.
-        // The destination has the measured capacity and submission rechecks
-        // the source revision. The caller supplies ordering and visibility.
-        unsafe { loader.cmd_copy_acceleration_structure(encoder.command, &info) };
-        encoder
-            .accelerations
-            .extend([source.clone(), target.clone()]);
-        encoder
-            .ray_ops
-            .push(RecordedRayOp::Build(RecordedAccelerationBuild {
-                target: target.clone(),
-                blas,
-                segment: encoder.external_segments.len(),
-                signature,
-                update: false,
-                snapshots: Vec::new(),
-                measurement: None,
-                copy_source: Some(CompactionSource {
-                    acceleration: source.clone(),
-                    revision: ticket.receipt.revision.clone(),
-                }),
-            }));
+        copy::record(
+            encoder,
+            &target,
+            CopySource::Compaction {
+                acceleration: source.clone(),
+                revision: ticket.receipt.revision.clone(),
+            },
+            blas,
+            signature,
+        )?;
         Ok(target)
     }
 }

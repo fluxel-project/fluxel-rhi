@@ -212,7 +212,7 @@ pub(super) fn record_build(
     update: bool,
 ) -> Result<()> {
     check_build_lane(encoder)?;
-    let signature = RefitSignature::from_desc(desc).map(Arc::new);
+    let signature = RefitSignature::from_desc(desc, dst.0.compactable).map(Arc::new);
     if update && signature.is_none() {
         return Err(Error::Unsupported("Vulkan acceleration update input"));
     }

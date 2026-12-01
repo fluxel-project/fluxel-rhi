@@ -483,10 +483,13 @@ impl<B: Backend> RayDomain<'_, B> {
 
     /// Reports whether the device can clone an acceleration structure.
     pub fn supports_acceleration_clone(&self) -> bool {
-        self.device.caps.acceleration_structure && B::Ray::ACCELERATION_CLONE_AVAILABLE
+        self.device.caps.acceleration_structure
+            && self.device.caps.compute
+            && B::Ray::ACCELERATION_CLONE_AVAILABLE
     }
 
-    /// Records a clone of a built acceleration structure into separate storage.
+    /// Records a clone of a built acceleration structure into separate storage
+    /// on a compute-capable lane.
     /// The destination must be of the same kind and at least as large as the
     /// source allocation. A cloned TLAS references the same BLAS objects.
     /// The caller provides the required barriers and queue ordering for both

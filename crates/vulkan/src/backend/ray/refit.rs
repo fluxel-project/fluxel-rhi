@@ -7,6 +7,7 @@ use fluxel_rhi_core::api;
 #[derive(Eq, PartialEq)]
 pub(super) struct RefitSignature {
     fast_trace: bool,
+    compactable: bool,
     shape: Shape,
 }
 
@@ -36,7 +37,10 @@ enum Geometry {
 }
 
 impl RefitSignature {
-    pub(super) fn from_desc(desc: &api::AccelerationDesc<Vulkan>) -> Option<Self> {
+    pub(super) fn from_desc(
+        desc: &api::AccelerationDesc<Vulkan>,
+        compactable: bool,
+    ) -> Option<Self> {
         if !desc.allow_update {
             return None;
         }
@@ -52,6 +56,7 @@ impl RefitSignature {
         };
         Some(Self {
             fast_trace: desc.fast_trace,
+            compactable,
             shape,
         })
     }
