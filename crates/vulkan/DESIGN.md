@@ -310,6 +310,11 @@ Each axis is checked against the native workgroup count times size, and a
 nonempty grid must fit the native invocation limit. An empty grid still
 requires an admitted shader table and valid axis bounds. Recording also
 requires the selected pipeline on a compute-capable lane outside a pass.
+Optional miss, hit, and callable sections can use a native zero stride.
+Every selected index then addresses the same record. Each supplied section
+must cover at least one shader-group identifier at a table-aligned address.
+The caller supplies any inline bytes accessed by its shaders. Ray generation
+requires one nonempty record with matching size and stride.
 
 The Core BC, ETC2/EAC, and ASTC format families have device-checked public
 routes. GPU validation remains format- and device-dependent; the current

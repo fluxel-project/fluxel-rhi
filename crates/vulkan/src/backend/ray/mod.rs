@@ -29,6 +29,7 @@ impl fluxel_rhi_core::backend::RayOps<Vulkan> for VulkanRay {
     type NativePackedTlas = gpu_tlas::VulkanPackedTlas;
     const AVAILABLE: bool = true;
     const EMPTY_DISPATCH: bool = true;
+    const ZERO_STRIDE_SHADER_TABLES: bool = true;
     const ACCELERATION_CLONE_AVAILABLE: bool = true;
     const INDEX_SNAPSHOTS_AVAILABLE: bool = true;
     const GPU_TLAS_AVAILABLE: bool = true;

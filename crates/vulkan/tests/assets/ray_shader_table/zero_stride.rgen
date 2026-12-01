@@ -1,0 +1,36 @@
+#version 460
+#extension GL_EXT_ray_tracing : require
+
+// glslangValidator --target-env vulkan1.2 -V zero_stride.rgen -o zero_stride.rgen.spv
+layout(set = 0, binding = 0) uniform accelerationStructureEXT scene;
+layout(set = 0, binding = 1, std430) buffer Output {
+    uint values[];
+} output_buffer;
+
+layout(location = 0) rayPayloadEXT uint ray_value;
+layout(location = 1) callableDataEXT uint callable_value;
+
+void main() {
+    // Both calls select slot one. The first ray intersects the centered triangle
+    // through its instance record offset. The second deliberately misses and
+    // uses miss index one. Zero SBT stride makes both select the supplied slot
+    // zero, while a normal stride selects the second record.
+    ray_value = 0u;
+    traceRayEXT(scene, gl_RayFlagsOpaqueEXT, 0xff, 0, 0, 0,
+                vec3(0.0, 0.0, -1.0), 0.0, vec3(0.0, 0.0, 1.0), 2.0, 0);
+    output_buffer.values[0] = ray_value;
+
+    callable_value = 0u;
+    executeCallableEXT(1, 1);
+    output_buffer.values[1] = callable_value;
+
+    ray_value = 0u;
+    traceRayEXT(scene, gl_RayFlagsOpaqueEXT, 0xff, 0, 0, 1,
+                vec3(4.0, 0.0, -1.0), 0.0, vec3(0.0, 0.0, 1.0), 2.0, 0);
+    output_buffer.values[2] = ray_value;
+
+    // Exercise the same callable record after the miss.
+    callable_value = 0u;
+    executeCallableEXT(1, 1);
+    output_buffer.values[3] = callable_value;
+}

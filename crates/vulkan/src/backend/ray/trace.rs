@@ -119,16 +119,20 @@ fn prepare_region(
     };
     // SAFETY: Core validated same-device provenance for all supplied regions.
     let buffer = unsafe { region.buffer.native_ref() };
+    // An optional zero-stride section addresses the same record for every
+    // shader index. The raygen size/stride equality above rules it out there.
+    let indexed = region.stride != 0;
     if !buffer.0.usage.contains(api::BufferUsage::SHADER_TABLE)
         || region
             .offset
             .checked_add(region.size)
             .is_none_or(|end| end > buffer.0.size)
-        || region.stride < u64::from(properties.shader_group_handle_size)
-        || region.stride > u64::from(properties.max_shader_group_stride)
-        || region.stride % u64::from(properties.shader_group_handle_alignment) != 0
-        || region.size == 0
-        || region.size % region.stride != 0
+        || region.size < u64::from(properties.shader_group_handle_size)
+        || (indexed
+            && (region.stride < u64::from(properties.shader_group_handle_size)
+                || region.stride > u64::from(properties.max_shader_group_stride)
+                || region.stride % u64::from(properties.shader_group_handle_alignment) != 0
+                || region.size % region.stride != 0))
     {
         return Err(Error::InvalidRange);
     }

@@ -1304,10 +1304,11 @@ checks. The `ray_pipeline_gpu` fixture reads back a depth-zero raygen
 dispatch using native shader-record data and specialization, and confirms
 each empty axis preserves the GPU output.
 
-**Open:** Zero-stride optional shader tables still need Vulkan verification.
-Reopen with a traced scene that actually selects the same miss, hit, or
-callable record at multiple indices. Raygen continues to require one
-nonempty record.
+The `ray_shader_table_gpu` fixture also traces a triangle and a miss, and
+executes a callable shader. It selects index one in each optional section
+and reads distinct inline values with an ordinary stride and with zero
+stride. The support query and recorder reject empty or undersized sections
+and raygen with zero stride.
 
 ### Vulkan GPU-generated TLAS instances
 

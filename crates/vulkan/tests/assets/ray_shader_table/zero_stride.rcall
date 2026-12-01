@@ -1,0 +1,12 @@
+#version 460
+#extension GL_EXT_ray_tracing : require
+
+// glslangValidator --target-env vulkan1.2 -V zero_stride.rcall -o zero_stride.rcall.spv
+layout(location = 1) callableDataInEXT uint callable_value;
+layout(shaderRecordEXT, std430) buffer Record {
+    uint value;
+} shader_record;
+
+void main() {
+    callable_value = shader_record.value;
+}
