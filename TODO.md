@@ -1634,14 +1634,15 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
 - **R24 — optional DX12 execution mechanisms.** Qualify each of the five
   shapes below independently. A bounded GPU workload can exercise a native
   mechanism. A shared Core operation also needs a meaningful caller contract.
-- **R24a, VERIFYING — variable-rate shading.** Per-draw rate selection
-  uses the current pass's attachment sample count. `shading_rate_gpu` reads
-  distinct coarse and fine output, pass-end reset, and explicit rate-image
-  unbinding. Tier 2 readback on Radeon 780M also covers image Override inside
-  and outside its extent, HLSL vertex-provided primitive rate with and without
-  Override, and SUM of orthogonal rates. It rejects a render attachment as
-  a rate image and an unavailable additional rate before a valid draw.
-  The additional-rate workload requires a device that advertises those rates.
+- **R24a, VERIFIED BASE RATES / LIMITED ADDITIONAL RATES — variable-rate
+  shading.** Radeon 780M readback verifies fine and coarse output with
+  2× and 4× MSAA, plus fine output after 8× MSAA rejects coarse shading.
+  Tier 2 covers fine-state reset, image unbinding, image Override inside and
+  outside its extent, HLSL primitive rates, and Min, Max, and SUM combinations.
+  Public capabilities are checked against OPTIONS6 and OPTIONS10, and
+  malformed or foreign rate images reject before a subsequent valid draw.
+  WARP verifies 2×4, 4×2, and 4×4 at one sample and 2×4 at 2× MSAA.
+  The positive additional-rate matrix still needs a supporting physical GPU.
   Attachmentless passes have no fixed attachment sample count. Reopen that
   case once pipeline changes can qualify the active rate against a declared
   sample count. Mesh primitive rate

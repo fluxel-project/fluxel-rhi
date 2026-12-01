@@ -7,6 +7,8 @@ use std::sync::Arc;
 
 #[path = "shading_rate_gpu/admission.rs"]
 mod admission;
+#[path = "shading_rate_gpu/msaa.rs"]
+mod msaa;
 #[path = "shading_rate_gpu/primitive.rs"]
 mod primitive;
 #[path = "support/mod.rs"]
@@ -36,13 +38,42 @@ enum Case {
     ImageUnbound,
     PrimitiveIgnored,
     PrimitiveOverride,
-    AdditionalRate,
-    Sum,
+    AdditionalRate(ShadingRate, usize, usize),
+    ImageCombiner(ShadingRateCombiner),
 }
 
 #[test]
 fn shading_rate_draw_image_and_reset_are_observable() {
     let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    draw_image_and_reset(&device);
+}
+
+#[test]
+fn software_adapter_executes_reported_additional_shading_rates() {
+    let instance = Dx12Instance::new().unwrap().instance().unwrap();
+    let Ok(adapter) = instance.request_adapter(AdapterPreference::Software) else {
+        eprintln!("SKIP: no DX12 software adapter");
+        return;
+    };
+    let device = block(instance.open(DeviceRequest {
+        adapter: adapter.id,
+        required_features: vec![],
+    }))
+    .unwrap();
+    if !device
+        .capabilities()
+        .shading_rate
+        .is_some_and(|caps| caps.additional_rates)
+    {
+        eprintln!("SKIP: DX12 software adapter has no additional shading rates");
+        return;
+    }
+    println!("software additional-rate witness: {}", adapter.name);
+    draw_image_and_reset(&device);
+    msaa::check_additional_rate(&device);
+}
+
+fn draw_image_and_reset(device: &Device<Dx12>) {
     let Some(domain) = device.shading_rate() else {
         eprintln!("SKIP: VRS unavailable");
         return;
@@ -58,14 +89,20 @@ fn shading_rate_draw_image_and_reset_are_observable() {
             Case::ImageUnbound,
             Case::PrimitiveIgnored,
             Case::PrimitiveOverride,
+            Case::ImageCombiner(ShadingRateCombiner::Min),
+            Case::ImageCombiner(ShadingRateCombiner::Max),
         ]);
     }
     if caps.additional_rates {
-        cases.push(Case::AdditionalRate);
+        cases.extend([
+            Case::AdditionalRate(ShadingRate::X2Y4, 2, 4),
+            Case::AdditionalRate(ShadingRate::X4Y2, 4, 2),
+            Case::AdditionalRate(ShadingRate::X4Y4, 4, 4),
+        ]);
     }
     let supports_sum = image_caps.is_some_and(|image| image.sum_combiner);
     if supports_sum {
-        cases.push(Case::Sum);
+        cases.push(Case::ImageCombiner(ShadingRateCombiner::Sum));
     }
     let layers = cases.len() as u32;
     let lane = device
@@ -74,70 +111,10 @@ fn shading_rate_draw_image_and_reset_are_observable() {
         .find(|lane| lane.class == LaneClass::Graphics)
         .unwrap()
         .id;
-    let shader = block(
-        device.shader(ShaderDesc {
-            label: None,
-            format: ShaderFormat::Wgsl,
-            bytes: Arc::from(SOURCE),
-            entries: [("vs", ShaderStage::Vertex), ("fs", ShaderStage::Fragment)]
-                .into_iter()
-                .map(|(name, stage)| ShaderEntryPoint {
-                    name: name.into(),
-                    stage,
-                    workgroup_size: None,
-                })
-                .collect(),
-            required_features: vec![],
-        }),
-    )
-    .unwrap();
-    let layout = device
-        .create_pipeline_layout(&PipelineLayoutDesc {
-            label: None,
-            groups: &[],
-            push_constants: &[],
-        })
-        .unwrap();
-    let desc = RasterPipelineDesc {
-        label: None,
-        layout,
-        vertex: PipelineStage {
-            module: shader.clone(),
-            entry: "vs".into(),
-            constants: vec![],
-        },
-        fragment: Some(PipelineStage {
-            module: shader,
-            entry: "fs".into(),
-            constants: vec![],
-        }),
-        vertex_buffers: vec![],
-        color_targets: vec![Some(ColorTargetState {
-            format: TextureFormat::R32Float,
-            blend: None,
-            write_mask: 15,
-        })],
-        primitive: PrimitiveState {
-            topology: PrimitiveTopology::TriangleList,
-            strip_index_format: None,
-            front_face: FrontFace::Ccw,
-            cull_mode: CullMode::None,
-            unclipped_depth: false,
-            polygon_mode: PolygonMode::Fill,
-            conservative: false,
-        },
-        depth_stencil: None,
-        multisample: MultisampleState {
-            count: 1,
-            mask: u64::from(u32::MAX),
-            alpha_to_coverage_enabled: false,
-        },
-        multiview: None,
-        cache: None,
-    };
+    let desc = pipeline_desc(device, 1);
     let pipeline = block(device.raster_pipeline(desc.clone())).unwrap();
     let primitive_pipeline = image_caps.map(|_| {
-        let (vertex, fragment) = primitive::stages(&device);
+        let (vertex, fragment) = primitive::stages(device);
         block(device.raster_pipeline(RasterPipelineDesc {
             vertex,
             fragment: Some(fragment),
@@ -186,11 +163,11 @@ fn shading_rate_draw_image_and_reset_are_observable() {
     let mut encoder = device.encoder(lane).unwrap();
     let image = image_caps.map(|_| {
         let texel = domain.image_texel(ShadingRate::X2Y2).unwrap();
-        create_rate_image(&device, &mut encoder, texel)
+        create_rate_image(device, &mut encoder, texel)
     });
-    let sum_image = supports_sum.then(|| {
+    let orthogonal_image = image_caps.map(|_| {
         let texel = domain.image_texel(ShadingRate::X1Y2).unwrap();
-        create_rate_image(&device, &mut encoder, texel)
+        create_rate_image(device, &mut encoder, texel)
     });
     let empty = TextureUses {
         stages: StageMask::EMPTY,
@@ -264,7 +241,7 @@ fn shading_rate_draw_image_and_reset_are_observable() {
         .unwrap();
         match case {
             Case::SetRate => {
-                admission::check(&device, &mut pass, &color);
+                admission::check(device, &mut pass, &color);
                 domain.set_rate(&mut pass, ShadingRate::X2Y2).unwrap();
             }
             Case::ImageOverride | Case::ImageUnbound => {
@@ -277,14 +254,14 @@ fn shading_rate_draw_image_and_reset_are_observable() {
                         .unwrap();
                 }
             }
-            Case::PrimitiveOverride => primitive::enable(&device, &mut pass),
-            Case::AdditionalRate => domain.set_rate(&mut pass, ShadingRate::X4Y4).unwrap(),
-            Case::Sum => domain
+            Case::PrimitiveOverride => primitive::enable(device, &mut pass),
+            Case::AdditionalRate(rate, ..) => domain.set_rate(&mut pass, rate).unwrap(),
+            Case::ImageCombiner(combiner) => domain
                 .set_state(
                     &mut pass,
                     ShadingRate::X2Y1,
-                    [ShadingRateCombiner::Passthrough, ShadingRateCombiner::Sum],
-                    sum_image.as_ref(),
+                    [ShadingRateCombiner::Passthrough, combiner],
+                    orthogonal_image.as_ref(),
                 )
                 .unwrap(),
             Case::FineAfterRate | Case::FineAfterImage | Case::PrimitiveIgnored => {}
@@ -370,16 +347,18 @@ fn shading_rate_draw_image_and_reset_are_observable() {
             px(layer, x + 1, y + 1),
         ]
     };
-    let assert_coarse = |layer, x, y, size| {
+    let assert_coarse = |layer, x, y, width, height| {
         let sample = px(layer, x, y);
         let first = x as f32 + 16.0 * y as f32;
-        assert!((first..=first + 17.0 * size as f32).contains(&sample));
-        for row in y..y + size {
-            for column in x..x + size {
+        assert!((first..=first + width as f32 + 16.0 * height as f32).contains(&sample));
+        for row in y..y + height {
+            for column in x..x + width {
                 assert_eq!(px(layer, column, row), sample);
             }
         }
-        println!("VRS layer {layer} coarse {size}x{size} block at ({x}, {y}): {sample}");
+        assert_ne!(px(layer, x + width, y), sample);
+        assert_ne!(px(layer, x, y + height), sample);
+        println!("VRS layer {layer} coarse {width}x{height} block at ({x}, {y}): {sample}");
     };
     let assert_fine = |layer, x, y| {
         let values = block4(layer, x, y);
@@ -391,19 +370,23 @@ fn shading_rate_draw_image_and_reset_are_observable() {
         println!("VRS case {case:?}");
         match case {
             Case::ImageOverride => {
-                assert_coarse(layer, 4, 4, 2);
+                assert_coarse(layer, 4, 4, 2, 2);
                 assert_fine(layer, image_caps.unwrap().tile_size as usize, 4);
             }
-            Case::Sum => {
-                assert_coarse(layer, 4, 4, 2);
+            Case::ImageCombiner(ShadingRateCombiner::Min) => {
+                assert_fine(layer, 4, 4);
+                assert_fine(layer, image_caps.unwrap().tile_size as usize, 4);
+            }
+            Case::ImageCombiner(ShadingRateCombiner::Max | ShadingRateCombiner::Sum) => {
+                assert_coarse(layer, 4, 4, 2, 2);
                 let outside = block4(layer, image_caps.unwrap().tile_size as usize, 4);
                 println!("VRS layer {layer} retains base 2x1 outside image: {outside:?}");
                 assert_eq!(outside[0], outside[1]);
                 assert_eq!(outside[2], outside[3]);
                 assert_eq!(outside[0] + 16.0, outside[2]);
             }
-            Case::SetRate | Case::PrimitiveOverride => assert_coarse(layer, 4, 4, 2),
-            Case::AdditionalRate => assert_coarse(layer, 4, 4, 4),
+            Case::SetRate | Case::PrimitiveOverride => assert_coarse(layer, 4, 4, 2, 2),
+            Case::AdditionalRate(_, width, height) => assert_coarse(layer, 4, 4, width, height),
             _ => assert_fine(layer, 4, 4),
         }
     }
@@ -415,6 +398,70 @@ fn shading_rate_draw_image_and_reset_are_observable() {
     }
     if !supports_sum {
         eprintln!("SKIP: SUM shading-rate combiner unavailable");
+    }
+}
+
+fn pipeline_desc(device: &Device<Dx12>, samples: u32) -> RasterPipelineDesc<Dx12> {
+    let shader = block(
+        device.shader(ShaderDesc {
+            label: None,
+            format: ShaderFormat::Wgsl,
+            bytes: Arc::from(SOURCE),
+            entries: [("vs", ShaderStage::Vertex), ("fs", ShaderStage::Fragment)]
+                .into_iter()
+                .map(|(name, stage)| ShaderEntryPoint {
+                    name: name.into(),
+                    stage,
+                    workgroup_size: None,
+                })
+                .collect(),
+            required_features: vec![],
+        }),
+    )
+    .unwrap();
+    let layout = device
+        .create_pipeline_layout(&PipelineLayoutDesc {
+            label: None,
+            groups: &[],
+            push_constants: &[],
+        })
+        .unwrap();
+    RasterPipelineDesc {
+        label: None,
+        layout,
+        vertex: PipelineStage {
+            module: shader.clone(),
+            entry: "vs".into(),
+            constants: vec![],
+        },
+        fragment: Some(PipelineStage {
+            module: shader,
+            entry: "fs".into(),
+            constants: vec![],
+        }),
+        vertex_buffers: vec![],
+        color_targets: vec![Some(ColorTargetState {
+            format: TextureFormat::R32Float,
+            blend: None,
+            write_mask: 15,
+        })],
+        primitive: PrimitiveState {
+            topology: PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: FrontFace::Ccw,
+            cull_mode: CullMode::None,
+            unclipped_depth: false,
+            polygon_mode: PolygonMode::Fill,
+            conservative: false,
+        },
+        depth_stencil: None,
+        multisample: MultisampleState {
+            count: samples,
+            mask: u64::from(u32::MAX),
+            alpha_to_coverage_enabled: false,
+        },
+        multiview: None,
+        cache: None,
     }
 }
 

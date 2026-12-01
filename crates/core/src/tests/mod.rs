@@ -34,6 +34,8 @@ mod query_validation;
 pub(crate) mod ray_validation;
 #[path = "api/residency.rs"]
 mod residency;
+#[path = "api/shading_rate.rs"]
+mod shading_rate_admission;
 #[path = "api/surface_lease.rs"]
 mod surface_lease;
 #[path = "api/type_contract_lane.rs"]
