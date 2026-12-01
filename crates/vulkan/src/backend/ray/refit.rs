@@ -1,6 +1,7 @@
 //! Immutable input shapes for native in-place acceleration updates.
 
 use super::super::Vulkan;
+use super::index_snapshot::SnapshotId;
 use fluxel_rhi_core::api;
 
 #[derive(Eq, PartialEq)]
@@ -22,6 +23,7 @@ enum Geometry {
         format: api::VertexFormat,
         stride: u64,
         opaque: bool,
+        indices: Option<SnapshotId>,
     },
     Aabbs {
         count: u32,
@@ -67,7 +69,28 @@ impl Geometry {
                 format: *vertex_format,
                 stride: *stride,
                 opaque: *opaque,
+                indices: None,
             }),
+            api::AccelerationGeometry::SnapshotTriangles {
+                vertex_count,
+                vertex_format,
+                stride,
+                opaque,
+                indices,
+                transform: None,
+                ..
+            } => {
+                // SAFETY: Core validated the snapshot identity. The signature
+                // retains only the token, which does not expose the storage.
+                let id = unsafe { indices.native_ref() }.id.clone();
+                Some(Self::Triangles {
+                    vertices: *vertex_count,
+                    format: *vertex_format,
+                    stride: *stride,
+                    opaque: *opaque,
+                    indices: Some(id),
+                })
+            }
             api::AccelerationGeometry::Aabbs {
                 count,
                 stride,
@@ -78,8 +101,8 @@ impl Geometry {
                 stride: *stride,
                 opaque: *opaque,
             }),
-            // Vulkan requires unchanged index values. The ordinary indexed
-            // input is mutable and this backend has no index snapshot route.
+            // Vulkan requires unchanged index values, which ordinary mutable
+            // index buffers cannot guarantee across builds.
             _ => None,
         }
     }

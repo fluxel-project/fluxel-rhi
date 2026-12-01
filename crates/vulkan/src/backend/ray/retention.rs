@@ -6,10 +6,31 @@
 //! conservative: any acceleration descriptor retained by a primary or
 //! secondary command can be consumed by an inline ray query.
 
-use super::{Vulkan, VulkanAcceleration, refit::RefitSignature};
+use super::{Vulkan, VulkanAcceleration, index_snapshot::SnapshotId, refit::RefitSignature};
 use crate::backend::submit::RecordedWork;
 use fluxel_rhi_core::api::{BoundStep, Error, Result, StepPayload};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+/// Ordered acceleration operations in one recorded encoder.
+pub(crate) enum RecordedRayOp {
+    Initialize {
+        snapshot: SnapshotId,
+        segment: usize,
+    },
+    Build(RecordedAccelerationBuild),
+}
+
+impl RecordedRayOp {
+    fn segment(&self) -> usize {
+        match self {
+            Self::Initialize { segment, .. } => *segment,
+            Self::Build(build) => build.segment,
+        }
+    }
+}
 
 /// Metadata for one native build or in-place update.
 pub(crate) struct RecordedAccelerationBuild {
@@ -18,6 +39,7 @@ pub(crate) struct RecordedAccelerationBuild {
     pub(crate) segment: usize,
     pub(super) signature: Option<Arc<RefitSignature>>,
     pub(super) update: bool,
+    pub(super) snapshots: Vec<SnapshotId>,
 }
 
 #[derive(Default)]
@@ -50,10 +72,10 @@ pub(crate) fn committed(acceleration: &VulkanAcceleration) -> Vec<VulkanAccelera
         .clone()
 }
 
-/// Validates build compatibility in accepted plan order under the submit gate.
+/// Validates initialization and build compatibility in plan order under the submit gate.
 /// The caller still supplies the GPU ordering and visibility dependencies.
 pub(crate) fn validate_steps(steps: &[BoundStep<Vulkan>]) -> Result<()> {
-    let builds = steps
+    let operations = steps
         .iter()
         .flat_map(|step| match &step.payload {
             StepPayload::Commands(work) => work.as_slice(),
@@ -61,13 +83,33 @@ pub(crate) fn validate_steps(steps: &[BoundStep<Vulkan>]) -> Result<()> {
         })
         .flat_map(|record| {
             // SAFETY: Core verified the packet's backend and device identity.
-            &unsafe { record.native_ref() }.encoder.ray_builds
+            &unsafe { record.native_ref() }.encoder.ray_ops
         });
-    if !builds.clone().any(|build| build.update) {
+    if !operations.clone().any(|op| match op {
+        RecordedRayOp::Initialize { .. } => true,
+        RecordedRayOp::Build(build) => build.update || !build.snapshots.is_empty(),
+    }) {
         return Ok(());
     }
+    let mut initialized = HashSet::new();
     let mut pending = HashMap::<_, Option<&RefitSignature>>::new();
-    for build in builds {
+    for operation in operations {
+        let build = match operation {
+            RecordedRayOp::Initialize { snapshot, .. } => {
+                if !snapshot.is_pending() || !initialized.insert(snapshot.key()) {
+                    return Err(Error::InvalidState);
+                }
+                continue;
+            }
+            RecordedRayOp::Build(build) => build,
+        };
+        if build
+            .snapshots
+            .iter()
+            .any(|snapshot| !snapshot.is_accepted() && !initialized.contains(&snapshot.key()))
+        {
+            return Err(Error::InvalidState);
+        }
         let id = Arc::as_ptr(&build.target.0);
         if build.update {
             let requested = build.signature.as_deref().ok_or(Error::InvalidState)?;
@@ -94,37 +136,49 @@ pub(crate) fn validate_steps(steps: &[BoundStep<Vulkan>]) -> Result<()> {
     Ok(())
 }
 
-/// A failed native handoff removes refit eligibility until a new build is
-/// accepted. Keep the last known BLAS owners for uncertain traversal.
-pub(crate) fn invalidate_refit(work: &RecordedWork, segment: usize) {
-    for build in work
+/// An uncertain native handoff cannot establish a usable snapshot or refit source.
+/// Keep the last known BLAS owners for uncertain traversal.
+pub(crate) fn invalidate_segment(work: &RecordedWork, segment: usize) {
+    for operation in work
         .encoder
-        .ray_builds
+        .ray_ops
         .iter()
-        .filter(|build| build.segment == segment)
+        .filter(|operation| operation.segment() == segment)
     {
-        build
-            .target
-            .0
-            .committed_build
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .signature = None;
+        match operation {
+            RecordedRayOp::Initialize { snapshot, .. } => snapshot.invalidate(),
+            RecordedRayOp::Build(build) => {
+                build
+                    .target
+                    .0
+                    .committed_build
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .signature = None
+            }
+        }
     }
 }
 
-/// Publishes only builds in a native command-buffer segment accepted by Vulkan.
+/// Publishes only operations in a native command-buffer segment accepted by Vulkan.
 ///
 /// The caller invokes this strictly after the corresponding `queue_submit`
 /// returned success. A failed handoff retains the last known BLAS owners and
 /// separately removes refit eligibility.
 pub(crate) fn publish_segment(work: &RecordedWork, segment: usize) {
-    for build in work
+    for operation in work
         .encoder
-        .ray_builds
+        .ray_ops
         .iter()
-        .filter(|build| build.segment == segment)
+        .filter(|operation| operation.segment() == segment)
     {
+        let build = match operation {
+            RecordedRayOp::Initialize { snapshot, .. } => {
+                snapshot.accept();
+                continue;
+            }
+            RecordedRayOp::Build(build) => build,
+        };
         let mut committed = build
             .target
             .0
@@ -163,8 +217,10 @@ pub(crate) fn pin_batch(work: &mut [super::super::submit::RecordedWork]) {
                 }
             }
         }
-        for build in &record.encoder.ray_builds {
-            extend_unique(&mut dependencies, build.blas.clone());
+        for operation in &record.encoder.ray_ops {
+            if let RecordedRayOp::Build(build) = operation {
+                extend_unique(&mut dependencies, build.blas.clone());
+            }
         }
     }
     // This encoder is retained by the terminal fence (or leaked for an

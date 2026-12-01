@@ -440,7 +440,7 @@ impl fluxel_rhi_core::backend::MultiQueueBackend for Vulkan {
             if let Err(error) = result {
                 if !has_external {
                     for record in &issued[start..] {
-                        super::super::ray::retention::invalidate_refit(record, 0);
+                        super::super::ray::retention::invalidate_segment(record, 0);
                     }
                 }
                 // The queue may have observed the signal semaphore and image lease.

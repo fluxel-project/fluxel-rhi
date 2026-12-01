@@ -228,12 +228,23 @@ their slots before native rendering begins.
 
 On compute-capable lanes, a native in-place acceleration update can follow a
 compatible build that allowed updates. Vulkan accepts CPU-supplied TLAS
-instances and BLAS inputs made of non-indexed triangles or AABBs. The backend
+instances and BLAS inputs made of non-indexed triangles, triangles from an
+immutable index snapshot, or AABBs. The backend
 checks the build flags and ordered geometry shape against the last accepted
 build, including earlier builds in the same submission. The caller keeps the
 active primitive set stable and supplies GPU execution and visibility
 dependencies. An uncertain native handoff clears update eligibility for the
 affected structures until a new build is accepted.
+
+Index snapshots copy the exact selected byte range into a private GPU buffer.
+The caller transitions the source to copy-read and orders the copy before the
+first build. The private buffer uses concurrent sharing when graphics and
+compute belong to distinct queue families. Cross-queue dependencies remain
+explicit. Submission checks that the initializing copy was accepted or occurs
+earlier in the packet. An uncertain handoff of the initializing segment
+leaves the snapshot unusable. An indexed update must use the snapshot identity
+from the accepted initial build. Mutable index buffers remain valid for ordinary
+builds.
 
 The Core BC, ETC2/EAC, and ASTC format families have device-checked public
 routes. GPU validation remains format- and device-dependent; the current

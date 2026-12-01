@@ -1,8 +1,10 @@
 //! Optional Vulkan acceleration structures, ray pipelines, and ray query support.
 mod acceleration;
+mod geometry;
+mod index_snapshot;
 mod refit;
 pub(crate) mod retention;
-pub(crate) use retention::RecordedAccelerationBuild;
+pub(crate) use retention::RecordedRayOp;
 
 mod pipeline;
 #[cfg(all(test, windows, feature = "hardware-tests"))]
@@ -17,9 +19,10 @@ pub use pipeline::VulkanRayPipeline;
 
 pub struct VulkanRay;
 impl fluxel_rhi_core::backend::RayOps<Vulkan> for VulkanRay {
-    type NativeIndexSnapshot = ();
+    type NativeIndexSnapshot = index_snapshot::VulkanIndexSnapshot;
     type NativePackedTlas = ();
     const AVAILABLE: bool = true;
+    const INDEX_SNAPSHOTS_AVAILABLE: bool = true;
     type PipelineFuture<'a> = super::cold_worker::ColdFuture<VulkanRayPipeline>;
     fn create_pipeline<'a>(
         device: &'a VulkanDevice,
@@ -86,6 +89,18 @@ impl fluxel_rhi_core::backend::RayOps<Vulkan> for VulkanRay {
         desc: &api::AccelerationDesc<Vulkan>,
     ) -> Result<()> {
         acceleration::record_build(encoder, dst, scratch, desc, true)
+    }
+    fn snapshot_indices(
+        encoder: &mut VulkanEncoder,
+        source: &VulkanBuffer,
+        range: std::ops::Range<u64>,
+    ) -> Result<Self::NativeIndexSnapshot> {
+        let snapshot = index_snapshot::record(encoder, source, range)?;
+        encoder.ray_ops.push(RecordedRayOp::Initialize {
+            snapshot: snapshot.id.clone(),
+            segment: encoder.external_segments.len(),
+        });
+        Ok(snapshot)
     }
     fn trace(
         encoder: &mut VulkanEncoder,

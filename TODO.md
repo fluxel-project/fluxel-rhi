@@ -1276,15 +1276,14 @@ synchronization validation. Keep query preparation explicit in the contract.
 
 ### Vulkan indexed acceleration structure updates
 
-**Status:** Deferred. Vulkan requires the index values to match the previous
-build. The ordinary indexed BLAS route accepts mutable buffers, and the Vulkan
-backend has no immutable acceleration index snapshot route. Indexed builds
-remain available.
+**Status:** Implemented through the Core immutable snapshot contract. The
+`index_snapshot_refit_gpu` fixture covers exact 16-bit and 32-bit index
+copies, source mutation, traversal after refit, explicit cross-queue ordering,
+and pre-submit rejection of a different or uninitialized snapshot.
 
-**Reopen when:** Implement the existing Core snapshot contract in Vulkan and
-prove that a refit uses the original index values even after the input buffer
-changes. Cover successful traversal after refit and pre-submit rejection of a
-different snapshot.
+Ordinary indexed builds still accept mutable buffers. Vulkan requires unchanged
+index values for an update, so the mutable input route remains unavailable for
+refit. Reopen that route only with a separately provable immutability contract.
 
 ### Vulkan sampler borders with nonidentity color mappings
 

@@ -8,8 +8,9 @@ use fluxel_rhi_core::backend::MappingBackend;
 use std::sync::{Arc, Mutex};
 
 use super::{
+    geometry::Inputs,
     refit::RefitSignature,
-    retention::{AcceptedBuild, RecordedAccelerationBuild, extend_unique},
+    retention::{AcceptedBuild, RecordedAccelerationBuild, RecordedRayOp, extend_unique},
 };
 
 #[derive(Clone)]
@@ -54,253 +55,6 @@ impl VulkanAcceleration {
                         .acceleration_structure(self.0.native),
                 )
         }
-    }
-}
-struct Inputs {
-    geometries: Vec<vk::AccelerationStructureGeometryKHR<'static>>,
-    counts: Vec<u32>,
-    buffers: Vec<VulkanBuffer>,
-    top: bool,
-    flags: vk::BuildAccelerationStructureFlagsKHR,
-}
-fn checked_address(
-    buffer: &VulkanBuffer,
-    offset: u64,
-    count: u32,
-    stride: u64,
-    item: u64,
-    align: u64,
-) -> Result<u64> {
-    if !buffer.0.usage.contains(api::BufferUsage::ACCEL_BUILD_INPUT)
-        || count == 0
-        || stride < item
-        || stride % align != 0
-    {
-        return Err(Error::InvalidRange);
-    }
-    let end = u64::from(count - 1)
-        .checked_mul(stride)
-        .and_then(|x| x.checked_add(item))
-        .and_then(|x| x.checked_add(offset))
-        .ok_or(Error::InvalidRange)?;
-    let address = buffer
-        .device_address()?
-        .checked_add(offset)
-        .ok_or(Error::InvalidRange)?;
-    if end > buffer.0.size || address % align != 0 {
-        return Err(Error::InvalidRange);
-    }
-    Ok(address)
-}
-impl Inputs {
-    fn new(desc: &api::AccelerationDesc<Vulkan>, instance_address: u64) -> Result<Self> {
-        let mut geometries = Vec::new();
-        let mut counts = Vec::new();
-        let mut buffers = Vec::new();
-        let top = match &desc.input {
-            api::AccelerationInput::Tlas(instances) => {
-                if instances.is_empty() {
-                    return Err(Error::InvalidRange);
-                }
-                counts.push(u32::try_from(instances.len()).map_err(|_| Error::InvalidRange)?);
-                let data = vk::AccelerationStructureGeometryInstancesDataKHR::default()
-                    .array_of_pointers(false)
-                    .data(vk::DeviceOrHostAddressConstKHR {
-                        device_address: instance_address,
-                    });
-                geometries.push(
-                    vk::AccelerationStructureGeometryKHR::default()
-                        .geometry_type(vk::GeometryTypeKHR::INSTANCES)
-                        .geometry(vk::AccelerationStructureGeometryDataKHR { instances: data }),
-                );
-                true
-            }
-            api::AccelerationInput::PackedTlas(_) => {
-                return Err(Error::Unsupported("Vulkan GPU-produced TLAS"));
-            }
-            api::AccelerationInput::Blas(items) => {
-                if items.is_empty() {
-                    return Err(Error::InvalidRange);
-                }
-                for item in items {
-                    match item {
-                        api::AccelerationGeometry::Triangles {
-                            vertices,
-                            vertex_offset,
-                            vertex_count,
-                            vertex_format,
-                            stride,
-                            indices,
-                            opaque,
-                        } => {
-                            let format =
-                                super::super::pipeline::native_vertex_format(*vertex_format)
-                                    .ok_or(Error::Unsupported("Vulkan ray vertex format"))?;
-                            let (components, alignment) = match *vertex_format {
-                                api::VertexFormat::Float64(n) | api::VertexFormat::Uint64(n) => {
-                                    (n, 8)
-                                }
-                                api::VertexFormat::Float32(n)
-                                | api::VertexFormat::Uint32(n)
-                                | api::VertexFormat::Sint32(n) => (n, 4),
-                                api::VertexFormat::Float16(n)
-                                | api::VertexFormat::Uint16(n)
-                                | api::VertexFormat::Sint16(n)
-                                | api::VertexFormat::Unorm16(n)
-                                | api::VertexFormat::Snorm16(n) => (n, 2),
-                                api::VertexFormat::Uint8(n)
-                                | api::VertexFormat::Sint8(n)
-                                | api::VertexFormat::Unorm8(n)
-                                | api::VertexFormat::Snorm8(n) => (n, 1),
-                                api::VertexFormat::Rgb10a2Unorm | api::VertexFormat::Bgra8Unorm => {
-                                    return Err(Error::Unsupported(
-                                        "Vulkan packed ray vertex format",
-                                    ));
-                                }
-                            };
-                            let size = u64::from(components) * alignment;
-                            // SAFETY: Core checked all geometry resource device identities.
-                            let vb = unsafe { vertices.native_ref() };
-                            // SAFETY: the instance and physical device are retained by the buffer.
-                            let properties = unsafe {
-                                vb.0.device
-                                    .instance
-                                    .instance
-                                    .get_physical_device_format_properties(
-                                        vb.0.device.physical,
-                                        format,
-                                    )
-                            };
-                            if !properties.buffer_features.contains(
-                                vk::FormatFeatureFlags::ACCELERATION_STRUCTURE_VERTEX_BUFFER_KHR,
-                            ) {
-                                return Err(Error::Unsupported("Vulkan ray vertex format"));
-                            }
-                            let vertex_address = checked_address(
-                                vb,
-                                *vertex_offset,
-                                *vertex_count,
-                                *stride,
-                                size,
-                                alignment,
-                            )?;
-                            buffers.push(vb.clone());
-                            let (itype, index_address, n) = if let Some(indices) = indices {
-                                let (itype, width) = match indices.format {
-                                    api::IndexFormat::Uint16 => (vk::IndexType::UINT16, 2),
-                                    api::IndexFormat::Uint32 => (vk::IndexType::UINT32, 4),
-                                };
-                                // SAFETY: Core checked the index buffer device identity.
-                                let ib = unsafe { indices.buffer.native_ref() };
-                                let address = checked_address(
-                                    ib,
-                                    indices.offset,
-                                    indices.count,
-                                    width,
-                                    width,
-                                    width,
-                                )?;
-                                buffers.push(ib.clone());
-                                (itype, address, indices.count)
-                            } else {
-                                (vk::IndexType::NONE_KHR, 0, *vertex_count)
-                            };
-                            if n % 3 != 0 {
-                                return Err(Error::InvalidRange);
-                            }
-                            counts.push(n / 3);
-                            let triangles =
-                                vk::AccelerationStructureGeometryTrianglesDataKHR::default()
-                                    .vertex_format(format)
-                                    .vertex_data(vk::DeviceOrHostAddressConstKHR {
-                                        device_address: vertex_address,
-                                    })
-                                    .vertex_stride(*stride)
-                                    .max_vertex(vertex_count - 1)
-                                    .index_type(itype)
-                                    .index_data(vk::DeviceOrHostAddressConstKHR {
-                                        device_address: index_address,
-                                    });
-                            geometries.push(
-                                vk::AccelerationStructureGeometryKHR::default()
-                                    .geometry_type(vk::GeometryTypeKHR::TRIANGLES)
-                                    .geometry(vk::AccelerationStructureGeometryDataKHR {
-                                        triangles,
-                                    })
-                                    .flags(if *opaque {
-                                        vk::GeometryFlagsKHR::OPAQUE
-                                    } else {
-                                        vk::GeometryFlagsKHR::empty()
-                                    }),
-                            );
-                        }
-                        api::AccelerationGeometry::SnapshotTriangles { .. } => {
-                            return Err(Error::Unsupported("Vulkan acceleration index snapshots"));
-                        }
-                        api::AccelerationGeometry::TransformedTriangles { .. } => {
-                            return Err(Error::Unsupported(
-                                "Vulkan acceleration geometry transform",
-                            ));
-                        }
-                        api::AccelerationGeometry::Aabbs {
-                            data,
-                            offset,
-                            stride,
-                            count,
-                            opaque,
-                        } => {
-                            // SAFETY: Core checked this buffer's device identity.
-                            let buffer = unsafe { data.native_ref() };
-                            let address = checked_address(buffer, *offset, *count, *stride, 24, 8)?;
-                            buffers.push(buffer.clone());
-                            counts.push(*count);
-                            let aabbs = vk::AccelerationStructureGeometryAabbsDataKHR::default()
-                                .data(vk::DeviceOrHostAddressConstKHR {
-                                    device_address: address,
-                                })
-                                .stride(*stride);
-                            geometries.push(
-                                vk::AccelerationStructureGeometryKHR::default()
-                                    .geometry_type(vk::GeometryTypeKHR::AABBS)
-                                    .geometry(vk::AccelerationStructureGeometryDataKHR { aabbs })
-                                    .flags(if *opaque {
-                                        vk::GeometryFlagsKHR::OPAQUE
-                                    } else {
-                                        vk::GeometryFlagsKHR::empty()
-                                    }),
-                            );
-                        }
-                    }
-                }
-                false
-            }
-        };
-        let mut flags = if desc.fast_trace {
-            vk::BuildAccelerationStructureFlagsKHR::PREFER_FAST_TRACE
-        } else {
-            vk::BuildAccelerationStructureFlagsKHR::PREFER_FAST_BUILD
-        };
-        if desc.allow_update {
-            flags |= vk::BuildAccelerationStructureFlagsKHR::ALLOW_UPDATE;
-        }
-        Ok(Self {
-            geometries,
-            counts,
-            buffers,
-            top,
-            flags,
-        })
-    }
-    fn info(&self) -> vk::AccelerationStructureBuildGeometryInfoKHR<'_> {
-        vk::AccelerationStructureBuildGeometryInfoKHR::default()
-            .ty(if self.top {
-                vk::AccelerationStructureTypeKHR::TOP_LEVEL
-            } else {
-                vk::AccelerationStructureTypeKHR::BOTTOM_LEVEL
-            })
-            .flags(self.flags)
-            .mode(vk::BuildAccelerationStructureModeKHR::BUILD)
-            .geometries(&self.geometries)
     }
 }
 pub(crate) fn sizes(
@@ -581,13 +335,16 @@ pub(super) fn record_build(
     encoder.accelerations.push(dst.clone());
     let mut blas = Vec::new();
     extend_unique(&mut blas, children);
-    encoder.ray_builds.push(RecordedAccelerationBuild {
-        target: dst.clone(),
-        blas,
-        // Closed external buffers precede the active command buffer.
-        segment: encoder.external_segments.len(),
-        signature,
-        update,
-    });
+    encoder
+        .ray_ops
+        .push(RecordedRayOp::Build(RecordedAccelerationBuild {
+            target: dst.clone(),
+            blas,
+            // Closed external buffers precede the active command buffer.
+            segment: encoder.external_segments.len(),
+            signature,
+            update,
+            snapshots: input.snapshots,
+        }));
     Ok(())
 }

@@ -96,7 +96,7 @@ fn submit_external_records(
                 &segment_signals,
                 timeline,
             )
-            .inspect_err(|_| super::ray::retention::invalidate_refit(record, segment_index))?;
+            .inspect_err(|_| super::ray::retention::invalidate_segment(record, segment_index))?;
             super::ray::retention::publish_segment(record, segment_index);
             first = false;
             if let ExternalBoundary::Wait(semaphore) = &segment.boundary {
@@ -122,7 +122,7 @@ fn submit_external_records(
             final_signals,
             timeline,
         )
-        .inspect_err(|_| super::ray::retention::invalidate_refit(record, segment))?;
+        .inspect_err(|_| super::ray::retention::invalidate_segment(record, segment))?;
         super::ray::retention::publish_segment(record, segment);
         first = false;
     }
@@ -434,7 +434,7 @@ impl DeferredBackend for Vulkan {
                         if let Err(error) = result {
                             if !has_external {
                                 for record in &issued[start..] {
-                                    super::ray::retention::invalidate_refit(record, 0);
+                                    super::ray::retention::invalidate_segment(record, 0);
                                 }
                             }
                             return indeterminate(error, issued);
