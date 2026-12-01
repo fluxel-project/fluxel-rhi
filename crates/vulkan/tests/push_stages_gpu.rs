@@ -110,7 +110,18 @@ fn disjoint_vertex_fragment_push_ranges_on_bundle() {
         vertex_buffers: vec![],
         color_targets: vec![Some(ColorTargetState {
             format: TextureFormat::Rgba8Unorm,
-            blend: None,
+            blend: Some(BlendState {
+                color: BlendComponent {
+                    src_factor: BlendFactor::Constant,
+                    dst_factor: BlendFactor::Zero,
+                    operation: BlendOperation::Add,
+                },
+                alpha: BlendComponent {
+                    src_factor: BlendFactor::One,
+                    dst_factor: BlendFactor::Zero,
+                    operation: BlendOperation::Add,
+                },
+            }),
             write_mask: 15,
         })],
         primitive: PrimitiveState {
@@ -193,6 +204,7 @@ fn disjoint_vertex_fragment_push_ranges_on_bundle() {
     let domain = d.secondary().unwrap();
     let mut secondary = domain.begin(&sig).unwrap();
     secondary.set_pipeline(&rp).unwrap();
+    secondary.blend_constant([0.5, 0.5, 1.0, 1.0]).unwrap();
     secondary.set_bind_group(0, &bind_group, &[]).unwrap();
     secondary
         .viewport(Viewport {
@@ -355,6 +367,6 @@ fn disjoint_vertex_fragment_push_ranges_on_bundle() {
     let data = unsafe { block(d.read_after(ticket, &point)).unwrap().bytes };
     let left = 8 * 256 + 8 * 4;
     let right = left;
-    assert_eq!(&data[left..left + 4], &[12, 30, 0, 255]);
-    assert_eq!(&data[right..right + 4], &[12, 30, 0, 255]);
+    assert_eq!(&data[left..left + 4], &[6, 15, 0, 255]);
+    assert_eq!(&data[right..right + 4], &[6, 15, 0, 255]);
 }

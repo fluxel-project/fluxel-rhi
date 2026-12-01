@@ -125,27 +125,38 @@ fn inline_and_secondary_stencil_references_preserve_both_faces() {
         min_depth: 0.,
         max_depth: 1.,
     };
-    let mut secondary = domain.begin(&signature).unwrap();
-    secondary.set_pipeline(&pipeline).unwrap();
-    secondary.viewport(viewport).unwrap();
-    secondary.stencil_reference_faces(0x3001b, 0x600a4).unwrap();
-    for side in 0..2 {
-        secondary
-            .scissor(rect(side * WIDTH / 2, WIDTH / 2))
-            .unwrap();
-        secondary.draw(3 * side..3 * (side + 1), 0..1).unwrap();
-    }
-    let work = domain.finish(secondary).unwrap();
+    let record_secondary = |per_face| {
+        let mut secondary = domain.begin(&signature).unwrap();
+        secondary.set_pipeline(&pipeline).unwrap();
+        secondary.viewport(viewport).unwrap();
+        if per_face {
+            secondary.stencil_reference_faces(0x3001b, 0x600a4).unwrap();
+        } else {
+            secondary.stencil_reference(0x90033).unwrap();
+        }
+        for side in 0..2 {
+            secondary
+                .scissor(rect(side * WIDTH / 2, WIDTH / 2))
+                .unwrap();
+            secondary.draw(3 * side..3 * (side + 1), 0..1).unwrap();
+        }
+        domain.finish(secondary).unwrap()
+    };
+    let per_face = record_secondary(true);
+    let shared = record_secondary(false);
     let output = device
         .create_buffer(&BufferDesc {
             label: None,
-            size: SIZE * 2,
+            size: SIZE * 3,
             usage: BufferUsage::COPY_DST | BufferUsage::MAP_READ,
             memory: MemoryClass::Readback,
         })
         .unwrap();
     let mut encoder = device.encoder(lane).unwrap();
-    for use_secondary in [false, true] {
+    for (index, secondary) in [None, Some(&per_face), Some(&shared)]
+        .into_iter()
+        .enumerate()
+    {
         let texture = device
             .create_texture(&TextureDesc {
                 label: None,
@@ -208,11 +219,11 @@ fn inline_and_secondary_stencil_references_preserve_both_faces() {
                 multiview_mask: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
-                secondary_inheritance: use_secondary.then(|| signature.clone()),
+                secondary_inheritance: secondary.map(|_| signature.clone()),
             })
             .unwrap();
-        if use_secondary {
-            domain.execute(&mut pass, &work).unwrap();
+        if let Some(work) = secondary {
+            domain.execute(&mut pass, work).unwrap();
         } else {
             pass.set_pipeline(&pipeline).unwrap();
             pass.viewport(viewport).unwrap();
@@ -241,14 +252,14 @@ fn inline_and_secondary_stencil_references_preserve_both_faces() {
                 },
                 &output,
                 TexelCopyBufferLayout {
-                    offset: u64::from(use_secondary) * SIZE,
+                    offset: index as u64 * SIZE,
                     bytes_per_row: PITCH,
                     rows_per_image: HEIGHT,
                 },
             )
             .unwrap();
     }
-    let ticket = encoder.readback_buffer(&output, 0..SIZE * 2).unwrap();
+    let ticket = encoder.readback_buffer(&output, 0..SIZE * 3).unwrap();
     // SAFETY: the single command step uses the same graphics lane as the encoder.
     let plan = unsafe {
         SubmissionPlan::from_compiled(
@@ -282,7 +293,10 @@ fn inline_and_secondary_stencil_references_preserve_both_faces() {
     block_on(device.wait_completion(point)).unwrap();
     // SAFETY: the graphics checkpoint covers the readback ticket.
     let bytes = unsafe { block_on(device.read_after(ticket, point)).unwrap().bytes };
-    for (index, values) in [[0x43, 0x95], [0x1b, 0xa4]].into_iter().enumerate() {
+    for (index, values) in [[0x43, 0x95], [0x1b, 0xa4], [0x33, 0x33]]
+        .into_iter()
+        .enumerate()
+    {
         for row in 0..HEIGHT as usize {
             let offset = index * SIZE as usize + row * PITCH as usize;
             let data = &bytes[offset..offset + WIDTH as usize];

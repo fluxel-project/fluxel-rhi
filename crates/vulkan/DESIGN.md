@@ -173,6 +173,8 @@ checks. This adaptation stays at the backend boundary so examples and renderer
 workloads use one cross-backend coordinate contract.
 Inline raster passes and inherited secondary work use separate native front
 and back stencil-reference commands. Each reference uses its low eight bits.
+Secondary work can also set a shared stencil reference and blend constants
+for its subsequent draws.
 
 A 3D color-attachment slice is an attachment-only Vulkan 2D view of one
 specified depth slice in one mip. The selected view format must be declared
