@@ -113,7 +113,7 @@ fn wgsl_counted_indirect_upload_arguments_pack() {
     );
 }
 
-fn with_legacy_offset_root(name: &str, run: impl FnOnce()) {
+pub(super) fn with_legacy_offset_root(name: &str, run: impl FnOnce()) {
     if std::env::var_os(LEGACY_VERTEX_OFFSET_ROOT).is_some() {
         run();
         return;

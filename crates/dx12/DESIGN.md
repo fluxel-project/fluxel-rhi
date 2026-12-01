@@ -783,7 +783,8 @@ Raster fragment shaders can require the rasterizer-assigned primitive index.
 WGSL lowers the declared builtin to `SV_PrimitiveID`; direct HLSL and DXIL
 declare the same requirement. DX12 mesh fragments that declare this portable
 requirement are rejected because their primitive ID would be a mesh shader
-output chosen by the shader author.
+output chosen by the shader author. D3D12 provides no automatic PrimitiveID
+for mesh dispatch. See the [D3D12 mesh shader specification](https://microsoft.github.io/DirectX-Specs/d3d/MeshShader.html#sv_primitiveid-in-the-pixel-shader).
 
 For forced early depth and stencil tests, WGSL fragment entries lower
 `@early_depth_test(force)` to HLSL `[earlydepthstencil]`. HLSL and DXIL

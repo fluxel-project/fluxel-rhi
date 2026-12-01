@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 #[path = "wgsl_vertex_index_gpu/counted.rs"]
 mod counted;
+#[path = "wgsl_vertex_index_gpu/secondary.rs"]
+mod secondary;
 #[path = "support/mod.rs"]
 mod support;
 use support::block as block_on;
@@ -35,6 +37,17 @@ fn run_inner(
     native: bool,
     negative: bool,
     batch: Option<counted::Batch>,
+) {
+    run_inner_mode(indexed, indirect, native, negative, batch, false);
+}
+
+fn run_inner_mode(
+    indexed: bool,
+    indirect: u8,
+    native: bool,
+    negative: bool,
+    batch: Option<counted::Batch>,
+    secondary: bool,
 ) {
     let d = block_on(Dx12Instance::new().unwrap().open_default()).unwrap();
     let lane = d
@@ -70,7 +83,22 @@ fn run_inner(
         .unwrap();
         (vertex, fragment)
     } else {
-        let source = b"struct V { @builtin(position) p: vec4<f32>, @location(0) @interpolate(flat) color: vec4<f32> }; @vertex fn vs_main(@builtin(vertex_index) v: u32, @builtin(instance_index) instance: u32) -> V { var o: V; let i = v - 5u; let x = f32((i << 1u) & 2u); let y = f32(i & 2u); o.p = vec4<f32>(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.5, 1.0); o.color = vec4<f32>(f32(v) / 255.0, f32(instance) / 255.0, 0.0, 1.0); return o; } @fragment fn ps_main(@location(0) @interpolate(flat) color: vec4<f32>) -> @location(0) vec4<f32> { return color; }";
+        let source = b"
+struct V { @builtin(position) p: vec4<f32>, @location(0) @interpolate(flat) color: vec4<f32>, };
+struct VertexBuiltins { @builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32, };
+fn indices(input: VertexBuiltins) -> vec2<u32> { return vec2(input.vertex, input.instance); }
+@vertex fn vs_main(input: VertexBuiltins) -> V {
+  var o: V;
+  let input_indices = indices(input);
+  let i = input_indices.x - 5u;
+  let x = f32((i << 1u) & 2u);
+  let y = f32(i & 2u);
+  o.p = vec4<f32>(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.5, 1.0);
+  o.color = vec4<f32>(f32(input_indices.x) / 255.0, f32(input_indices.y) / 255.0, 0.0, 1.0);
+  return o;
+}
+@fragment fn ps_main(@location(0) @interpolate(flat) color: vec4<f32>) -> @location(0) vec4<f32> { return color; }
+";
         let shader = block_on(d.shader(ShaderDesc {
             label: None,
             format: ShaderFormat::Wgsl,
@@ -137,6 +165,15 @@ fn run_inner(
         cache: None,
     }))
     .unwrap();
+    if !native && indirect == 0 && batch.is_none() {
+        let route = d.multi_draw_count_route(&pipeline, 1).unwrap().unwrap();
+        let legacy = std::env::var_os("FLUXEL_DX12_TEST_VERTEX_OFFSET_ROOT").is_some();
+        println!("aggregate WGSL vertex/instance profile: legacy_root={legacy}, route={route:?}");
+        if legacy {
+            assert_ne!(route.preprocess, IndirectCountPreprocess::None);
+        }
+    }
+    let secondary_signature = secondary.then(secondary::signature);
     let color = d
         .create_texture(&TextureDesc {
             label: None,
@@ -205,10 +242,28 @@ fn run_inner(
         })
         .unwrap();
     let mut e = d.encoder(lane).unwrap();
-    let idx: [u16; 4] = if negative { [6, 7, 8, 0] } else { [0, 1, 2, 0] };
+    let idx: [u16; 4] = if secondary && indexed {
+        [0, 6, 7, 8]
+    } else if negative {
+        [6, 7, 8, 0]
+    } else {
+        [0, 1, 2, 0]
+    };
     let idx_bytes: Vec<u8> = idx.into_iter().flat_map(u16::to_le_bytes).collect();
     e.write_buffer(&indices, 0, &idx_bytes).unwrap();
     let base = if negative { -1i32 } else { 5i32 };
+    let secondary_work = if secondary {
+        Some(secondary::record(
+            &d,
+            &pipeline,
+            &indices,
+            indexed,
+            base,
+            secondary_signature.as_ref().unwrap(),
+        ))
+    } else {
+        None
+    };
     let words = if indexed {
         [3u32, 1, 0, base as u32, 9, 1]
     } else {
@@ -332,7 +387,7 @@ fn run_inner(
     let attachments = [Some(ColorAttachment {
         view: AttachmentView::Texture(&colors[0]),
         resolve_target: None,
-        load: LoadOp::Clear(ClearColor::Float([0.0, 0.0, 0.0, 1.0])),
+        load: LoadOp::Clear(ClearColor::Float([0.0; 4])),
         store: StoreOp::Store,
     })];
     let mut pass = e
@@ -349,7 +404,7 @@ fn run_inner(
             multiview_mask: None,
             timestamp_writes: None,
             occlusion_query_set: None,
-            secondary_inheritance: None,
+            secondary_inheritance: secondary_signature.clone(),
         })
         .unwrap();
     pass.viewport(Viewport {
@@ -369,12 +424,15 @@ fn run_inner(
     })
     .unwrap();
     pass.set_pipeline(&pipeline).unwrap();
-    if indexed {
+    if indexed && !secondary {
         pass.set_index_buffer(&indices, 0..8, IndexFormat::Uint16)
             .unwrap();
     }
     let extras = d.raster_extras().unwrap();
-    if indirect == 4 {
+    if let Some((domain, work)) = &secondary_work {
+        assert_eq!(indirect, 0, "secondary fixture records direct draws only");
+        domain.execute(&mut pass, work).unwrap();
+    } else if indirect == 4 {
         let batch = batch.unwrap();
         let record = |pass: &mut RasterPass<'_, _>| {
             if batch.counted {
@@ -524,14 +582,19 @@ fn run_inner(
     // SAFETY: the awaited completion point covers the readback.
     let bytes = unsafe { block_on(d.read_after(ticket, &point)).unwrap().bytes };
     let center = 8 * 256 + 8 * 4;
+    let expected = if native {
+        &[0, 0, 0, 255][..]
+    } else if indirect == 3 || batch.is_some_and(|batch| !batch.counted) {
+        &[5, 10, 0, 255][..]
+    } else {
+        &[5, 9, 0, 255][..]
+    };
     assert_eq!(
         &bytes[center..center + 4],
-        if native {
-            &[0, 0, 0, 255]
-        } else if indirect == 3 || batch.is_some_and(|batch| !batch.counted) {
-            &[5, 10, 0, 255]
-        } else {
-            &[5, 9, 0, 255]
-        }
+        expected,
+        "{} {} {} draw readback",
+        if secondary { "secondary" } else { "primary" },
+        if indexed { "indexed" } else { "nonindexed" },
+        if native { "native-reference" } else { "WGSL" },
     );
 }

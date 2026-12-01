@@ -648,10 +648,11 @@ execution path. Revisit legacy WGSL only with native index semantics or a
 documented lowering that fits a single-operation signature. Primary indirect
 recording remains available for both cases.
 
-**Evidence boundary:** The legacy index-adjustment refusal is unit-tested.
-The enumerated hardware and software adapters took the native WGSL index
-route. Re-run the opened-device admission test on an adapter that takes the
-adjustment route to verify the refusal through the public encoder.
+**Evidence boundary:** The public encoder admits the native WGSL index route
+on the Radeon 780M and WARP. The same opened-device test verifies legacy
+index-adjustment refusal when the hardware-test override selects the
+root-constant profile. An adapter that selects it without the override
+remains a separate target check.
 
 **Verified:** GPU readback distinguishes single, padded fixed-count, and
 zero-count records on both indexed and non-indexed routes. It counts two
@@ -1538,14 +1539,17 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   a language extension. Current routes cannot preserve general address-space,
   aliasing, and offset semantics. Existing supported composite access remains
   available. Reopen with compiler validation and lowering tests.
-- **R14, VERIFYING — primitive index in mesh pipelines.** Raster primitive index
-  remains supported. Mesh output needs a separately named, mesh-produced
-  semantic if a consumer requires it, because it is not the same value.
-  For standard WGSL vertex and instance indices, compare Shader Model 6.8
-  system values with the older root-constant path across direct, indexed,
-  secondary, and GPU-counted draws. Include negative base vertex, nonzero
-  first instance, different index and instance starts in an indexed bundle,
-  aggregate input passed to a helper, and lowering-profile selection.
+- **R14, VERIFIED RASTER / DEFERRED PORTABLE MESH ID.** Radeon 780M readback
+  verifies the rasterizer's primitive ordinal on direct and reordered
+  indexed draws with WGSL, HLSL, and DXIL. Mesh support and creation reject
+  the rasterizer-generated requirement. A portable mesh-produced ID remains
+  deferred until a consumer specifies a distinct semantic because D3D12
+  Mesh shaders must provide that value.
+  The standard WGSL vertex and instance indices agree between the native
+  Shader Model 6.8 and forced root-constant profiles. Tests cover aggregate
+  input passed to a helper, primary and secondary draws, negative base
+  vertex, distinct nonzero index and instance starts in indexed bundles,
+  and GPU-counted draws with visible native or adjusted route facts.
 - **DX12 draw index, DEFERRED — per-command ordinal.** Keep the device
   capability disabled. Standard WGSL has no draw-index builtin, and DXIL
   exposes no corresponding system value. ExecuteIndirect Tier 1.1 can

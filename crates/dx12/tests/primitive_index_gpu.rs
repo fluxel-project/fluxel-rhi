@@ -5,6 +5,8 @@ use fluxel_rhi_core::api::*;
 use fluxel_rhi_dx12::{Dx12, Dx12Instance};
 use std::sync::Arc;
 
+#[path = "support/single_submission.rs"]
+mod single_submission;
 #[path = "support/mod.rs"]
 mod support;
 use support::block;
@@ -37,20 +39,45 @@ fn dxil_raster_primitive_index_readback() {
 }
 
 #[test]
+fn wgsl_primitive_index_requires_feature_declaration() {
+    let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
+    assert!(device.capabilities().shader_primitive_index);
+    let result = block(device.shader(ShaderDesc {
+        label: None,
+        format: ShaderFormat::Wgsl,
+        bytes: Arc::from(include_bytes!("assets/primitive_index.wgsl").as_slice()),
+        entries: vec![ShaderEntryPoint {
+            name: "pixel".into(),
+            stage: ShaderStage::Fragment,
+            workgroup_size: None,
+        }],
+        required_features: vec![],
+    }));
+    let error = result
+        .err()
+        .expect("undeclared WGSL primitive index was accepted");
+    let Error::ShaderCompilation(report) = error else {
+        panic!("expected a structured WGSL diagnostic, got {error:?}");
+    };
+    assert_eq!(report.source, ShaderDiagnosticSource::Wgsl);
+    assert!(report.rendered.contains("Capabilities(PRIMITIVE_INDEX)"));
+}
+
+#[test]
 fn mesh_pipeline_rejects_rasterizer_primitive_index() {
     let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
     let Some(mesh) = device.mesh() else {
         println!("SKIP: DX12 mesh shader tier unavailable");
         return;
     };
-    let shader = |bytes: &'static [u8], stage, primitive_index: bool| {
+    let shader = |bytes: &'static [u8], entry: &str, stage, primitive_index: bool| {
         block(
             device.shader(ShaderDesc {
                 label: None,
                 format: ShaderFormat::Dxil,
                 bytes: Arc::from(bytes),
                 entries: vec![ShaderEntryPoint {
-                    name: "main".into(),
+                    name: entry.into(),
                     stage,
                     workgroup_size: None,
                 }],
@@ -75,6 +102,7 @@ fn mesh_pipeline_rejects_rasterizer_primitive_index() {
         mesh: PipelineStage {
             module: shader(
                 include_bytes!("assets/mesh/mesh.dxil"),
+                "main",
                 ShaderStage::Mesh,
                 false,
             ),
@@ -84,6 +112,7 @@ fn mesh_pipeline_rejects_rasterizer_primitive_index() {
         fragment: Some(PipelineStage {
             module: shader(
                 include_bytes!("assets/primitive_index.dxil"),
+                "pixel",
                 ShaderStage::Fragment,
                 true,
             ),
@@ -96,6 +125,20 @@ fn mesh_pipeline_rejects_rasterizer_primitive_index() {
         multisample: multisample(),
         cache: None,
     };
+    let mut control = candidate.clone();
+    control.fragment = Some(PipelineStage {
+        module: shader(
+            include_bytes!("assets/mesh/pixel.dxil"),
+            "main",
+            ShaderStage::Fragment,
+            false,
+        ),
+        entry: "main".into(),
+        constants: vec![],
+    });
+    mesh.pipeline_support(&control).unwrap();
+    block(mesh.create_pipeline(control)).unwrap();
+
     let expected =
         Error::Unsupported("DX12 mesh shader cannot supply the rasterizer primitive index");
     assert_eq!(mesh.pipeline_support(&candidate), Err(expected.clone()));
@@ -169,15 +212,32 @@ fn check_raster(format: ShaderFormat, fragment_bytes: &'static [u8]) {
     };
     device.raster_pipeline_support(&candidate).unwrap();
     let pipeline = block(device.raster_pipeline(candidate)).unwrap();
-    let bytes = render(&device, lane, &pipeline, format_ordinal(format));
-    let pixel = |x: usize, y: usize| {
-        let offset = y * 256 + x * 4;
-        &bytes[offset..offset + 4]
-    };
-    // Native DXIL positions put the wide bases on the bottom of the viewport.
-    assert_eq!(pixel(2, 6), &[255, 0, 0, 255], "{format:?} left primitive");
-    assert_eq!(pixel(6, 6), &[0, 255, 0, 255], "{format:?} right primitive");
-    assert_eq!(pixel(2, 1), &[0, 0, 0, 255], "{format:?} clear pixel");
+    let mut expected = [[255, 0, 0, 255], [0, 255, 0, 255]];
+    for indexed in [false, true] {
+        let bytes = render(&device, lane, &pipeline, indexed);
+        let pixel = |x: usize, y: usize| {
+            let offset = y * 256 + x * 4;
+            &bytes[offset..offset + 4]
+        };
+        // Native DXIL positions put the wide bases on the bottom of the viewport.
+        assert_eq!(
+            pixel(2, 6),
+            &expected[0],
+            "{format:?} indexed {indexed}: left primitive"
+        );
+        assert_eq!(
+            pixel(6, 6),
+            &expected[1],
+            "{format:?} indexed {indexed}: right primitive"
+        );
+        assert_eq!(
+            pixel(2, 1),
+            &[0; 4],
+            "{format:?} indexed {indexed}: clear pixel"
+        );
+        // The index buffer exchanges whole triangles, preserving their vertices.
+        expected.swap(0, 1);
+    }
 }
 
 fn color_target() -> ColorTargetState {
@@ -208,20 +268,11 @@ fn multisample() -> MultisampleState {
     }
 }
 
-fn format_ordinal(format: ShaderFormat) -> u64 {
-    match format {
-        ShaderFormat::Wgsl => 6101,
-        ShaderFormat::Hlsl(_) => 6102,
-        ShaderFormat::Dxil => 6103,
-        _ => unreachable!("only portable or native raster formats are tested"),
-    }
-}
-
 fn render(
     device: &Device<Dx12>,
     lane: LaneId,
     pipeline: &RasterPipeline<Dx12>,
-    ordinal: u64,
+    indexed: bool,
 ) -> Vec<u8> {
     let texture = device
         .create_texture(&TextureDesc {
@@ -274,6 +325,39 @@ fn render(
         })
     };
     let mut encoder = device.encoder(lane).unwrap();
+    let index = indexed.then(|| {
+        let bytes = [3u16, 4, 5, 0, 1, 2].map(u16::to_le_bytes).concat();
+        let size = bytes.len() as u64;
+        let buffer = device
+            .create_buffer(&BufferDesc {
+                label: None,
+                size,
+                usage: BufferUsage::INDEX | BufferUsage::COPY_DST,
+                memory: MemoryClass::Device,
+            })
+            .unwrap();
+        encoder.write_buffer(&buffer, 0, &bytes).unwrap();
+        encoder
+            .transition_resources(&[ResourceTransition::Buffer(BufferBarrier {
+                target: BufferSlice {
+                    buffer: &buffer,
+                    range: 0..size,
+                },
+                usage: StateTransition {
+                    from: BufferUses {
+                        stages: StageMask::EMPTY,
+                        accesses: AccessMask::EMPTY,
+                    },
+                    to: BufferUses {
+                        stages: StageMask::VERTEX_INPUT,
+                        accesses: AccessMask::INDEX_READ,
+                    },
+                },
+                ownership: None,
+            })])
+            .unwrap();
+        (buffer, size)
+    });
     encoder
         .transition_resources(&[transition(
             empty,
@@ -284,7 +368,7 @@ fn render(
     let attachments = [Some(ColorAttachment {
         view: AttachmentView::Texture(&view),
         resolve_target: None,
-        load: LoadOp::Clear(ClearColor::Float([0.0, 0.0, 0.0, 1.0])),
+        load: LoadOp::Clear(ClearColor::Float([0.0; 4])),
         store: StoreOp::Store,
     })];
     let mut pass = encoder
@@ -305,7 +389,13 @@ fn render(
         })
         .unwrap();
     pass.set_pipeline(pipeline).unwrap();
-    pass.draw(0..6, 0..1).unwrap();
+    if let Some((index, size)) = &index {
+        pass.set_index_buffer(index, 0..*size, IndexFormat::Uint16)
+            .unwrap();
+        pass.draw_indexed(0..6, 0, 0..1).unwrap();
+    } else {
+        pass.draw(0..6, 0..1).unwrap();
+    }
     pass.finish().unwrap();
     encoder
         .transition_resources(&[transition(
@@ -332,38 +422,8 @@ fn render(
         )
         .unwrap();
     let ticket = encoder.readback_buffer(&readback, 0..2048).unwrap();
-    let work = encoder.finish().unwrap();
-    // SAFETY: one compiled step executes the recorded commands on their graphics lane.
-    let plan = unsafe {
-        SubmissionPlan::from_compiled(
-            PlanId {
-                device: device.id(),
-                ordinal,
-            },
-            Arc::from([StepDesc {
-                lane,
-                kind: StepKind::Commands,
-                waits: vec![],
-            }]),
-        )
-    };
-    let step = plan.step(0);
-    // SAFETY: the command buffer is submitted exactly once with its originating plan step.
-    let outcome = unsafe {
-        device.queue().submit(SubmitPacket {
-            plan,
-            steps: vec![BoundStep {
-                step,
-                payload: StepPayload::Commands(vec![work]),
-            }],
-            completion: CompletionRequest::End,
-        })
-    };
-    let SubmitOutcome::Accepted(receipt) = outcome else {
-        panic!("primitive-index submission rejected")
-    };
-    let point = &receipt.checkpoints[0].point;
-    block(device.wait_completion(point)).unwrap();
+    let point = single_submission::submit(device, lane, encoder.finish().unwrap());
+    block(device.wait_completion(&point)).unwrap();
     // SAFETY: the completed point covers the texture copy and its readback ticket.
-    unsafe { block(device.read_after(ticket, point)).unwrap().bytes }
+    unsafe { block(device.read_after(ticket, &point)).unwrap().bytes }
 }
