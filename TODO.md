@@ -1609,14 +1609,16 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
 - **R21, UNSUPPORTED — FIFO-relaxed present mode.** DXGI interval zero may drop
   queued frames and cannot prove FIFO order. Reopen only with a route that
   proves ordering, late-frame behavior, and the tearing policy.
-- **R22, VERIFYING — opt-in HDR10 metadata.** Core validates the fixed-unit
-  payload and generation. DX12 requires HDR10 on the current output for a
-  write, permits a clear across an output change, and clears any applied
-  metadata during reconfiguration. Verify valid write, explicit clear, stale
-  generation, and clear across reconfigure on an HDR-active Windows output.
-  Report DXGI acceptance separately from display delivery. Actual scanout
-  timing is `OUT_OF_SCOPE` until a trustworthy timing source and
-  visible-output evidence exist.
+- **R22, LIMITED — opt-in HDR10 metadata.** Core tests verify payload and
+  generation rejection before the backend and forwarding of clear after
+  the output changes. A DX12 unit test verifies the native 28-byte layout.
+  The active Radeon 780M output was SDR and verifies early rejection of
+  HDR10 configuration and metadata writes. The positive branch requires
+  an HDR-active Windows output. Verify native write and explicit clear,
+  generation invalidation and automatic clear after resize, and clear after
+  moving to an SDR output. Record DXGI acceptance separately from display
+  delivery. Actual scanout timing is `OUT_OF_SCOPE` until a trustworthy
+  timing source and visible-output evidence exist.
 - **R23, VERIFYING — damage rectangles.** Opt-in DX12 flip-sequential passes
   explicit damage rectangles to `Present1`. The caller owns incremental
   redraw and pixel history. The DX12 RGBA8 FIFO and BGRA8 Immediate desktop

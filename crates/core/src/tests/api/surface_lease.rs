@@ -1,10 +1,10 @@
-//! Configuration provenance carried by acquired surface leases.
+//! Configuration provenance for surface leases and explicit HDR10 metadata.
 
 use super::*;
 use std::{
     future::{Ready, ready},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
@@ -14,6 +14,8 @@ struct State {
     fail_configure: AtomicBool,
     invalidate_on_configure_failure: AtomicBool,
     acquires: AtomicU64,
+    hdr_output: AtomicBool,
+    metadata_calls: Mutex<Vec<(u64, Option<Hdr10Metadata>)>>,
 }
 
 struct Lease {
@@ -80,10 +82,14 @@ impl SurfaceBackend for SurfaceTest {
 
     fn capabilities(_: &Arc<State>) -> Result<SurfaceCapabilities> {
         Ok(SurfaceCapabilities {
-            formats: vec![TextureFormat::Rgba8Unorm, TextureFormat::Bgra8Unorm],
+            formats: vec![
+                TextureFormat::Rgba8Unorm,
+                TextureFormat::Bgra8Unorm,
+                TextureFormat::Rgb10a2Unorm,
+            ],
             present_modes: vec![PresentMode::Fifo],
             alpha_modes: vec![CompositeAlphaMode::Opaque],
-            color_spaces: vec![ColorSpace::Srgb],
+            color_spaces: vec![ColorSpace::Srgb, ColorSpace::Hdr10],
             usages: SurfaceUsage::RENDER_ATTACHMENT,
             min_extent: [1, 1],
             max_extent: [4096, 4096],
@@ -93,8 +99,11 @@ impl SurfaceBackend for SurfaceTest {
     fn supports_config(_: &Arc<State>, desc: &SurfaceConfig) -> Support<()> {
         if desc.extent.contains(&0)
             || !matches!(
-                desc.format,
-                TextureFormat::Rgba8Unorm | TextureFormat::Bgra8Unorm
+                (desc.format, desc.color_space),
+                (
+                    TextureFormat::Rgba8Unorm | TextureFormat::Bgra8Unorm,
+                    ColorSpace::Srgb
+                ) | (TextureFormat::Rgb10a2Unorm, ColorSpace::Hdr10)
             )
         {
             Support::Unsupported("surface test configuration")
@@ -127,6 +136,32 @@ impl SurfaceBackend for SurfaceTest {
             generation: Self::generation(surface),
         }))
     }
+
+    fn hdr10_metadata_support(surface: &Arc<State>, generation: u64) -> Support<()> {
+        assert_eq!(generation, Self::generation(surface));
+        if surface.hdr_output.load(Ordering::Acquire) {
+            Support::Supported(())
+        } else {
+            Support::Unsupported("test output is SDR")
+        }
+    }
+
+    fn set_hdr10_metadata(
+        surface: &mut Arc<State>,
+        generation: u64,
+        metadata: Option<&Hdr10Metadata>,
+    ) -> Result<()> {
+        assert_eq!(generation, Self::generation(surface));
+        surface
+            .metadata_calls
+            .lock()
+            .unwrap()
+            .push((generation, metadata.copied()));
+        if metadata.is_some() && !surface.hdr_output.load(Ordering::Acquire) {
+            return Err(Error::Unsupported("test output is SDR"));
+        }
+        Ok(())
+    }
 }
 
 fn state() -> Arc<State> {
@@ -135,7 +170,142 @@ fn state() -> Arc<State> {
         fail_configure: AtomicBool::new(false),
         invalidate_on_configure_failure: AtomicBool::new(false),
         acquires: AtomicU64::new(0),
+        hdr_output: AtomicBool::new(true),
+        metadata_calls: Mutex::new(Vec::new()),
     })
+}
+
+fn hdr10_metadata() -> Hdr10Metadata {
+    Hdr10Metadata {
+        primaries: [[34_000, 16_000], [13_250, 34_500], [7_500, 3_000]],
+        white_point: [15_635, 16_450],
+        max_mastering_nits: 1_000,
+        min_mastering_nits_x10000: 10,
+        max_content_nits: 2_000,
+        max_frame_average_nits: 500,
+    }
+}
+
+fn hdr10_configuration() -> SurfaceConfig {
+    SurfaceConfig {
+        color_space: ColorSpace::Hdr10,
+        ..configuration(TextureFormat::Rgb10a2Unorm, [64, 48])
+    }
+}
+
+#[test]
+fn hdr10_metadata_forwards_only_valid_payloads() {
+    let state = state();
+    let mut surface = surface(state.clone());
+    poll_ready(surface.configure(&hdr10_configuration())).unwrap();
+    let valid = hdr10_metadata();
+    for metadata in [
+        Hdr10Metadata {
+            primaries: [[34_000, 16_001], valid.primaries[1], valid.primaries[2]],
+            ..valid
+        },
+        Hdr10Metadata {
+            white_point: [25_000, 25_001],
+            ..valid
+        },
+        Hdr10Metadata {
+            min_mastering_nits_x10000: 10_000_001,
+            ..valid
+        },
+        Hdr10Metadata {
+            max_frame_average_nits: 2_001,
+            ..valid
+        },
+    ] {
+        assert_eq!(
+            surface.set_hdr10_metadata(Some(&metadata)),
+            Err(Error::InvalidRange)
+        );
+    }
+    assert!(state.metadata_calls.lock().unwrap().is_empty());
+
+    let unspecified_content = Hdr10Metadata {
+        max_content_nits: 0,
+        ..valid
+    };
+    surface.set_hdr10_metadata(Some(&valid)).unwrap();
+    surface
+        .set_hdr10_metadata(Some(&unspecified_content))
+        .unwrap();
+    let generation = surface.generation();
+    assert_eq!(
+        *state.metadata_calls.lock().unwrap(),
+        [
+            (generation, Some(valid)),
+            (generation, Some(unspecified_content))
+        ]
+    );
+}
+
+#[test]
+fn hdr10_metadata_obeys_surface_generation_and_separates_write_from_clear() {
+    let state = state();
+    let mut surface = surface(state.clone());
+    let metadata = hdr10_metadata();
+    assert_eq!(
+        surface.set_hdr10_metadata(Some(&metadata)),
+        Err(Error::InvalidState)
+    );
+    poll_ready(surface.configure(&configuration(TextureFormat::Rgba8Unorm, [64, 48]))).unwrap();
+    assert_eq!(
+        surface.set_hdr10_metadata(None),
+        Err(Error::Unsupported("configured HDR10 surface"))
+    );
+    assert!(state.metadata_calls.lock().unwrap().is_empty());
+
+    let hdr = hdr10_configuration();
+    poll_ready(surface.configure(&hdr)).unwrap();
+    let first = surface.generation();
+    assert!(matches!(
+        surface.hdr10_metadata_support(),
+        Support::Supported(())
+    ));
+    surface.set_hdr10_metadata(Some(&metadata)).unwrap();
+    state.hdr_output.store(false, Ordering::Release);
+    assert!(matches!(
+        surface.hdr10_metadata_support(),
+        Support::Unsupported("test output is SDR")
+    ));
+    assert_eq!(
+        surface.set_hdr10_metadata(Some(&metadata)),
+        Err(Error::Unsupported("test output is SDR"))
+    );
+    surface.set_hdr10_metadata(None).unwrap();
+    state.generation.fetch_add(1, Ordering::AcqRel);
+    assert!(matches!(
+        surface.hdr10_metadata_support(),
+        Support::Unsupported("configured HDR10 surface")
+    ));
+    assert_eq!(
+        surface.set_hdr10_metadata(Some(&metadata)),
+        Err(Error::SurfaceOutdated)
+    );
+    assert_eq!(
+        surface.set_hdr10_metadata(None),
+        Err(Error::SurfaceOutdated)
+    );
+
+    state.hdr_output.store(true, Ordering::Release);
+    poll_ready(surface.configure(&hdr)).unwrap();
+    let new = surface.generation();
+    assert!(new > first);
+    surface.set_hdr10_metadata(Some(&metadata)).unwrap();
+    surface.set_hdr10_metadata(None).unwrap();
+    assert_eq!(
+        *state.metadata_calls.lock().unwrap(),
+        [
+            (first, Some(metadata)),
+            (first, Some(metadata)),
+            (first, None),
+            (new, Some(metadata)),
+            (new, None),
+        ]
+    );
 }
 
 fn configuration(format: TextureFormat, extent: [u32; 2]) -> SurfaceConfig {

@@ -87,3 +87,7 @@ fn native_payload(value: &Hdr10Metadata) -> DXGI_HDR_METADATA_HDR10 {
         MaxFrameAverageLightLevel: value.max_frame_average_nits,
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/backend/surface/metadata.rs"]
+mod tests;
