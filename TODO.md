@@ -1628,9 +1628,10 @@ device loss. Frame pacing and recovery belong to Renderer and Host.
   restores partial updates.
   The historical desktop probe verified preserved pixels, overlapping
   updates, full redraw, and resize on both modes. The current candidate's
-  pixel acceptance requires the permanent fixture's capture mode on an
-  unlocked SDR desktop. Verify HDR combinations separately on an HDR-active
-  output.
+  pixel acceptance requires an unlocked SDR desktop and an unobscured
+  background window for the fixture's desktop capture. Independent
+  per-window capture can remove the occlusion requirement. Verify HDR
+  combinations separately on an HDR-active output.
 - **R24 — optional DX12 execution mechanisms.** Qualify each of the five
   shapes below independently. A bounded GPU workload can exercise a native
   mechanism. A shared Core operation also needs a meaningful caller contract.

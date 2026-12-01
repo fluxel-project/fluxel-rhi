@@ -14,8 +14,8 @@ use windows::{
                 SetThreadDpiAwarenessContext,
             },
             WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, HWND_TOPMOST, SWP_SHOWWINDOW, SetWindowPos,
-                WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+                CreateWindowExW, DestroyWindow, HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOMOVE,
+                SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
             },
         },
     },
@@ -70,6 +70,7 @@ impl Drop for DpiContext {
 #[test]
 fn preserved_damage_requires_full_present_after_resize() {
     let _dpi = DpiContext::enter();
+    let evidence = std::env::var_os("FLUXEL_DX12_DAMAGE_EVIDENCE_DIR").map(PathBuf::from);
     // SAFETY: STATIC is a predefined Win32 class and the test owns the HWND.
     let window = Window(
         unsafe {
@@ -77,7 +78,7 @@ fn preserved_damage_requires_full_present_after_resize() {
                 WINDOW_EX_STYLE(0),
                 w!("STATIC"),
                 w!("Fluxel DX12 preserved damage"),
-                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                WS_OVERLAPPEDWINDOW,
                 48,
                 48,
                 384,
@@ -90,19 +91,21 @@ fn preserved_damage_requires_full_present_after_resize() {
         }
         .unwrap(),
     );
-    // SAFETY: the test raises only its own window before sampling the desktop.
-    unsafe {
-        SetWindowPos(
-            window.0,
-            Some(HWND_TOPMOST),
-            48,
-            48,
-            384,
-            270,
-            SWP_SHOWWINDOW,
-        )
+    if evidence.is_some() {
+        // SAFETY: the test owns this HWND and shows it without activating it.
+        unsafe {
+            SetWindowPos(
+                window.0,
+                Some(HWND_BOTTOM),
+                0,
+                0,
+                0,
+                0,
+                SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            )
+        }
+        .unwrap();
     }
-    .unwrap();
     let device = block(Dx12Instance::new().unwrap().open_default()).unwrap();
     let handle = RawWindowHandle::Win32(Win32WindowHandle::new(
         NonZeroIsize::new(window.0.0 as isize).unwrap(),
@@ -113,7 +116,6 @@ fn preserved_damage_requires_full_present_after_resize() {
         .output_info()
         .unwrap()
         .expect("fixture window needs a live desktop");
-    let evidence = std::env::var_os("FLUXEL_DX12_DAMAGE_EVIDENCE_DIR").map(PathBuf::from);
     if evidence.is_some() {
         assert_eq!(
             output.color_space,
@@ -122,7 +124,7 @@ fn preserved_damage_requires_full_present_after_resize() {
         );
     } else {
         eprintln!(
-            "SKIP: desktop pixels require an unlocked SDR desktop and FLUXEL_DX12_DAMAGE_EVIDENCE_DIR"
+            "SKIP: desktop pixels require an unlocked, unobscured SDR window and FLUXEL_DX12_DAMAGE_EVIDENCE_DIR"
         );
     }
     let caps = surface.capabilities().unwrap();

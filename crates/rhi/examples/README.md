@@ -11,6 +11,11 @@ judged by their visible result; animated scenes are judged by scene content
 and motion rather than exact pixel-by-pixel frame alignment. Compilation or a
 clean process exit alone is not visual evidence.
 
+Windows demos open behind existing windows without taking keyboard focus via
+the shared Host runtime. Select a demo normally to interact with it. Automated
+browser captures use headless Chrome. For Windows visual evidence, capture the
+demo window directly and leave its z-order and foreground activation alone.
+
 ## Execution contract
 
 These examples exercise the RenderGraph-facing RHI contract. Explicit plans,

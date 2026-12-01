@@ -71,6 +71,7 @@ def run(prefix, command, timeout=1200):
     try:
         result = subprocess.run([executable, *command[1:]], cwd=ROOT,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                                 timeout=timeout)
         stdout, stderr, returncode = result.stdout, result.stderr, result.returncode
     except subprocess.TimeoutExpired as error:
