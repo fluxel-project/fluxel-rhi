@@ -84,6 +84,115 @@ impl Drop for Raster {
     }
 }
 
+pub(crate) fn raster_pipeline_support(
+    device: &VulkanDevice,
+    desc: &api::RasterPipelineDesc<super::super::Vulkan>,
+) -> Result<()> {
+    prepare_raster(device, desc).map(|_| ())
+}
+
+struct PreparedRaster {
+    attributes: Vec<vk::VertexInputAttributeDescription>,
+    bindings: Vec<vk::VertexInputBindingDescription>,
+    attachments: super::attachments::Attachments,
+    topology: vk::PrimitiveTopology,
+    multiview_mask: Option<u32>,
+}
+
+fn prepare_raster(
+    device: &VulkanDevice,
+    desc: &api::RasterPipelineDesc<super::super::Vulkan>,
+) -> Result<PreparedRaster> {
+    // SAFETY: Core checked both shader DeviceIds before query or creation.
+    let vertex = unsafe { desc.vertex.module.native_ref() };
+    vertex.validate_entry(&desc.vertex.entry, api::ShaderStage::Vertex)?;
+    if let Some(fragment) = &desc.fragment {
+        // SAFETY: the optional fragment was checked by the same Core validation.
+        let shader = unsafe { fragment.module.native_ref() };
+        shader.validate_entry(&fragment.entry, api::ShaderStage::Fragment)?;
+    }
+    let attachments = super::attachments::prepare(
+        device,
+        &desc.color_targets,
+        desc.depth_stencil.as_ref(),
+        desc.multisample,
+    )?;
+    let topology = match desc.primitive.topology {
+        api::PrimitiveTopology::PointList => vk::PrimitiveTopology::POINT_LIST,
+        api::PrimitiveTopology::LineList => vk::PrimitiveTopology::LINE_LIST,
+        api::PrimitiveTopology::LineStrip => vk::PrimitiveTopology::LINE_STRIP,
+        api::PrimitiveTopology::TriangleList => vk::PrimitiveTopology::TRIANGLE_LIST,
+        api::PrimitiveTopology::TriangleStrip => vk::PrimitiveTopology::TRIANGLE_STRIP,
+        _ => return Err(Error::Unsupported("Vulkan additional raster stages")),
+    };
+    validate_primitive(device, &desc.primitive)?;
+    if desc.primitive.strip_index_format.is_some()
+        && !matches!(
+            desc.primitive.topology,
+            api::PrimitiveTopology::LineStrip | api::PrimitiveTopology::TriangleStrip
+        )
+    {
+        return Err(Error::InvalidRange);
+    }
+    let multiview_mask = desc
+        .multiview
+        .map(|views| (1_u32.checked_shl(views).unwrap_or(0)).wrapping_sub(1));
+    if let Some(views) = desc.multiview {
+        if views == 0 || views > device.0.max_multiview_views || multiview_mask == Some(0) {
+            return Err(Error::InvalidRange);
+        }
+        if !device.0.multiview {
+            return Err(Error::Unsupported("Vulkan multiview"));
+        }
+    }
+    // SAFETY: the device retains the instance owning this physical device.
+    let limits = unsafe {
+        device
+            .0
+            .instance
+            .instance
+            .get_physical_device_properties(device.0.physical)
+    }
+    .limits;
+    let mut attributes = Vec::new();
+    for (binding, buffer) in desc.vertex_buffers.iter().enumerate() {
+        for attribute in &buffer.attributes {
+            if attribute.location >= limits.max_vertex_input_attributes
+                || attribute.offset > u64::from(limits.max_vertex_input_attribute_offset)
+            {
+                return Err(Error::InvalidRange);
+            }
+            attributes.push(vk::VertexInputAttributeDescription {
+                location: attribute.location,
+                binding: binding as u32,
+                format: checked_format(device, attribute.format)?,
+                offset: attribute.offset as u32,
+            });
+        }
+    }
+    let bindings: Vec<_> = desc
+        .vertex_buffers
+        .iter()
+        .enumerate()
+        .map(|(i, v)| vk::VertexInputBindingDescription {
+            binding: i as u32,
+            stride: v.stride as u32,
+            input_rate: if matches!(v.step_mode, api::VertexStepMode::Instance) {
+                vk::VertexInputRate::INSTANCE
+            } else {
+                vk::VertexInputRate::VERTEX
+            },
+        })
+        .collect();
+    Ok(PreparedRaster {
+        attributes,
+        bindings,
+        attachments,
+        topology,
+        multiview_mask,
+    })
+}
+
 pub(crate) fn create_raster(
     device: &VulkanDevice,
     desc: &api::RasterPipelineDesc<super::super::Vulkan>,
@@ -98,12 +207,13 @@ pub(crate) fn create_raster(
     {
         return Err(Error::Unsupported("Vulkan depth bias clamp"));
     }
-    let attachments = super::attachments::prepare(
-        device,
-        &desc.color_targets,
-        desc.depth_stencil.as_ref(),
-        desc.multisample,
-    )?;
+    let PreparedRaster {
+        attributes,
+        bindings,
+        attachments,
+        topology,
+        multiview_mask,
+    } = prepare_raster(device, desc)?;
     let vertex_name = CString::new(desc.vertex.entry.as_str())
         .map_err(|_| Error::Shader("shader entry contains NUL".into()))?;
     let fragment_name = desc
@@ -231,51 +341,9 @@ pub(crate) fn create_raster(
     if let Some(x) = fs {
         stages.push(x)
     };
-    let mut attributes = Vec::new();
-    for (binding, buffer) in desc.vertex_buffers.iter().enumerate() {
-        for attribute in &buffer.attributes {
-            attributes.push(vk::VertexInputAttributeDescription {
-                location: attribute.location,
-                binding: binding as u32,
-                format: checked_format(device, attribute.format)?,
-                offset: attribute.offset as u32,
-            });
-        }
-    }
-    let bindings: Vec<_> = desc
-        .vertex_buffers
-        .iter()
-        .enumerate()
-        .map(|(i, v)| vk::VertexInputBindingDescription {
-            binding: i as u32,
-            stride: v.stride as u32,
-            input_rate: if matches!(v.step_mode, api::VertexStepMode::Instance) {
-                vk::VertexInputRate::INSTANCE
-            } else {
-                vk::VertexInputRate::VERTEX
-            },
-        })
-        .collect();
     let vi = vk::PipelineVertexInputStateCreateInfo::default()
         .vertex_attribute_descriptions(&attributes)
         .vertex_binding_descriptions(&bindings);
-    let topology = match desc.primitive.topology {
-        api::PrimitiveTopology::PointList => vk::PrimitiveTopology::POINT_LIST,
-        api::PrimitiveTopology::LineList => vk::PrimitiveTopology::LINE_LIST,
-        api::PrimitiveTopology::LineStrip => vk::PrimitiveTopology::LINE_STRIP,
-        api::PrimitiveTopology::TriangleList => vk::PrimitiveTopology::TRIANGLE_LIST,
-        api::PrimitiveTopology::TriangleStrip => vk::PrimitiveTopology::TRIANGLE_STRIP,
-        _ => return Err(Error::Unsupported("Vulkan additional raster stages")),
-    };
-    validate_primitive(device, &desc.primitive)?;
-    if desc.primitive.strip_index_format.is_some()
-        && !matches!(
-            desc.primitive.topology,
-            api::PrimitiveTopology::LineStrip | api::PrimitiveTopology::TriangleStrip
-        )
-    {
-        return Err(Error::InvalidRange);
-    }
     let ia = vk::PipelineInputAssemblyStateCreateInfo::default()
         .topology(topology)
         .primitive_restart_enable(desc.primitive.strip_index_format.is_some());
@@ -351,17 +419,6 @@ pub(crate) fn create_raster(
         .depth_stencil
         .as_ref()
         .map(|d| depth_stencil_state(d, stencil_masks));
-    let multiview_mask = desc
-        .multiview
-        .map(|views| (1_u32.checked_shl(views).unwrap_or(0)).wrapping_sub(1));
-    if let Some(views) = desc.multiview {
-        if views == 0 || views > device.0.max_multiview_views || multiview_mask == Some(0) {
-            return Err(Error::InvalidRange);
-        }
-        if !device.0.multiview {
-            return Err(Error::Unsupported("Vulkan multiview"));
-        }
-    }
     let mut rendering = attachments.rendering(multiview_mask.unwrap_or(0));
     // SAFETY: Core validated this layout's DeviceId; keeping a clone below
     // retains all dependent descriptor layouts for the native pipeline lifetime.

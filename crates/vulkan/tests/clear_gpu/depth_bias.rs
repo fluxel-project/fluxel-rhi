@@ -130,6 +130,28 @@ fn check_depth_bias(use_secondary: bool) {
             block_on(d.raster_pipeline(invalid)),
             Err(Error::InvalidRange)
         ));
+        for (location, offset) in [
+            (d.capabilities().limits.max_vertex_attributes, 0),
+            (0, u64::from(u32::MAX) + 1),
+        ] {
+            let mut invalid = pipeline_desc.clone();
+            let attribute = &mut invalid.vertex_buffers[0].attributes[0];
+            attribute.location = location;
+            attribute.offset = offset;
+            assert_eq!(
+                d.raster_pipeline_support(&invalid),
+                Err(Error::InvalidRange)
+            );
+            assert!(matches!(
+                block_on(d.raster_pipeline(invalid)),
+                Err(Error::InvalidRange)
+            ));
+        }
+        let mut invalid = pipeline_desc.clone();
+        invalid.vertex.entry = "missing".into();
+        let expected = d.raster_pipeline_support(&invalid).unwrap_err();
+        assert!(matches!(expected, Error::Shader(_)));
+        assert!(matches!(block_on(d.raster_pipeline(invalid)), Err(actual) if actual == expected));
         for (format, mask, samples) in [
             (TextureFormat::Depth32Float, 15, 1),
             (TextureFormat::Rgba8Unorm, 16, 1),
@@ -158,6 +180,7 @@ fn check_depth_bias(use_secondary: bool) {
         pipeline_desc.multisample,
     )
     .unwrap();
+    d.raster_pipeline_support(&pipeline_desc).unwrap();
     let pipeline = block_on(
         d.raster_pipeline_with_dynamic_depth_bias(pipeline_desc, DynamicDepthBias::default()),
     )
