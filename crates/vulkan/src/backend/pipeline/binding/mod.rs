@@ -221,21 +221,22 @@ pub(crate) fn create_group(
                             ..
                         }
                     ) {
-                        let limits = unsafe {
-                            device
-                                .0
-                                .instance
-                                .instance
-                                .get_physical_device_properties(device.0.physical)
-                        }
-                        .limits;
                         let alignment = match ty {
                             api::BindingType::UniformBuffer { .. } => {
-                                limits.min_uniform_buffer_offset_alignment
+                                // SAFETY: the device retains the owning instance and physical device.
+                                unsafe {
+                                    device
+                                        .0
+                                        .instance
+                                        .instance
+                                        .get_physical_device_properties(device.0.physical)
+                                }
+                                .limits
+                                .min_uniform_buffer_offset_alignment
+                                .max(1)
                             }
-                            _ => limits.min_storage_buffer_offset_alignment,
-                        }
-                        .max(1);
+                            _ => device.0.storage_buffer_alignment,
+                        };
                         for value in values {
                             if value.is_none() {
                                 group.dynamic_uniforms.push(DynamicUniform {
@@ -302,24 +303,9 @@ pub(crate) fn create_group(
                 ) => {
                     // SAFETY: Core checked this buffer's device identity.
                     let native = unsafe { buffer.native_ref() };
-                    let limits = unsafe {
-                        device
-                            .0
-                            .instance
-                            .instance
-                            .get_physical_device_properties(device.0.physical)
-                    }
-                    .limits;
-                    if !native.0.usage.contains(api::BufferUsage::STORAGE)
-                        || range.start >= range.end
-                        || range.end > native.0.size
-                        || range.end - range.start < *min_size
-                        || range.start % limits.min_storage_buffer_offset_alignment.max(1) != 0
-                        || range.end - range.start > u64::from(limits.max_storage_buffer_range)
-                    {
-                        return Err(Error::InvalidRange);
-                    }
-                    let size = range.end - range.start;
+                    let size = crate::backend::resource::buffer_views::storage_descriptor_range(
+                        native, range, *min_size,
+                    )?;
                     let info = vk::DescriptorBufferInfo {
                         buffer: native.0.buffer,
                         offset: range.start,
@@ -352,7 +338,7 @@ pub(crate) fn create_group(
                             buffer: Some(native.clone()),
                             range: range.clone(),
                             size,
-                            alignment: limits.min_storage_buffer_offset_alignment.max(1),
+                            alignment: device.0.storage_buffer_alignment,
                         });
                     }
                 }

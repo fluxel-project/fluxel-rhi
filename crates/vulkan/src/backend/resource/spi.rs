@@ -9,6 +9,26 @@ impl fluxel_rhi_core::backend::ResourceBackend for Vulkan {
     ) -> api::Support<api::BufferSupport> {
         resource::buffer_support(device, desc)
     }
+    fn storage_buffer_view_support(
+        buffer: &VulkanBuffer,
+        range: std::ops::Range<u64>,
+        _view: api::StorageBufferView,
+        _access: api::StorageAccess,
+    ) -> Result<()> {
+        // Core has validated the storage ABI and access. Both ABIs use the same Vulkan descriptor.
+        resource::buffer_views::storage_descriptor_range(buffer, &range, 0).map(|_| ())
+    }
+    fn index_buffer_view_support(
+        buffer: &VulkanBuffer,
+        range: std::ops::Range<u64>,
+        format: api::IndexFormat,
+    ) -> Result<()> {
+        let size = range
+            .end
+            .checked_sub(range.start)
+            .ok_or(Error::InvalidRange)?;
+        resource::buffer_views::index_view_type(buffer, range.start, size, format).map(|_| ())
+    }
     fn texture_support(
         device: &VulkanDevice,
         desc: &api::TextureDesc,

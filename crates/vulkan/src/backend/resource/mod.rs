@@ -14,6 +14,7 @@ use std::sync::Arc;
 pub(super) mod allocation;
 mod buffer;
 pub(super) use buffer::{create_buffer, create_graphics_compute_shared_buffer, unbound_buffer};
+pub(super) mod buffer_views;
 mod spi;
 mod support;
 mod view;

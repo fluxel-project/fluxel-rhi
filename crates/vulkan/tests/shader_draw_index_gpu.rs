@@ -10,6 +10,16 @@ use support::block_on;
 
 #[test]
 fn draw_index_distinguishes_commands_in_native_multi_draw() {
+    run(None);
+}
+
+#[test]
+fn index_views_qualify_native_indexed_multi_draw() {
+    run(Some(IndexFormat::Uint16));
+    run(Some(IndexFormat::Uint32));
+}
+
+fn run(index_format: Option<IndexFormat>) {
     let device = block_on(VulkanInstance::new().unwrap().open_default()).unwrap();
     assert!(device.capabilities().shader_draw_index);
     assert!(device.capabilities().multi_draw);
@@ -131,10 +141,17 @@ fn draw_index_distinguishes_commands_in_native_multi_draw() {
             },
         )
         .unwrap();
+    let words: &[u32] = if index_format.is_some() {
+        // indexCount, instanceCount, firstIndex, vertexOffset, firstInstance
+        &[3, 1, 0, 0, 0, 3, 1, 3, 0, 0]
+    } else {
+        &[3, 1, 0, 0, 3, 1, 3, 0]
+    };
+    let argument_size = std::mem::size_of_val(words) as u64;
     let args = device
         .create_buffer(&BufferDesc {
             label: None,
-            size: 32,
+            size: argument_size,
             usage: BufferUsage::INDIRECT.union(BufferUsage::COPY_DST),
             memory: MemoryClass::Device,
         })
@@ -148,23 +165,77 @@ fn draw_index_distinguishes_commands_in_native_multi_draw() {
         })
         .unwrap();
     let mut encoder = device.encoder(lane).unwrap();
-    let words = [3u32, 1, 0, 0, 3, 1, 3, 0];
     let argument_bytes = words
-        .into_iter()
+        .iter()
+        .copied()
         .flat_map(u32::to_ne_bytes)
         .collect::<Vec<_>>();
     encoder.write_buffer(&args, 0, &argument_bytes).unwrap();
+    let index = index_format.map(|format| {
+        let bytes = match format {
+            IndexFormat::Uint16 => (0..6u16).flat_map(u16::to_ne_bytes).collect::<Vec<_>>(),
+            IndexFormat::Uint32 => (0..6u32).flat_map(u32::to_ne_bytes).collect::<Vec<_>>(),
+        };
+        let size = bytes.len() as u64;
+        let buffer = device
+            .create_buffer_initialized(
+                &mut encoder,
+                &BufferDesc {
+                    label: None,
+                    size,
+                    usage: BufferUsage::INDEX | BufferUsage::COPY_DST,
+                    memory: MemoryClass::Device,
+                },
+                &bytes,
+            )
+            .unwrap();
+        device
+            .index_buffer_view_support(&buffer, 0..size, format)
+            .unwrap();
+        for (candidate, range) in [
+            (&buffer, 1..size),
+            (&buffer, 0..1),
+            (&buffer, 0..0),
+            (&buffer, 0..(size + 4)),
+            (&args, 0..size),
+        ] {
+            assert!(matches!(
+                device.index_buffer_view_support(candidate, range, format),
+                Err(Error::InvalidRange)
+            ));
+        }
+        encoder
+            .transition_resources(&[ResourceTransition::Buffer(BufferBarrier {
+                target: BufferSlice {
+                    buffer: &buffer,
+                    range: 0..size,
+                },
+                usage: StateTransition {
+                    from: BufferUses {
+                        stages: StageMask::COPY,
+                        accesses: AccessMask::COPY_WRITE,
+                    },
+                    to: BufferUses {
+                        stages: StageMask::VERTEX_INPUT,
+                        accesses: AccessMask::INDEX_READ,
+                    },
+                },
+                ownership: None,
+            })])
+            .unwrap();
+        (buffer, size, format)
+    });
     encoder
         .transition_resources(&[
             ResourceTransition::Buffer(BufferBarrier {
                 target: BufferSlice {
                     buffer: &args,
-                    range: 0..32,
+                    range: 0..argument_size,
                 },
                 usage: StateTransition {
                     from: BufferUses {
-                        stages: StageMask::EMPTY,
-                        accesses: AccessMask::EMPTY,
+                        stages: StageMask::COPY,
+                        accesses: AccessMask::COPY_WRITE,
                     },
                     to: BufferUses {
                         stages: StageMask::INDIRECT,
@@ -235,10 +306,20 @@ fn draw_index_distinguishes_commands_in_native_multi_draw() {
     })
     .unwrap();
     pass.set_pipeline(&pipeline).unwrap();
+    if let Some((buffer, size, format)) = &index {
+        pass.set_index_buffer(buffer, 0..*size, *format).unwrap();
+    }
     device
         .raster_extras()
         .unwrap()
-        .multi_draw(&mut pass, &args, 0, 2, 16, false)
+        .multi_draw(
+            &mut pass,
+            &args,
+            0,
+            2,
+            (argument_size / 2) as u32,
+            index.is_some(),
+        )
         .unwrap();
     pass.finish().unwrap();
     encoder

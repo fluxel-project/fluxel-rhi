@@ -130,32 +130,13 @@ impl fluxel_rhi_core::backend::RasterBackend for Vulkan {
         if e.secondary_signature.is_some() {
             return Err(Error::InvalidState);
         }
-        let stride = if matches!(f, api::IndexFormat::Uint16) {
-            2
-        } else {
-            4
-        };
-        if size == 0
-            || offset % stride != 0
-            || size % stride != 0
-            || !b.0.usage.contains(api::BufferUsage::INDEX)
-            || offset.checked_add(size).is_none_or(|end| end > b.0.size)
-        {
-            return Err(Error::InvalidRange);
-        }
+        let index_type = super::resource::buffer_views::index_view_type(b, offset, size, f)?;
         // SAFETY: index type alignment, extent and INDEX usage were validated;
         // the encoder retains the buffer for this recorded command.
         unsafe {
-            e.device.device.cmd_bind_index_buffer(
-                e.command,
-                b.0.buffer,
-                offset,
-                if matches!(f, api::IndexFormat::Uint16) {
-                    vk::IndexType::UINT16
-                } else {
-                    vk::IndexType::UINT32
-                },
-            )
+            e.device
+                .device
+                .cmd_bind_index_buffer(e.command, b.0.buffer, offset, index_type)
         };
         e.buffers.push(b.clone());
         e.raster_index_bound = true;

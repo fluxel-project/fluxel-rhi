@@ -114,6 +114,45 @@ fn cold_shader_and_pipeline_burst_cancel_then_dispatch_readback() {
             memory: MemoryClass::Readback,
         })
         .unwrap();
+    for view in [
+        StorageBufferView::Raw,
+        StorageBufferView::Structured { stride: 16 },
+    ] {
+        device
+            .storage_buffer_view_support(&output, 0..16, view, StorageAccess::ReadWrite)
+            .unwrap();
+    }
+    for (buffer, range, view) in [
+        (&output, 0..0, StorageBufferView::Raw),
+        (&output, 0..20, StorageBufferView::Raw),
+        (&output, 0..12, StorageBufferView::Structured { stride: 8 }),
+        (&output, 0..16, StorageBufferView::Structured { stride: 0 }),
+        (&readback, 0..16, StorageBufferView::Raw),
+    ] {
+        assert!(matches!(
+            device.storage_buffer_view_support(buffer, range, view, StorageAccess::ReadWrite),
+            Err(Error::InvalidRange)
+        ));
+    }
+    let other = block(VulkanInstance::new().unwrap().open_default()).unwrap();
+    assert!(matches!(
+        other.storage_buffer_view_support(
+            &output,
+            0..16,
+            StorageBufferView::Raw,
+            StorageAccess::Read
+        ),
+        Err(Error::WrongDevice)
+    ));
+    assert!(matches!(
+        device.storage_buffer_view_support(
+            &output,
+            0..16,
+            StorageBufferView::Raw,
+            StorageAccess::Atomic
+        ),
+        Err(Error::InvalidState)
+    ));
     let group_layout = device
         .create_bind_group_layout(&BindGroupLayoutDesc {
             label: None,
@@ -131,20 +170,23 @@ fn cold_shader_and_pipeline_burst_cancel_then_dispatch_readback() {
             }],
         })
         .unwrap();
-    let group = device
-        .create_bind_group(&BindGroupDesc {
+    let bind = |range, view| {
+        device.create_bind_group(&BindGroupDesc {
             label: None,
             layout: &group_layout,
             entries: &[BindGroupEntry {
                 binding: 0,
                 resource: BindingResource::StorageBufferView {
                     buffer: &output,
-                    range: 0..16,
-                    view: StorageBufferView::Raw,
+                    range,
+                    view,
                 },
             }],
         })
-        .unwrap();
+    };
+    assert!(bind(0..20, StorageBufferView::Raw).is_err());
+    assert!(bind(0..16, StorageBufferView::Structured { stride: 12 }).is_err());
+    let group = bind(0..16, StorageBufferView::Raw).unwrap();
     let layout = device
         .create_pipeline_layout(&PipelineLayoutDesc {
             label: None,

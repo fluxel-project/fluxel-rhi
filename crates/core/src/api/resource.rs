@@ -492,6 +492,18 @@ pub enum StorageBufferView {
     /// An array of elements of the given byte stride.
     Structured { stride: u32 },
 }
+impl StorageBufferView {
+    pub(crate) fn accepts_range(self, range: &Range<u64>) -> bool {
+        let alignment = match self {
+            Self::Raw => 4,
+            Self::Structured { stride } if stride != 0 && stride % 4 == 0 => u64::from(stride),
+            Self::Structured { .. } => return false,
+        };
+        range.start < range.end
+            && range.start % alignment == 0
+            && (range.end - range.start) % alignment == 0
+    }
+}
 pub struct BindGroupEntry<'a, B: Backend> {
     pub binding: u32,
     pub resource: BindingResource<'a, B>,
@@ -581,17 +593,7 @@ pub(crate) fn binding_matches<B: Backend>(
             let BindingType::StorageBuffer { min_size, .. } = ty else {
                 return false;
             };
-            let alignment = match view {
-                StorageBufferView::Raw => 4,
-                StorageBufferView::Structured { stride } if *stride != 0 && *stride % 4 == 0 => {
-                    u64::from(*stride)
-                }
-                StorageBufferView::Structured { .. } => return false,
-            };
-            range.start < range.end
-                && range.end - range.start >= *min_size
-                && range.start % alignment == 0
-                && (range.end - range.start) % alignment == 0
+            view.accepts_range(range) && range.end - range.start >= *min_size
         }
         BindingResource::TextureView(_) => matches!(
             ty,

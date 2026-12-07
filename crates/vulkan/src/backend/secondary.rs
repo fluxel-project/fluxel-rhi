@@ -312,21 +312,8 @@ impl fluxel_rhi_core::backend::SecondaryBackend for Vulkan {
         size: u64,
         format: api::IndexFormat,
     ) -> Result<()> {
-        let stride = if matches!(format, api::IndexFormat::Uint16) {
-            2
-        } else {
-            4
-        };
-        if size == 0
-            || offset % stride != 0
-            || size % stride != 0
-            || !buffer.0.usage.contains(api::BufferUsage::INDEX)
-            || offset
-                .checked_add(size)
-                .is_none_or(|end| end > buffer.0.size)
-        {
-            return Err(Error::InvalidRange);
-        }
+        let index_type =
+            super::resource::buffer_views::index_view_type(buffer, offset, size, format)?;
         // SAFETY: checked index alignment, range and usage match the selected
         // native index type; retaining the buffer protects its handle.
         unsafe {
@@ -334,11 +321,7 @@ impl fluxel_rhi_core::backend::SecondaryBackend for Vulkan {
                 encoder.command,
                 buffer.0.buffer,
                 offset,
-                if matches!(format, api::IndexFormat::Uint16) {
-                    vk::IndexType::UINT16
-                } else {
-                    vk::IndexType::UINT32
-                },
+                index_type,
             )
         };
         encoder.buffers.push(buffer.clone());

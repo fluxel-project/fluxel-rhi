@@ -150,6 +150,9 @@ impl<B: ResourceBackend> Device<B> {
         if access == StorageAccess::Atomic {
             return Err(Error::InvalidState);
         }
+        if !view.accepts_range(&range) {
+            return Err(Error::InvalidRange);
+        }
         B::storage_buffer_view_support(&buffer.native, range, view, access)
     }
 
