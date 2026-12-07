@@ -174,26 +174,10 @@ pub(super) fn resolve(
     destination: &VulkanBuffer,
     offset: u64,
 ) -> Result<()> {
-    if encoder.raster
-        || encoder.active_occlusion.is_some()
-        || slots.start >= slots.end
-        || slots.end > set.0.count
-        || offset % 8 != 0
-        || !destination
-            .0
-            .usage
-            .contains(api::BufferUsage::QUERY_RESOLVE)
-    {
-        return Err(Error::InvalidRange);
+    if encoder.raster || encoder.compute || encoder.active_occlusion.is_some() {
+        return Err(Error::InvalidState);
     }
-    let count = slots.end - slots.start;
-    let stride = set.0.kind.result_stride();
-    let bytes = u64::from(count)
-        .checked_mul(stride)
-        .ok_or(Error::InvalidRange)?;
-    if offset.checked_add(bytes).ok_or(Error::InvalidRange)? > destination.0.size {
-        return Err(Error::InvalidRange);
-    }
+    let (count, stride) = resolve_layout(encoder.lane, set, &slots, destination, offset)?;
     // SAFETY: the command is outside rendering, all source slots and the
     // aligned destination range were checked, and both objects are retained.
     unsafe {
@@ -212,6 +196,39 @@ pub(super) fn resolve(
     encoder.buffers.push(destination.clone());
     encoder.queries.push(set.clone());
     Ok(())
+}
+
+pub(super) fn resolve_layout(
+    lane: api::LaneId,
+    set: &VulkanQuerySet,
+    slots: &Range<u32>,
+    destination: &VulkanBuffer,
+    offset: u64,
+) -> Result<(u32, u64)> {
+    // Vulkan permits result copies on graphics and compute queues. A timestamp
+    // pool can be resolved on a queue that cannot itself write timestamps.
+    if lane.ordinal != 0 && (lane.ordinal != 1 || set.0.device.compute_queue.is_none()) {
+        return Err(Error::WrongLane);
+    }
+    if slots.start >= slots.end
+        || slots.end > set.0.count
+        || offset % 8 != 0
+        || !destination
+            .0
+            .usage
+            .contains(api::BufferUsage::QUERY_RESOLVE)
+    {
+        return Err(Error::InvalidRange);
+    }
+    let count = slots.end - slots.start;
+    let stride = set.0.kind.result_stride();
+    let bytes = u64::from(count)
+        .checked_mul(stride)
+        .ok_or(Error::InvalidRange)?;
+    if offset.checked_add(bytes).ok_or(Error::InvalidRange)? > destination.0.size {
+        return Err(Error::InvalidRange);
+    }
+    Ok((count, stride))
 }
 
 #[derive(Clone)]

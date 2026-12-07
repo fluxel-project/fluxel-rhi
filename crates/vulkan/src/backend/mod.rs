@@ -473,6 +473,15 @@ impl fluxel_rhi_core::backend::PipelineBackend for Vulkan {
 }
 
 impl fluxel_rhi_core::backend::QueryBackend for Vulkan {
+    fn query_resolve_support(
+        lane: LaneId,
+        set: &VulkanQuerySet,
+        slots: &std::ops::Range<u32>,
+        destination: &VulkanBuffer,
+        offset: u64,
+    ) -> Result<()> {
+        query::resolve_layout(lane, set, slots, destination, offset).map(|_| ())
+    }
     fn query_supported(device: &VulkanDevice, kind: api::QueryKind) -> bool {
         match kind {
             api::QueryKind::Occlusion => true,

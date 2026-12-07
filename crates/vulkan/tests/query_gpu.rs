@@ -284,6 +284,30 @@ fn timestamps_and_triangle_statistics() {
     .unwrap()
     .finish()
     .unwrap();
+    ts.resolve_support(lane, &tq, 0..2, &dst, 0).unwrap();
+    ts.resolve_support(lane, &tq, 2..3, &dst, 104).unwrap();
+    stats.resolve_support(lane, &sq, 0..1, &dst, 16).unwrap();
+    assert_eq!(
+        ts.resolve_support(lane, &tq, 0..2, &dst, 1),
+        Err(Error::InvalidRange)
+    );
+    assert_eq!(
+        ts.resolve_support(lane, &tq, 0..2, &dst, 104),
+        Err(Error::InvalidRange)
+    );
+    let invalid_lane = LaneId {
+        ordinal: u32::MAX,
+        ..lane
+    };
+    assert_eq!(
+        ts.resolve_support(invalid_lane, &tq, 0..2, &dst, 0),
+        Err(Error::WrongLane)
+    );
+    let mut reject = d.encoder(lane).unwrap();
+    assert_eq!(
+        ts.resolve(&mut reject, &tq, 0..2, &dst, 1),
+        Err(Error::InvalidRange)
+    );
     ts.resolve(&mut e, &tq, 0..2, &dst, 0).unwrap();
     ts.resolve(&mut e, &tq, 2..3, &dst, 104).unwrap();
     stats.resolve(&mut e, &sq, 0..1, &dst, 16).unwrap();
