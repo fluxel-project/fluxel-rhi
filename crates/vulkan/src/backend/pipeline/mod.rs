@@ -5,6 +5,7 @@
 //! dependency until command recording and fence-owned submission retention no
 //! longer reference it; they do not schedule work or infer resource hazards.
 
+pub(super) mod attachments;
 mod binding;
 pub(crate) mod cache;
 mod compute;

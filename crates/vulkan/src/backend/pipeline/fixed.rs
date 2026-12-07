@@ -3,35 +3,6 @@ use super::super::VulkanDevice;
 use ash::vk;
 use fluxel_rhi_core::api::{self, Error, Result};
 
-pub(crate) fn validate_attachment_format(
-    device: &VulkanDevice,
-    format: vk::Format,
-    depth: bool,
-    blend: bool,
-) -> Result<()> {
-    // SAFETY: the physical device and instance remain live through pipeline creation.
-    let properties = unsafe {
-        device
-            .0
-            .instance
-            .instance
-            .get_physical_device_format_properties(device.0.physical, format)
-    };
-    let required = if depth {
-        vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT
-    } else {
-        vk::FormatFeatureFlags::COLOR_ATTACHMENT
-    };
-    if !properties.optimal_tiling_features.contains(required)
-        || (blend
-            && !properties
-                .optimal_tiling_features
-                .contains(vk::FormatFeatureFlags::COLOR_ATTACHMENT_BLEND))
-    {
-        return Err(Error::Unsupported("Vulkan device attachment format"));
-    }
-    Ok(())
-}
 pub(crate) fn polygon_mode(mode: api::PolygonMode) -> vk::PolygonMode {
     match mode {
         api::PolygonMode::Fill => vk::PolygonMode::FILL,
@@ -42,7 +13,6 @@ pub(crate) fn polygon_mode(mode: api::PolygonMode) -> vk::PolygonMode {
 pub(crate) fn validate_primitive(
     device: &VulkanDevice,
     primitive: &api::PrimitiveState,
-    depth: Option<&api::DepthStencilState>,
 ) -> Result<()> {
     let f = &device.0.features;
     if !matches!(primitive.polygon_mode, api::PolygonMode::Fill)
@@ -52,9 +22,6 @@ pub(crate) fn validate_primitive(
     }
     if primitive.unclipped_depth && f.depth_clamp != vk::TRUE {
         return Err(Error::Unsupported("Vulkan depthClamp"));
-    }
-    if depth.is_some_and(|d| d.depth_bias_clamp != 0.0) && f.depth_bias_clamp != vk::TRUE {
-        return Err(Error::Unsupported("Vulkan depthBiasClamp"));
     }
     if primitive.conservative && !device.0.conservative_rasterization {
         return Err(Error::Unsupported("Vulkan conservative rasterization"));

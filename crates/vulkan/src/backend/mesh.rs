@@ -312,12 +312,13 @@ fn create(
     if desc.primitive.strip_index_format.is_some() {
         return Err(Error::InvalidRange);
     }
-    super::pipeline::fixed::validate_primitive(
+    super::pipeline::fixed::validate_primitive(device, &desc.primitive)?;
+    let attachments = super::pipeline::attachments::prepare(
         device,
-        &desc.primitive,
+        &desc.targets,
         desc.depth_stencil.as_ref(),
+        desc.multisample,
     )?;
-    super::pipeline::fixed::validate_blends(device, &desc.targets)?;
     // A mesh shader supplies its own primitive topology through SPIR-V
     // OpExecutionMode. There is no Vulkan input-assembly state to override it.
     let output_mode = unsafe { desc.mesh.module.native_ref() }
@@ -482,112 +483,20 @@ fn create(
     if desc.primitive.conservative {
         raster = raster.push_next(&mut conservative);
     }
-    let samples = match desc.multisample.count {
-        1 => vk::SampleCountFlags::TYPE_1,
-        2 => vk::SampleCountFlags::TYPE_2,
-        4 => vk::SampleCountFlags::TYPE_4,
-        8 => vk::SampleCountFlags::TYPE_8,
-        16 => vk::SampleCountFlags::TYPE_16,
-        32 => vk::SampleCountFlags::TYPE_32,
-        64 => vk::SampleCountFlags::TYPE_64,
-        _ => return Err(Error::Unsupported("Vulkan multisample count")),
-    };
     let sample_mask = [
         desc.multisample.mask as u32,
         (desc.multisample.mask >> 32) as u32,
     ];
     let ms = vk::PipelineMultisampleStateCreateInfo::default()
-        .rasterization_samples(samples)
+        .rasterization_samples(attachments.samples)
         .alpha_to_coverage_enable(desc.multisample.alpha_to_coverage_enabled)
         .sample_mask(&sample_mask[..if desc.multisample.count > 32 { 2 } else { 1 }]);
-    let blends: Result<Vec<_>> = desc
-        .targets
-        .iter()
-        .map(|target| match target {
-            Some(target) if target.write_mask & !0xf == 0 => {
-                let mut native = vk::PipelineColorBlendAttachmentState::default()
-                    .color_write_mask(vk::ColorComponentFlags::from_raw(target.write_mask as u32));
-                if let Some(blend) = target.blend {
-                    native = native
-                        .blend_enable(true)
-                        .src_color_blend_factor(super::pipeline::fixed::blend_factor(
-                            blend.color.src_factor,
-                            false,
-                        )?)
-                        .dst_color_blend_factor(super::pipeline::fixed::blend_factor(
-                            blend.color.dst_factor,
-                            false,
-                        )?)
-                        .color_blend_op(super::pipeline::fixed::blend_op(blend.color.operation)?)
-                        .src_alpha_blend_factor(super::pipeline::fixed::blend_factor(
-                            blend.alpha.src_factor,
-                            true,
-                        )?)
-                        .dst_alpha_blend_factor(super::pipeline::fixed::blend_factor(
-                            blend.alpha.dst_factor,
-                            true,
-                        )?)
-                        .alpha_blend_op(super::pipeline::fixed::blend_op(blend.alpha.operation)?);
-                }
-                Ok(native)
-            }
-            Some(_) => Err(Error::Unsupported("Vulkan color write mask")),
-            None => Ok(vk::PipelineColorBlendAttachmentState::default()),
-        })
-        .collect();
-    let blends = blends?;
-    let cb = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blends);
+    let cb = vk::PipelineColorBlendStateCreateInfo::default().attachments(&attachments.blends);
     let depth = desc
         .depth_stencil
         .as_ref()
         .map(|d| super::pipeline::fixed::depth_stencil_state(d, stencil_masks));
-    let formats: Result<Vec<_>> = desc
-        .targets
-        .iter()
-        .map(|target| match target {
-            Some(t) => super::resource::native_format(&device.0, t.format)
-                .ok_or(Error::Unsupported("Vulkan color format")),
-            None => Ok(vk::Format::UNDEFINED),
-        })
-        .collect();
-    let formats = formats?;
-    for (format, target) in formats.iter().zip(&desc.targets) {
-        if let Some(target) = target {
-            super::pipeline::fixed::validate_attachment_format(
-                device,
-                *format,
-                false,
-                target.blend.is_some(),
-            )?;
-        }
-    }
-    if let Some(depth) = &desc.depth_stencil {
-        super::pipeline::fixed::validate_attachment_format(
-            device,
-            super::resource::native_format(&device.0, depth.format)
-                .ok_or(Error::Unsupported("Vulkan depth format"))?,
-            true,
-            false,
-        )?;
-    }
-    let mut rendering = vk::PipelineRenderingCreateInfo::default()
-        .color_attachment_formats(&formats)
-        .view_mask(multiview_mask);
-    if let Some(depth) = &desc.depth_stencil {
-        let format = super::resource::native_format(&device.0, depth.format)
-            .ok_or(Error::Unsupported("Vulkan depth format"))?;
-        if depth.format != api::TextureFormat::Stencil8 {
-            rendering = rendering.depth_attachment_format(format);
-        }
-        if matches!(
-            depth.format,
-            api::TextureFormat::Depth24PlusStencil8
-                | api::TextureFormat::Depth32FloatStencil8
-                | api::TextureFormat::Stencil8
-        ) {
-            rendering = rendering.stencil_attachment_format(format);
-        }
-    }
+    let mut rendering = attachments.rendering(multiview_mask);
     let mut info = vk::GraphicsPipelineCreateInfo::default()
         .stages(&stages)
         .viewport_state(&viewport)
@@ -638,7 +547,7 @@ fn create(
             .as_ref()
             .is_some_and(super::pipeline::fixed::stencil_writes),
         signature: (
-            formats,
+            attachments.colors,
             desc.depth_stencil
                 .as_ref()
                 .and_then(|d| super::resource::native_format(&device.0, d.format)),

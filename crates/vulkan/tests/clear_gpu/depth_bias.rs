@@ -130,7 +130,34 @@ fn check_depth_bias(use_secondary: bool) {
             block_on(d.raster_pipeline(invalid)),
             Err(Error::InvalidRange)
         ));
+        for (format, mask, samples) in [
+            (TextureFormat::Depth32Float, 15, 1),
+            (TextureFormat::Rgba8Unorm, 16, 1),
+            (TextureFormat::Rgba8Unorm, 15, 3),
+        ] {
+            let mut invalid = pipeline_desc.clone();
+            let color = invalid.color_targets[0].as_mut().unwrap();
+            color.format = format;
+            color.write_mask = mask;
+            invalid.multisample.count = samples;
+            let expected = d
+                .pipeline_attachment_support(
+                    &invalid.color_targets,
+                    invalid.depth_stencil,
+                    invalid.multisample,
+                )
+                .unwrap_err();
+            assert!(
+                matches!(block_on(d.raster_pipeline(invalid)), Err(actual) if actual == expected)
+            );
+        }
     }
+    d.pipeline_attachment_support(
+        &pipeline_desc.color_targets,
+        pipeline_desc.depth_stencil,
+        pipeline_desc.multisample,
+    )
+    .unwrap();
     let pipeline = block_on(
         d.raster_pipeline_with_dynamic_depth_bias(pipeline_desc, DynamicDepthBias::default()),
     )

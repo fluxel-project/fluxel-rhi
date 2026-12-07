@@ -433,6 +433,14 @@ impl fluxel_rhi_core::backend::PipelineBackend for Vulkan {
     fn vertex_format_support(device: &VulkanDevice, format: api::VertexFormat) -> Result<()> {
         pipeline::checked_vertex_format(device, format).map(|_| ())
     }
+    fn pipeline_attachment_support(
+        device: &VulkanDevice,
+        targets: &[Option<api::ColorTargetState>],
+        depth: Option<api::DepthStencilState>,
+        multisample: api::MultisampleState,
+    ) -> Result<()> {
+        pipeline::attachments::prepare(device, targets, depth.as_ref(), multisample).map(|_| ())
+    }
     fn create_raster_pipeline<'a>(
         device: &'a VulkanDevice,
         desc: &'a api::RasterPipelineDesc<Self>,
