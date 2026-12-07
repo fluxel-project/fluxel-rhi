@@ -663,6 +663,22 @@ impl fluxel_rhi_core::backend::CommandBackend for Vulkan {
     ) -> Result<()> {
         copy::texture_to_buffer(encoder, source, destination, layout)
     }
+    fn buffer_to_texture_support(
+        e: &VulkanEncoder,
+        buffer: &VulkanBuffer,
+        layout: api::TexelCopyBufferLayout,
+        texture: &api::TextureRegion<'_, Self>,
+    ) -> Result<()> {
+        copy::buffer_to_texture_support(e, buffer, layout, texture)
+    }
+    fn texture_to_buffer_support(
+        e: &VulkanEncoder,
+        texture: &api::TextureRegion<'_, Self>,
+        buffer: &VulkanBuffer,
+        layout: api::TexelCopyBufferLayout,
+    ) -> Result<()> {
+        copy::texture_to_buffer_support(e, texture, buffer, layout)
+    }
     fn write_buffer(
         e: &mut VulkanEncoder,
         dst: &VulkanBuffer,

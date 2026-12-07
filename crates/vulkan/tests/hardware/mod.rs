@@ -337,6 +337,22 @@ fn explicit_buffer_and_texture_copies_round_trip() {
         })])
         .unwrap();
     encoder
+        .buffer_to_texture_support(&intermediate, layout(), &region(&first))
+        .unwrap();
+    let bad_pitch = TexelCopyBufferLayout {
+        bytes_per_row: 1,
+        ..layout()
+    };
+    assert_eq!(
+        encoder.buffer_to_texture_support(&intermediate, bad_pitch, &region(&first)),
+        Err(Error::InvalidRange)
+    );
+    let mut rejected_upload = device.encoder(lane).unwrap();
+    assert_eq!(
+        rejected_upload.buffer_to_texture(&intermediate, bad_pitch, region(&first)),
+        Err(Error::InvalidRange)
+    );
+    encoder
         .buffer_to_texture(&intermediate, layout(), region(&first))
         .unwrap();
     encoder
@@ -378,6 +394,22 @@ fn explicit_buffer_and_texture_copies_round_trip() {
             copy_read(),
         )])
         .unwrap();
+    encoder
+        .texture_to_buffer_support(&region(&second), &output, layout())
+        .unwrap();
+    let past_end = TexelCopyBufferLayout {
+        offset: 16,
+        ..layout()
+    };
+    assert_eq!(
+        encoder.texture_to_buffer_support(&region(&second), &output, past_end),
+        Err(Error::InvalidRange)
+    );
+    let mut rejected_download = device.encoder(lane).unwrap();
+    assert_eq!(
+        rejected_download.texture_to_buffer(region(&second), &output, past_end),
+        Err(Error::InvalidRange)
+    );
     encoder
         .texture_to_buffer(region(&second), &output, layout())
         .unwrap();

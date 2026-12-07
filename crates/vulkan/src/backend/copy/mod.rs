@@ -5,8 +5,8 @@ mod texture;
 
 pub(super) use buffer::{copy_buffer, write_buffer};
 pub(super) use texture::{
-    blit, buffer_to_texture, copy_texture, copy_texture_support, resolve, texture_to_buffer,
-    write_texture,
+    blit, buffer_to_texture, buffer_to_texture_support, copy_texture, copy_texture_support,
+    resolve, texture_to_buffer, texture_to_buffer_support, write_texture,
 };
 
 fn lane_supports_graphics(encoder: &super::VulkanEncoder) -> bool {

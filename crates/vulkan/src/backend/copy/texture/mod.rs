@@ -145,15 +145,7 @@ pub(crate) fn buffer_to_texture(
     layout: api::TexelCopyBufferLayout,
     dst: api::TextureRegion<'_, super::super::Vulkan>,
 ) -> Result<()> {
-    // SAFETY: Core validates device identity; the encoder retains both objects.
-    let d = unsafe { dst.texture.native_ref() };
-    if !src.0.usage.contains(api::BufferUsage::COPY_SRC)
-        || !d.desc().usage.contains(api::TextureUsage::COPY_DST)
-        || d.desc().samples != 1
-    {
-        return Err(Error::InvalidRange);
-    }
-    let copy = buffer_region(d, &dst, layout, src.0.size)?;
+    let (d, copy) = prepare_buffer_image_copy(e, src, &dst, layout, BufferImageDirection::ToImage)?;
     // SAFETY: buffer footprint and region were checked; caller selected CopyDst.
     unsafe {
         e.device.device.cmd_copy_buffer_to_image(
@@ -175,15 +167,8 @@ pub(crate) fn texture_to_buffer(
     dst: &VulkanBuffer,
     layout: api::TexelCopyBufferLayout,
 ) -> Result<()> {
-    // SAFETY: Core validates device identity; the encoder retains both objects.
-    let s = unsafe { src.texture.native_ref() };
-    if !s.desc().usage.contains(api::TextureUsage::COPY_SRC)
-        || !dst.0.usage.contains(api::BufferUsage::COPY_DST)
-        || s.desc().samples != 1
-    {
-        return Err(Error::InvalidRange);
-    }
-    let copy = buffer_region(s, &src, layout, dst.0.size)?;
+    let (s, copy) =
+        prepare_buffer_image_copy(e, dst, &src, layout, BufferImageDirection::ToBuffer)?;
     // SAFETY: validated footprint and caller-selected CopySrc layout.
     unsafe {
         e.device.device.cmd_copy_image_to_buffer(
@@ -219,6 +204,66 @@ pub(crate) fn texture_to_buffer(
     Ok(())
 }
 
+pub(crate) fn buffer_to_texture_support(
+    e: &VulkanEncoder,
+    buffer: &VulkanBuffer,
+    layout: api::TexelCopyBufferLayout,
+    texture: &api::TextureRegion<'_, Vulkan>,
+) -> Result<()> {
+    prepare_buffer_image_copy(e, buffer, texture, layout, BufferImageDirection::ToImage).map(|_| ())
+}
+
+pub(crate) fn texture_to_buffer_support(
+    e: &VulkanEncoder,
+    texture: &api::TextureRegion<'_, Vulkan>,
+    buffer: &VulkanBuffer,
+    layout: api::TexelCopyBufferLayout,
+) -> Result<()> {
+    prepare_buffer_image_copy(e, buffer, texture, layout, BufferImageDirection::ToBuffer)
+        .map(|_| ())
+}
+
+enum BufferImageDirection {
+    ToImage,
+    ToBuffer,
+}
+
+fn prepare_buffer_image_copy<'a>(
+    e: &VulkanEncoder,
+    buffer: &VulkanBuffer,
+    region: &api::TextureRegion<'a, Vulkan>,
+    layout: api::TexelCopyBufferLayout,
+    direction: BufferImageDirection,
+) -> Result<(&'a VulkanTexture, vk::BufferImageCopy)> {
+    let (buffer_usage, image_usage) = match direction {
+        BufferImageDirection::ToImage => (api::BufferUsage::COPY_SRC, api::TextureUsage::COPY_DST),
+        BufferImageDirection::ToBuffer => (api::BufferUsage::COPY_DST, api::TextureUsage::COPY_SRC),
+    };
+    // SAFETY: Core checked device identity before querying or recording this region.
+    let image = unsafe { region.texture.native_ref() };
+    if !buffer.0.usage.contains(buffer_usage)
+        || !image.desc().usage.contains(image_usage)
+        || image.desc().samples != 1
+    {
+        return Err(Error::InvalidRange);
+    }
+    let copy = buffer_region(image, region, layout, buffer.0.size)?;
+    validate_buffer_image_lane(e, region.aspect)?;
+    Ok((image, copy))
+}
+
+fn validate_buffer_image_lane(e: &VulkanEncoder, aspect: api::TextureAspects) -> Result<()> {
+    // Vulkan requires graphics for buffer copies of these aspects on this route.
+    if aspect.0 & (api::TextureAspects::DEPTH.0 | api::TextureAspects::STENCIL.0) != 0
+        && !super::lane_supports_graphics(e)
+    {
+        return Err(Error::Unsupported(
+            "Vulkan depth/stencil buffer copy requires graphics",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn write_texture(
     e: &mut VulkanEncoder,
     dst: api::TextureRegion<'_, super::super::Vulkan>,
@@ -230,6 +275,7 @@ pub(crate) fn write_texture(
     if !d.desc().usage.contains(api::TextureUsage::COPY_DST) || d.desc().samples != 1 {
         return Err(Error::InvalidRange);
     }
+    validate_buffer_image_lane(e, dst.aspect)?;
     let family = if e.lane.ordinal == 1 {
         e.device.compute_family
     } else {
