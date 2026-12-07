@@ -156,7 +156,7 @@ pub(super) fn exercise(dispatch: Dispatch, task: bool) {
         pass: StencilOperation::Keep,
     };
     let mesh = d.mesh().unwrap();
-    let pipeline = block_on(mesh.create_pipeline(MeshPipelineDesc {
+    let pipeline_desc = MeshPipelineDesc {
         layout,
         task: task_shader.map(|module| PipelineStage {
             module,
@@ -222,8 +222,25 @@ pub(super) fn exercise(dispatch: Dispatch, task: bool) {
             alpha_to_coverage_enabled: false,
         },
         cache: None,
-    }))
-    .unwrap();
+    };
+    assert!(matches!(
+        mesh.topology_support(PrimitiveTopology::TriangleList),
+        Support::Supported(())
+    ));
+    assert!(matches!(
+        mesh.topology_support(PrimitiveTopology::TriangleStrip),
+        Support::Unsupported(_)
+    ));
+    mesh.pipeline_support(&pipeline_desc).unwrap();
+    let mut invalid = pipeline_desc.clone();
+    invalid.primitive.topology = PrimitiveTopology::LineList;
+    let expected = mesh.pipeline_support(&invalid).unwrap_err();
+    assert_eq!(
+        expected,
+        Error::Unsupported("Vulkan mesh output topology mismatch")
+    );
+    assert!(matches!(block_on(mesh.create_pipeline(invalid)), Err(actual) if actual == expected));
+    let pipeline = block_on(mesh.create_pipeline(pipeline_desc)).unwrap();
     let color = d
         .create_texture(&TextureDesc {
             label: None,

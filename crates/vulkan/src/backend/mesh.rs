@@ -77,6 +77,25 @@ pub struct Mesh;
 impl fluxel_rhi_core::backend::MeshOps<Vulkan> for Mesh {
     const AVAILABLE: bool = true;
     type PipelineFuture<'a> = super::cold_worker::ColdFuture<VulkanMeshPipeline>;
+    fn topology_support(
+        device: &VulkanDevice,
+        topology: api::PrimitiveTopology,
+    ) -> api::Support<()> {
+        if device.0.mesh.is_some() && topology_execution_mode(topology).is_some() {
+            api::Support::Supported(())
+        } else {
+            api::Support::Unsupported("Vulkan mesh output topology")
+        }
+    }
+    fn pipeline_support(device: &VulkanDevice, desc: &api::MeshPipelineDesc<Vulkan>) -> Result<()> {
+        let (mesh, _) = prepare_pipeline(device, desc)?;
+        for (stage, kind, _) in pipeline_stages(desc) {
+            // SAFETY: Core checked these shader DeviceIds for the queried device.
+            let shader = unsafe { stage.module.native_ref() };
+            validate_stage_limits(mesh, shader, &stage.entry, kind)?;
+        }
+        Ok(())
+    }
     fn create_pipeline<'a>(
         d: &'a VulkanDevice,
         desc: &'a api::MeshPipelineDesc<Vulkan>,
@@ -279,12 +298,16 @@ fn validate_indirect_records(b: &VulkanBuffer, offset: u64, count: u32) -> Resul
     Ok(())
 }
 fn topology_matches(topology: api::PrimitiveTopology, output_mode: u32) -> bool {
-    matches!(
-        (topology, output_mode),
-        (api::PrimitiveTopology::PointList, 27)
-            | (api::PrimitiveTopology::LineList, 5269)
-            | (api::PrimitiveTopology::TriangleList, 5298)
-    )
+    topology_execution_mode(topology) == Some(output_mode)
+}
+
+fn topology_execution_mode(topology: api::PrimitiveTopology) -> Option<u32> {
+    match topology {
+        api::PrimitiveTopology::PointList => Some(27),
+        api::PrimitiveTopology::LineList => Some(5269),
+        api::PrimitiveTopology::TriangleList => Some(5298),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -295,12 +318,10 @@ mod topology_tests;
 #[path = "../tests/backend/mesh/limits_tests.rs"]
 mod limits_tests;
 
-fn create(
-    device: &VulkanDevice,
+fn prepare_pipeline<'a>(
+    device: &'a VulkanDevice,
     desc: &api::MeshPipelineDesc<Vulkan>,
-    multiview_mask: u32,
-    stencil_masks: Option<api::StencilMasks>,
-) -> Result<VulkanMeshPipeline> {
+) -> Result<(&'a MeshDevice, super::pipeline::attachments::Attachments)> {
     let mesh = device
         .0
         .mesh
@@ -327,20 +348,34 @@ fn create(
     if !topology_matches(desc.primitive.topology, output_mode) {
         return Err(Error::Unsupported("Vulkan mesh output topology mismatch"));
     }
-    let mut names = Vec::new();
-    for s in desc
-        .task
-        .iter()
-        .chain(std::iter::once(&desc.mesh))
-        .chain(desc.fragment.iter())
-    {
-        names.push(
-            CString::new(s.entry.as_str())
-                .map_err(|_| Error::Shader("shader entry contains NUL".into()))?,
-        );
+    for (stage, kind, _) in pipeline_stages(desc) {
+        // SAFETY: Core checked these shader DeviceIds for the selected device.
+        let shader = unsafe { stage.module.native_ref() };
+        shader.validate_entry(&stage.entry, kind)?;
+        // Native stage lowering requires the selected entry to be declared.
+        if !shader
+            .entries()
+            .iter()
+            .any(|entry| entry.stage == kind && entry.name == stage.entry)
+        {
+            return Err(Error::Shader(
+                "Vulkan mesh shader entry or stage mismatch".into(),
+            ));
+        }
     }
-    let stage_descs: Vec<_> = desc
-        .task
+    Ok((mesh, attachments))
+}
+
+fn pipeline_stages(
+    desc: &api::MeshPipelineDesc<Vulkan>,
+) -> impl Iterator<
+    Item = (
+        &api::PipelineStage<Vulkan>,
+        api::ShaderStage,
+        vk::ShaderStageFlags,
+    ),
+> {
+    desc.task
         .iter()
         .map(|s| (s, api::ShaderStage::Task, vk::ShaderStageFlags::TASK_EXT))
         .chain(std::iter::once((
@@ -355,7 +390,46 @@ fn create(
                 vk::ShaderStageFlags::FRAGMENT,
             )
         }))
-        .collect();
+}
+
+fn validate_stage_limits(
+    mesh: &MeshDevice,
+    shader: &VulkanShader,
+    entry: &str,
+    kind: api::ShaderStage,
+) -> Result<()> {
+    let (size, invocations, output) = match kind {
+        api::ShaderStage::Task => (mesh.task_size, mesh.task_invocations, None),
+        api::ShaderStage::Mesh => (
+            mesh.mesh_size,
+            mesh.mesh_invocations,
+            Some((mesh.mesh_output_vertices, mesh.mesh_output_primitives)),
+        ),
+        _ => return Ok(()),
+    };
+    limits::validate_shader(shader.words(), entry, kind, size, invocations, output)
+}
+
+fn create(
+    device: &VulkanDevice,
+    desc: &api::MeshPipelineDesc<Vulkan>,
+    multiview_mask: u32,
+    stencil_masks: Option<api::StencilMasks>,
+) -> Result<VulkanMeshPipeline> {
+    let (mesh, attachments) = prepare_pipeline(device, desc)?;
+    let mut names = Vec::new();
+    for s in desc
+        .task
+        .iter()
+        .chain(std::iter::once(&desc.mesh))
+        .chain(desc.fragment.iter())
+    {
+        names.push(
+            CString::new(s.entry.as_str())
+                .map_err(|_| Error::Shader("shader entry contains NUL".into()))?,
+        );
+    }
+    let stage_descs: Vec<_> = pipeline_stages(desc).collect();
     // SAFETY: Core validated the layout and shader identities for this device.
     let layout = unsafe { desc.layout.native_ref() };
     let fragment_alignment = desc.fragment.as_ref().map_or(1, |fragment| {
@@ -391,23 +465,7 @@ fn create(
     let layout = base_layout.for_shaders(&shader_refs)?;
     let shaders = compile(&layout)?;
     for ((stage, kind, _), (shader, _)) in stage_descs.iter().zip(&shaders) {
-        let (size, invocations, output) = match kind {
-            api::ShaderStage::Task => (mesh.task_size, mesh.task_invocations, None),
-            api::ShaderStage::Mesh => (
-                mesh.mesh_size,
-                mesh.mesh_invocations,
-                Some((mesh.mesh_output_vertices, mesh.mesh_output_primitives)),
-            ),
-            _ => continue,
-        };
-        limits::validate_shader(
-            shader.words(),
-            &stage.entry,
-            *kind,
-            size,
-            invocations,
-            output,
-        )?;
+        validate_stage_limits(mesh, shader, &stage.entry, *kind)?;
     }
     let specs: Vec<_> = stage_descs
         .iter()
