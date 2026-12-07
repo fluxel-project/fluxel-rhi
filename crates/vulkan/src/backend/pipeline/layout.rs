@@ -364,6 +364,7 @@ pub(crate) fn create_layout(
             unsafe { group.native_ref() }.clone()
         })
         .collect();
+    buffer_limits::validate(&groups, &limits)?;
     validate_sampler_limits(&groups, &limits)?;
     let sets: Vec<_> = groups.iter().map(VulkanBindGroupLayout::native).collect();
     let info = vk::PipelineLayoutCreateInfo::default()
@@ -513,6 +514,8 @@ fn check_sampler_limits(
 #[cfg(test)]
 #[path = "../../tests/backend/pipeline/layout/sampler_budget_tests.rs"]
 mod sampler_budget_tests;
+
+mod buffer_limits;
 
 fn shader_stages(stages: &[api::ShaderStage]) -> Result<api::StageMask> {
     let mut mask = 0;

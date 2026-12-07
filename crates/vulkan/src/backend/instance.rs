@@ -1095,6 +1095,10 @@ impl InstanceBackend for Vulkan {
                         },
                         max_bind_groups: limits.max_bound_descriptor_sets,
                         max_bindings_per_group: core11_properties.max_per_set_descriptors,
+                        max_dynamic_uniform_buffers_per_pipeline_layout: limits
+                            .max_descriptor_set_uniform_buffers_dynamic,
+                        max_dynamic_storage_buffers_per_pipeline_layout: limits
+                            .max_descriptor_set_storage_buffers_dynamic,
                         max_color_attachments: limits.max_color_attachments,
                         max_texture_dimension_1d: limits.max_image_dimension1_d,
                         max_texture_dimension_2d: limits.max_image_dimension2_d,

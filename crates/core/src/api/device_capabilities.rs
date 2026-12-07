@@ -344,10 +344,10 @@ pub struct DeviceLimits {
     /// Shared descriptor-table ceilings for one pipeline layout, when the
     /// backend exposes this model. Arrays consume their declared capacity.
     pub descriptor_table_limits: Option<DescriptorTableLimits>,
-    /// Upper bound on dynamic uniform buffer slots in one pipeline layout.
+    /// Upper bound on dynamic uniform buffer descriptors in one pipeline layout.
     /// Mixed layouts can have tighter limits. Zero means unreported.
     pub max_dynamic_uniform_buffers_per_pipeline_layout: u32,
-    /// Upper bound on dynamic storage buffer slots in one pipeline layout.
+    /// Upper bound on dynamic storage buffer descriptors in one pipeline layout.
     /// Mixed layouts can have tighter limits. Zero means unreported.
     pub max_dynamic_storage_buffers_per_pipeline_layout: u32,
     /// Maximum number of color slots in a raster pass or pipeline target

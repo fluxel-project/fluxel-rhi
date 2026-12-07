@@ -264,6 +264,123 @@ fn device_capacity_requests_use_native_basic_limits() {
 }
 
 #[test]
+fn dynamic_descriptor_limits_are_reported_and_applied_across_groups() {
+    let instance = VulkanInstance::new().unwrap().instance().unwrap();
+    let adapter = instance.enumerate().unwrap()[0].id;
+    let request = || DeviceRequest {
+        adapter,
+        required_features: vec![],
+    };
+    let device = block_on(instance.open(request())).unwrap();
+    let limits = device.capabilities().limits;
+    for (binding, max, capacity) in [
+        (
+            BindingType::UniformBuffer {
+                dynamic_offset: true,
+                min_size: 16,
+            },
+            limits.max_dynamic_uniform_buffers_per_pipeline_layout,
+            DeviceCapacity::DynamicUniformBuffersPerPipelineLayout as fn(u32) -> DeviceCapacity,
+        ),
+        (
+            BindingType::StorageBuffer {
+                dynamic_offset: true,
+                min_size: 16,
+                access: StorageAccess::Read,
+            },
+            limits.max_dynamic_storage_buffers_per_pipeline_layout,
+            DeviceCapacity::DynamicStorageBuffersPerPipelineLayout,
+        ),
+    ] {
+        assert!(max != 0);
+        block_on(instance.open_with_capacities(request(), &[capacity(max)])).unwrap();
+        if let Some(over) = max.checked_add(1) {
+            assert!(matches!(
+                block_on(instance.open_with_capacities(request(), &[capacity(over)])),
+                Err(Error::Unsupported("requested device capacity"))
+            ));
+        }
+        eprintln!("Vulkan dynamic descriptor capacity: {:?}", capacity(max));
+
+        let make_group = |count| {
+            device
+                .create_bind_group_layout(&BindGroupLayoutDesc {
+                    label: None,
+                    entries: (0..count)
+                        .map(|index| BindGroupLayoutEntry {
+                            binding: index,
+                            visibility: vec![ShaderStage::Compute],
+                            ty: binding.clone(),
+                            count: BindingCount::One,
+                            partially_bound: false,
+                            nonuniform_indexing: false,
+                        })
+                        .collect(),
+                })
+                .unwrap()
+        };
+        // Extremely large layouts are covered by the capacity query above.
+        // Materialize the boundary for devices with a bounded descriptor budget.
+        if max > 64 || max > limits.max_bindings_per_group {
+            eprintln!("Vulkan dynamic layout boundary not materialized for capacity {max}");
+            continue;
+        }
+        let full = make_group(max);
+        let extra = make_group(1);
+        device
+            .create_pipeline_layout(&PipelineLayoutDesc {
+                label: None,
+                groups: &[&full],
+                push_constants: &[],
+            })
+            .unwrap();
+        assert!(matches!(
+            device.create_pipeline_layout(&PipelineLayoutDesc {
+                label: None,
+                groups: &[&full, &extra],
+                push_constants: &[],
+            }),
+            Err(Error::InvalidRange)
+        ));
+        eprintln!(
+            "Vulkan dynamic layout accepted {max} descriptors and rejected {}",
+            max + 1
+        );
+        if device.capabilities().binding_arrays {
+            let array = device
+                .create_bind_group_layout(&BindGroupLayoutDesc {
+                    label: None,
+                    entries: vec![BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: vec![ShaderStage::Compute],
+                        ty: binding,
+                        count: BindingCount::Fixed(max),
+                        partially_bound: false,
+                        nonuniform_indexing: false,
+                    }],
+                })
+                .unwrap();
+            device
+                .create_pipeline_layout(&PipelineLayoutDesc {
+                    label: None,
+                    groups: &[&array],
+                    push_constants: &[],
+                })
+                .unwrap();
+            assert!(matches!(
+                device.create_pipeline_layout(&PipelineLayoutDesc {
+                    label: None,
+                    groups: &[&array, &extra],
+                    push_constants: &[],
+                }),
+                Err(Error::InvalidRange)
+            ));
+            eprintln!("Vulkan dynamic array of {max} consumes the full descriptor budget");
+        }
+    }
+}
+
+#[test]
 fn memory_observation_tracks_default_pool_buffer_lifetime() {
     let device = block_on(VulkanInstance::new().unwrap().open_default()).unwrap();
     let observation = device

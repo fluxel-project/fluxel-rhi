@@ -22,15 +22,20 @@ impl<B: ResourceBackend> Device<B> {
             let mut uniforms = 0usize;
             let mut storage = 0usize;
             for entry in desc.groups.iter().flat_map(|group| group.entries.iter()) {
+                let count = match entry.count {
+                    BindingCount::One => 1,
+                    BindingCount::Fixed(count)
+                    | BindingCount::RuntimeSized { max_count: count } => count as usize,
+                };
                 match entry.ty {
                     BindingType::UniformBuffer {
                         dynamic_offset: true,
                         ..
-                    } => uniforms += 1,
+                    } => uniforms = uniforms.saturating_add(count),
                     BindingType::StorageBuffer {
                         dynamic_offset: true,
                         ..
-                    } => storage += 1,
+                    } => storage = storage.saturating_add(count),
                     _ => {}
                 }
             }
