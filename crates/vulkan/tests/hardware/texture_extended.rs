@@ -523,6 +523,21 @@ fn multisample_resolve_readback() {
         color_read,
     )])
     .unwrap();
+    e.resolve_support(&array_region(&source, 1), &array_region(&destination, 1))
+        .unwrap();
+    assert_eq!(
+        e.resolve_support(&array_region(&destination, 1), &array_region(&source, 1)),
+        Err(Error::InvalidRange)
+    );
+    assert_eq!(
+        e.resolve_support(&array_region(&source, 1), &array_region(&destination, 2)),
+        Err(Error::InvalidRange)
+    );
+    let mut rejected = device.encoder(device.lanes()[0].id).unwrap();
+    assert_eq!(
+        rejected.resolve(array_region(&source, 1), array_region(&destination, 2)),
+        Err(Error::InvalidRange)
+    );
     e.resolve(array_region(&source, 1), array_region(&destination, 1))
         .unwrap();
     e.transition_resources(&[

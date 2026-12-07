@@ -710,6 +710,13 @@ impl fluxel_rhi_core::backend::CommandBackend for Vulkan {
     ) -> Result<()> {
         copy::resolve(e, src, dst)
     }
+    fn resolve_support(
+        e: &VulkanEncoder,
+        src: &api::TextureRegion<'_, Self>,
+        dst: &api::TextureRegion<'_, Self>,
+    ) -> Result<()> {
+        copy::resolve_support(e, src, dst)
+    }
 }
 
 impl fluxel_rhi_core::backend::ShaderBackend for Vulkan {

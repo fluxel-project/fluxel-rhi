@@ -503,13 +503,47 @@ pub(crate) fn resolve(
     src: api::TextureRegion<'_, super::super::Vulkan>,
     dst: api::TextureRegion<'_, super::super::Vulkan>,
 ) -> Result<()> {
-    if e.lane.ordinal != 0 {
-        return Err(Error::Unsupported("Vulkan resolve requires graphics queue"));
-    }
     // SAFETY: Core validates ownership and both images are retained below.
     let (s, d) = unsafe { (src.texture.native_ref(), dst.texture.native_ref()) };
-    image_region(s, &src)?;
-    image_region(d, &dst)?;
+    let region = prepare_resolve(e, s, &src, d, &dst)?;
+    // SAFETY: ResolveSrc/ResolveDst transitions establish GENERAL layout and the
+    // required memory dependency. Both images and regions are retained.
+    unsafe {
+        e.device.device.cmd_resolve_image(
+            e.command,
+            s.native(),
+            vk::ImageLayout::GENERAL,
+            d.native(),
+            vk::ImageLayout::GENERAL,
+            &[region],
+        );
+    }
+    e.textures.extend([s.clone(), d.clone()]);
+    Ok(())
+}
+
+pub(crate) fn resolve_support(
+    e: &VulkanEncoder,
+    src: &api::TextureRegion<'_, Vulkan>,
+    dst: &api::TextureRegion<'_, Vulkan>,
+) -> Result<()> {
+    // SAFETY: Core checked device ownership of both regions.
+    let (s, d) = unsafe { (src.texture.native_ref(), dst.texture.native_ref()) };
+    prepare_resolve(e, s, src, d, dst).map(|_| ())
+}
+
+fn prepare_resolve(
+    e: &VulkanEncoder,
+    s: &VulkanTexture,
+    src: &api::TextureRegion<'_, Vulkan>,
+    d: &VulkanTexture,
+    dst: &api::TextureRegion<'_, Vulkan>,
+) -> Result<vk::ImageResolve> {
+    if !super::lane_supports_graphics(e) {
+        return Err(Error::Unsupported("Vulkan resolve requires graphics queue"));
+    }
+    image_region(s, src)?;
+    image_region(d, dst)?;
     if s.desc().samples <= 1
         || d.desc().samples != 1
         || s.desc().format != d.desc().format
@@ -532,24 +566,25 @@ pub(crate) fn resolve(
     {
         return Err(Error::InvalidRange);
     }
-    let region = vk::ImageResolve::default()
-        .src_subresource(layers(s, &src))
-        .src_offset(offset(s, &src))
-        .dst_subresource(layers(d, &dst))
-        .dst_offset(offset(d, &dst))
-        .extent(extent(s, &src));
-    // SAFETY: ResolveSrc/ResolveDst transitions establish GENERAL layout and the
-    // required memory dependency. Both images and regions are retained.
-    unsafe {
-        e.device.device.cmd_resolve_image(
-            e.command,
-            s.native(),
-            vk::ImageLayout::GENERAL,
-            d.native(),
-            vk::ImageLayout::GENERAL,
-            &[region],
-        );
+    let native_format = resource::native_format(&e.device, d.desc().format)
+        .ok_or(Error::Unsupported("Vulkan resolve format"))?;
+    // SAFETY: the encoder retains the device and the selected physical device's instance.
+    let properties = unsafe {
+        e.device
+            .instance
+            .instance
+            .get_physical_device_format_properties(e.device.physical, native_format)
+    };
+    if !properties
+        .optimal_tiling_features
+        .contains(vk::FormatFeatureFlags::COLOR_ATTACHMENT)
+    {
+        return Err(Error::Unsupported("Vulkan resolve destination format"));
     }
-    e.textures.extend([s.clone(), d.clone()]);
-    Ok(())
+    Ok(vk::ImageResolve::default()
+        .src_subresource(layers(s, src))
+        .src_offset(offset(s, src))
+        .dst_subresource(layers(d, dst))
+        .dst_offset(offset(d, dst))
+        .extent(extent(s, src)))
 }
