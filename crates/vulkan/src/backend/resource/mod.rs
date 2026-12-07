@@ -388,7 +388,44 @@ pub(super) fn create_sampler(
     device: &VulkanDevice,
     desc: &api::SamplerDesc,
 ) -> Result<VulkanSampler> {
-    if desc.anisotropy == 0 {
+    let info = sampler_info(device, desc)?;
+    // SAFETY: all fields come from the supported sampler descriptor and the
+    // resulting handle is owned by the returned SamplerState.
+    let sampler = unsafe { device.0.device.create_sampler(&info, None) }.map_err(vk_error)?;
+    let int_border = match info.border_color {
+        vk::BorderColor::FLOAT_OPAQUE_BLACK => vk::BorderColor::INT_OPAQUE_BLACK,
+        vk::BorderColor::FLOAT_OPAQUE_WHITE => vk::BorderColor::INT_OPAQUE_WHITE,
+        _ => vk::BorderColor::INT_TRANSPARENT_BLACK,
+    };
+    // SAFETY: this is the same valid descriptor with the matching integer border color.
+    let integer_sampler = unsafe {
+        device
+            .0
+            .device
+            .create_sampler(&info.border_color(int_border), None)
+    }
+    .map_err(|error| {
+        // SAFETY: sampler has not escaped and has no references.
+        unsafe { device.0.device.destroy_sampler(sampler, None) };
+        vk_error(error)
+    })?;
+    Ok(VulkanSampler(Arc::new(SamplerState {
+        device: device.0.clone(),
+        sampler,
+        integer_sampler,
+        comparison: desc.compare.is_some(),
+    })))
+}
+
+fn sampler_info(
+    device: &VulkanDevice,
+    desc: &api::SamplerDesc,
+) -> Result<vk::SamplerCreateInfo<'static>> {
+    if desc.anisotropy == 0
+        || desc.lod.start.is_nan()
+        || desc.lod.end.is_nan()
+        || desc.lod.start > desc.lod.end
+    {
         return Err(Error::InvalidRange);
     }
     if desc.anisotropy > 1 {
@@ -427,7 +464,7 @@ pub(super) fn create_sampler(
         (false, Some(_)) => return Err(Error::InvalidState),
         (false, None) => vk::BorderColor::FLOAT_TRANSPARENT_BLACK,
     };
-    let info = vk::SamplerCreateInfo::default()
+    Ok(vk::SamplerCreateInfo::default()
         .mag_filter(filter(desc.mag_filter))
         .min_filter(filter(desc.min_filter))
         .mipmap_mode(if desc.mip_filter == api::FilterMode::Linear {
@@ -453,33 +490,7 @@ pub(super) fn create_sampler(
             api::CompareFunction::GreaterEqual => vk::CompareOp::GREATER_OR_EQUAL,
             api::CompareFunction::Always => vk::CompareOp::ALWAYS,
         })
-        .border_color(border);
-    // SAFETY: all fields come from the supported sampler descriptor and the
-    // resulting handle is owned by the returned SamplerState.
-    let sampler = unsafe { device.0.device.create_sampler(&info, None) }.map_err(vk_error)?;
-    let int_border = match border {
-        vk::BorderColor::FLOAT_OPAQUE_BLACK => vk::BorderColor::INT_OPAQUE_BLACK,
-        vk::BorderColor::FLOAT_OPAQUE_WHITE => vk::BorderColor::INT_OPAQUE_WHITE,
-        _ => vk::BorderColor::INT_TRANSPARENT_BLACK,
-    };
-    // SAFETY: this is the same valid descriptor with the matching integer border color.
-    let integer_sampler = unsafe {
-        device
-            .0
-            .device
-            .create_sampler(&info.border_color(int_border), None)
-    }
-    .map_err(|error| {
-        // SAFETY: sampler has not escaped and has no references.
-        unsafe { device.0.device.destroy_sampler(sampler, None) };
-        vk_error(error)
-    })?;
-    Ok(VulkanSampler(Arc::new(SamplerState {
-        device: device.0.clone(),
-        sampler,
-        integer_sampler,
-        comparison: desc.compare.is_some(),
-    })))
+        .border_color(border))
 }
 
 pub(super) fn image_type(dimension: api::TextureDimension) -> vk::ImageType {

@@ -106,6 +106,9 @@ impl fluxel_rhi_core::backend::ResourceBackend for Vulkan {
     ) -> Result<VulkanTextureView> {
         resource::create_volume_attachment_slice(device, texture, desc, depth_slice)
     }
+    fn sampler_support(device: &VulkanDevice, desc: &api::SamplerDesc) -> Result<()> {
+        super::sampler_info(device, desc).map(|_| ())
+    }
     fn create_sampler(device: &VulkanDevice, desc: &api::SamplerDesc) -> Result<VulkanSampler> {
         resource::create_sampler(device, desc)
     }

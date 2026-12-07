@@ -27,19 +27,45 @@ fn sampler_clamp_zero_integer_and_float_gpu() {
         .find(|l| l.class == LaneClass::Graphics)
         .unwrap()
         .id;
-    let sampler = device
-        .create_sampler(&SamplerDesc {
-            label: None,
-            address: [AddressMode::ClampToZero; 3],
-            mag_filter: FilterMode::Nearest,
-            min_filter: FilterMode::Nearest,
-            mip_filter: FilterMode::Nearest,
-            lod: 0.0..1.0,
-            anisotropy: 1,
-            compare: None,
-            border: None,
-        })
-        .unwrap();
+    let sampler_desc = SamplerDesc {
+        label: None,
+        address: [AddressMode::ClampToZero; 3],
+        mag_filter: FilterMode::Nearest,
+        min_filter: FilterMode::Nearest,
+        mip_filter: FilterMode::Nearest,
+        lod: 0.0..1.0,
+        anisotropy: 1,
+        compare: None,
+        border: None,
+    };
+    device.sampler_support(&sampler_desc).unwrap();
+    let sampler = device.create_sampler(&sampler_desc).unwrap();
+    for invalid in [
+        SamplerDesc {
+            lod: 2.0..1.0,
+            ..sampler_desc.clone()
+        },
+        SamplerDesc {
+            lod: 0.0..f32::NAN,
+            ..sampler_desc.clone()
+        },
+        SamplerDesc {
+            anisotropy: 0,
+            ..sampler_desc.clone()
+        },
+        SamplerDesc {
+            address: [
+                AddressMode::ClampToBorder,
+                AddressMode::ClampToZero,
+                AddressMode::ClampToZero,
+            ],
+            border: Some(BorderColor::OpaqueWhite),
+            ..sampler_desc.clone()
+        },
+    ] {
+        let expected = device.sampler_support(&invalid).unwrap_err();
+        assert!(matches!(device.create_sampler(&invalid), Err(actual) if actual == expected));
+    }
     let texture = device
         .create_texture(&TextureDesc {
             label: None,
