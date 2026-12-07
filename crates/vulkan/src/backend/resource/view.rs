@@ -2,13 +2,42 @@
 
 use super::*;
 
+const VIEW_ROLES: api::TextureUsage = api::TextureUsage::TEXTURE_BINDING
+    .union(api::TextureUsage::STORAGE_BINDING)
+    .union(api::TextureUsage::RENDER_ATTACHMENT);
+
+pub(super) fn texture_view_support(
+    device: &VulkanDevice,
+    texture: &VulkanTexture,
+    desc: &api::TextureViewDesc,
+) -> Result<()> {
+    inherited_view_info(device, texture, desc).map(|_| ())
+}
+
 pub(in crate::backend) fn create_view(
     device: &VulkanDevice,
     texture: &VulkanTexture,
     desc: &api::TextureViewDesc,
 ) -> Result<VulkanTextureView> {
-    let info = image_view_info(device, texture, desc)?;
+    let info = inherited_view_info(device, texture, desc)?;
     create_image_view(device, texture, desc, texture.0.desc.usage, &info)
+}
+
+fn inherited_view_info<'a>(
+    device: &VulkanDevice,
+    texture: &VulkanTexture,
+    desc: &api::TextureViewDesc,
+) -> Result<vk::ImageViewCreateInfo<'a>> {
+    let info = image_view_info(device, texture, desc)?;
+    let usage = texture.0.desc.usage;
+    if usage.0 & VIEW_ROLES.0 == 0 {
+        return Err(Error::Unsupported("Vulkan texture has no image view usage"));
+    }
+    // Ordinary views inherit image usage. With EXTENDED_USAGE, a compatible
+    // format may have supplied an image usage that this particular view lacks.
+    let native_usage = image_usage(usage, is_depth(texture.0.desc.format))?;
+    check_view_format_usage(device, info.format, native_usage)?;
+    Ok(info)
 }
 
 pub(in crate::backend) fn view_usage_support(
@@ -103,27 +132,21 @@ fn restricted_view_usage(
     format: vk::Format,
     usage: api::TextureUsage,
 ) -> Result<vk::ImageUsageFlags> {
-    let roles = api::TextureUsage::TEXTURE_BINDING
-        | api::TextureUsage::STORAGE_BINDING
-        | api::TextureUsage::RENDER_ATTACHMENT;
-    if usage.0 == 0 || !roles.contains(usage) || !texture.0.desc.usage.contains(usage) {
+    if usage.0 == 0 || !VIEW_ROLES.contains(usage) || !texture.0.desc.usage.contains(usage) {
         return Err(Error::InvalidState);
     }
     let mut native = vk::ImageUsageFlags::empty();
-    let mut required = vk::FormatFeatureFlags::empty();
     if usage.contains(api::TextureUsage::TEXTURE_BINDING) {
         if desc.aspects.0.count_ones() != 1 {
             return Err(Error::Unsupported("Vulkan sampled view aspect"));
         }
         native |= vk::ImageUsageFlags::SAMPLED;
-        required |= vk::FormatFeatureFlags::SAMPLED_IMAGE;
     }
     if usage.contains(api::TextureUsage::STORAGE_BINDING) {
         if texture.0.desc.samples != 1 {
             return Err(Error::Unsupported("Vulkan multisampled storage view"));
         }
         native |= vk::ImageUsageFlags::STORAGE;
-        required |= vk::FormatFeatureFlags::STORAGE_IMAGE;
     }
     if usage.contains(api::TextureUsage::RENDER_ATTACHMENT) {
         if !matches!(
@@ -135,10 +158,29 @@ fn restricted_view_usage(
         }
         if is_depth(desc.format) {
             native |= vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT;
-            required |= vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT;
         } else {
             native |= vk::ImageUsageFlags::COLOR_ATTACHMENT;
-            required |= vk::FormatFeatureFlags::COLOR_ATTACHMENT;
+        }
+    }
+    check_view_format_usage(device, format, native)?;
+    Ok(native)
+}
+
+fn check_view_format_usage(
+    device: &VulkanDevice,
+    format: vk::Format,
+    usage: vk::ImageUsageFlags,
+) -> Result<()> {
+    use vk::{FormatFeatureFlags as F, ImageUsageFlags as U};
+    let mut required = F::empty();
+    for (role, feature) in [
+        (U::SAMPLED, F::SAMPLED_IMAGE),
+        (U::STORAGE, F::STORAGE_IMAGE),
+        (U::COLOR_ATTACHMENT, F::COLOR_ATTACHMENT),
+        (U::DEPTH_STENCIL_ATTACHMENT, F::DEPTH_STENCIL_ATTACHMENT),
+    ] {
+        if usage.contains(role) {
+            required |= feature;
         }
     }
     // SAFETY: the device retains the instance and selected physical device.
@@ -153,7 +195,7 @@ fn restricted_view_usage(
     if !features.contains(required) {
         return Err(Error::Unsupported("Vulkan texture view format usage"));
     }
-    Ok(native)
+    Ok(())
 }
 
 fn image_view_info<'a>(
@@ -202,6 +244,16 @@ fn image_view_info<'a>(
         }
         _ => return Err(Error::Unsupported("Vulkan texture view dimension")),
     };
+    if texture.0.desc.samples != 1
+        && !matches!(
+            view_type,
+            vk::ImageViewType::TYPE_2D | vk::ImageViewType::TYPE_2D_ARRAY
+        )
+    {
+        return Err(Error::Unsupported(
+            "Vulkan multisampled texture view dimension",
+        ));
+    }
     let allowed = match desc.format {
         api::TextureFormat::Depth16Unorm
         | api::TextureFormat::Depth24Plus

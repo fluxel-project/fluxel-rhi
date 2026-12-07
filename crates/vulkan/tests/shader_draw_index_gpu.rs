@@ -129,18 +129,15 @@ fn run(index_format: Option<IndexFormat>) {
             view_formats: vec![],
         })
         .unwrap();
-    let view = device
-        .create_view(
-            &color,
-            &TextureViewDesc {
-                format: TextureFormat::Rgba8Unorm,
-                dimension: TextureViewDimension::D2,
-                aspects: TextureAspects::COLOR,
-                mips: 0..1,
-                layers: 0..1,
-            },
-        )
-        .unwrap();
+    let view_desc = TextureViewDesc {
+        format: TextureFormat::Rgba8Unorm,
+        dimension: TextureViewDimension::D2,
+        aspects: TextureAspects::COLOR,
+        mips: 0..1,
+        layers: 0..1,
+    };
+    device.texture_view_support(&color, &view_desc).unwrap();
+    let view = device.create_view(&color, &view_desc).unwrap();
     let words: &[u32] = if index_format.is_some() {
         // indexCount, instanceCount, firstIndex, vertexOffset, firstInstance
         &[3, 1, 0, 0, 0, 3, 1, 3, 0, 0]

@@ -44,6 +44,13 @@ impl fluxel_rhi_core::backend::ResourceBackend for Vulkan {
     fn texture_uses_native_transient_attachment(texture: &VulkanTexture) -> bool {
         texture.0.lazy_allocated
     }
+    fn texture_view_support(
+        device: &VulkanDevice,
+        texture: &VulkanTexture,
+        desc: &api::TextureViewDesc,
+    ) -> Result<()> {
+        super::view::texture_view_support(device, texture, desc)
+    }
     fn create_view(
         device: &VulkanDevice,
         texture: &VulkanTexture,

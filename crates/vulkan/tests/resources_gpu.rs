@@ -63,18 +63,32 @@ fn native_resource_variants() {
             Support::Supported(_)
         ));
         let texture = device.create_texture(&desc).unwrap();
-        device
-            .create_view(
-                &texture,
-                &TextureViewDesc {
-                    format: TextureFormat::Rgba8UnormSrgb,
-                    dimension: view,
-                    aspects: TextureAspects::COLOR,
-                    mips: 0..1,
-                    layers: 0..layers,
-                },
-            )
-            .unwrap();
+        let view_desc = TextureViewDesc {
+            format: TextureFormat::Rgba8UnormSrgb,
+            dimension: view,
+            aspects: TextureAspects::COLOR,
+            mips: 0..1,
+            layers: 0..layers,
+        };
+        device.texture_view_support(&texture, &view_desc).unwrap();
+        device.create_view(&texture, &view_desc).unwrap();
+        for invalid in [
+            TextureViewDesc {
+                layers: 0..(layers + 1),
+                ..view_desc.clone()
+            },
+            TextureViewDesc {
+                aspects: TextureAspects::DEPTH,
+                ..view_desc.clone()
+            },
+            TextureViewDesc {
+                format: TextureFormat::Rgba8Uint,
+                ..view_desc.clone()
+            },
+        ] {
+            let err = device.texture_view_support(&texture, &invalid).unwrap_err();
+            assert!(matches!(device.create_view(&texture, &invalid), Err(actual) if actual == err));
+        }
     }
     let large_uniform = BufferDesc {
         label: None,
@@ -98,20 +112,29 @@ fn native_resource_variants() {
         usage: TextureUsage::TEXTURE_BINDING | TextureUsage::STORAGE_BINDING,
         view_formats: vec![TextureFormat::Rgba8Unorm],
     };
+    let copy_only = device
+        .create_texture(&TextureDesc {
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsage::COPY_SRC | TextureUsage::COPY_DST,
+            view_formats: vec![],
+            ..srgb_storage.clone()
+        })
+        .unwrap();
+    let color_view = TextureViewDesc {
+        format: TextureFormat::Rgba8Unorm,
+        dimension: TextureViewDimension::D2,
+        aspects: TextureAspects::COLOR,
+        mips: 0..1,
+        layers: 0..1,
+    };
+    let err = device
+        .texture_view_support(&copy_only, &color_view)
+        .unwrap_err();
+    assert!(matches!(device.create_view(&copy_only, &color_view), Err(actual) if actual == err));
     if matches!(device.texture_support(&srgb_storage), Support::Supported(_)) {
         let texture = device.create_texture(&srgb_storage).unwrap();
-        device
-            .create_view(
-                &texture,
-                &TextureViewDesc {
-                    format: TextureFormat::Rgba8Unorm,
-                    dimension: TextureViewDimension::D2,
-                    aspects: TextureAspects::COLOR,
-                    mips: 0..1,
-                    layers: 0..1,
-                },
-            )
-            .unwrap();
+        device.texture_view_support(&texture, &color_view).unwrap();
+        device.create_view(&texture, &color_view).unwrap();
         let srgb_view = TextureViewDesc {
             format: TextureFormat::Rgba8UnormSrgb,
             dimension: TextureViewDimension::D2,
@@ -119,6 +142,10 @@ fn native_resource_variants() {
             mips: 0..1,
             layers: 0..1,
         };
+        let inherited = device.texture_view_support(&texture, &srgb_view);
+        let realized = device.create_view(&texture, &srgb_view).map(|_| ());
+        assert_eq!(inherited, realized);
+        eprintln!("ordinary sRGB view with inherited storage usage: {inherited:?}");
         device
             .texture_view_usage_support(&texture, &srgb_view, TextureUsage::TEXTURE_BINDING)
             .unwrap();
