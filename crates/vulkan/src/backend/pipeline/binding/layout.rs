@@ -51,11 +51,91 @@ pub(crate) fn create_group_layout(
     create_group_layout_variant(device, desc, &HashMap::new())
 }
 
+pub(crate) fn group_layout_support(
+    device: &VulkanDevice,
+    desc: &api::BindGroupLayoutDesc,
+) -> Result<()> {
+    let layout = prepare_layout(device, desc, &HashMap::new())?;
+    let mut flags = vk::DescriptorSetLayoutBindingFlagsCreateInfo::default();
+    layout.checked_info(device, &mut flags).map(|_| ())
+}
+
 pub(crate) fn create_group_layout_variant(
     device: &VulkanDevice,
     desc: &api::BindGroupLayoutDesc,
     modes: &HashMap<u32, u8>,
 ) -> Result<VulkanBindGroupLayout> {
+    let prepared = prepare_layout(device, desc, modes)?;
+    let mut flags = vk::DescriptorSetLayoutBindingFlagsCreateInfo::default();
+    let info = prepared.checked_info(device, &mut flags)?;
+    // SAFETY: the prepared bindings and flags remain live through this
+    // synchronous call. DeviceState retains the native logical device.
+    let layout =
+        unsafe { device.0.device.create_descriptor_set_layout(&info, None) }.map_err(vk_error)?;
+    Ok(VulkanBindGroupLayout(Arc::new(GroupLayout {
+        device: device.0.clone(),
+        layout,
+        entries: Arc::from(desc.entries.clone()),
+        native_bindings: prepared.native_bindings,
+        sampler_mirrors: prepared.sampler_mirrors,
+        runtime_descriptor_count: prepared.runtime_descriptor_count,
+        runtime_dynamic_binding: prepared.runtime_dynamic_binding,
+    })))
+}
+
+struct PreparedLayout {
+    bindings: Vec<vk::DescriptorSetLayoutBinding<'static>>,
+    binding_flags: Vec<vk::DescriptorBindingFlags>,
+    native_bindings: HashMap<u32, u32>,
+    sampler_mirrors: HashMap<u32, u32>,
+    runtime_descriptor_count: Option<u32>,
+    runtime_dynamic_binding: Option<u32>,
+}
+
+impl PreparedLayout {
+    fn checked_info<'a>(
+        &'a self,
+        device: &VulkanDevice,
+        flags: &'a mut vk::DescriptorSetLayoutBindingFlagsCreateInfo<'a>,
+    ) -> Result<vk::DescriptorSetLayoutCreateInfo<'a>> {
+        *flags = vk::DescriptorSetLayoutBindingFlagsCreateInfo::default()
+            .binding_flags(&self.binding_flags);
+        let info = vk::DescriptorSetLayoutCreateInfo::default()
+            .bindings(&self.bindings)
+            .push_next(flags);
+        let mut support = vk::DescriptorSetLayoutSupport::default();
+        let mut variable_support = vk::DescriptorSetVariableDescriptorCountLayoutSupport::default();
+        let variable_count = self
+            .runtime_descriptor_count
+            .filter(|_| self.runtime_dynamic_binding.is_none());
+        if variable_count.is_some() {
+            support = support.push_next(&mut variable_support);
+        }
+        // SAFETY: the create-info arrays and both output structures remain live
+        // through the synchronous Vulkan query.
+        unsafe {
+            device
+                .0
+                .device
+                .get_descriptor_set_layout_support(&info, &mut support)
+        };
+        let supported = support.supported == vk::TRUE;
+        if let Some(requested) = variable_count {
+            if !supported || variable_support.max_variable_descriptor_count < requested {
+                return Err(Error::Unsupported("Vulkan runtime descriptor-array layout"));
+            }
+        } else if !supported {
+            return Err(Error::Unsupported("Vulkan descriptor set layout limits"));
+        }
+        Ok(info)
+    }
+}
+
+fn prepare_layout(
+    device: &VulkanDevice,
+    desc: &api::BindGroupLayoutDesc,
+    modes: &HashMap<u32, u8>,
+) -> Result<PreparedLayout> {
     let runtime_descriptor_count = desc.entries.iter().find_map(|entry| match entry.count {
         api::BindingCount::RuntimeSized { max_count } => Some(max_count),
         _ => None,
@@ -140,38 +220,14 @@ pub(crate) fn create_group_layout_variant(
     let mut ordered: Vec<_> = bindings.into_iter().zip(binding_flags).collect();
     ordered.sort_by_key(|(binding, _)| binding.binding);
     let (bindings, binding_flags): (Vec<_>, Vec<_>) = ordered.into_iter().unzip();
-    let mut flags =
-        vk::DescriptorSetLayoutBindingFlagsCreateInfo::default().binding_flags(&binding_flags);
-    if runtime_descriptor_count.is_some() && runtime_dynamic_binding.is_none() {
-        ensure_runtime_array_layout_supported(device, &bindings, &mut flags)?;
-    }
-    let info = vk::DescriptorSetLayoutCreateInfo::default()
-        .bindings(&bindings)
-        .push_next(&mut flags);
-    let mut support = vk::DescriptorSetLayoutSupport::default();
-    // SAFETY: the complete create-info and output are live for the query.
-    unsafe {
-        device
-            .0
-            .device
-            .get_descriptor_set_layout_support(&info, &mut support)
-    };
-    if support.supported != vk::TRUE {
-        return Err(Error::Unsupported("Vulkan descriptor set layout limits"));
-    }
-    // SAFETY: `bindings` and the matching binding-flag chain remain alive for
-    // this synchronous call. DeviceState retains the native logical device.
-    let layout =
-        unsafe { device.0.device.create_descriptor_set_layout(&info, None) }.map_err(vk_error)?;
-    Ok(VulkanBindGroupLayout(Arc::new(GroupLayout {
-        device: device.0.clone(),
-        layout,
-        entries: Arc::from(desc.entries.clone()),
+    Ok(PreparedLayout {
+        bindings,
+        binding_flags,
         native_bindings,
         sampler_mirrors,
         runtime_descriptor_count,
         runtime_dynamic_binding,
-    })))
+    })
 }
 
 fn create_layout_binding(
@@ -246,38 +302,6 @@ fn create_layout_binding(
         .descriptor_type(dtype(&entry.ty)?)
         .descriptor_count(descriptor_count)
         .stage_flags(stages(&entry.visibility)?))
-}
-
-fn ensure_runtime_array_layout_supported(
-    device: &VulkanDevice,
-    bindings: &[vk::DescriptorSetLayoutBinding<'_>],
-    binding_flags: &mut vk::DescriptorSetLayoutBindingFlagsCreateInfo<'_>,
-) -> Result<()> {
-    let requested = bindings
-        .last()
-        .map(|binding| binding.descriptor_count)
-        .ok_or(Error::InvalidState)?;
-    let info = vk::DescriptorSetLayoutCreateInfo::default()
-        .bindings(bindings)
-        .push_next(binding_flags);
-    let mut variable_support = vk::DescriptorSetVariableDescriptorCountLayoutSupport::default();
-    let supported = {
-        let mut support =
-            vk::DescriptorSetLayoutSupport::default().push_next(&mut variable_support);
-        // SAFETY: the create-info borrows live binding arrays and the support
-        // output chain remains valid through this synchronous device query.
-        unsafe {
-            device
-                .0
-                .device
-                .get_descriptor_set_layout_support(&info, &mut support)
-        };
-        support.supported == vk::TRUE
-    };
-    if !supported || variable_support.max_variable_descriptor_count < requested {
-        return Err(Error::Unsupported("Vulkan runtime descriptor-array layout"));
-    }
-    Ok(())
 }
 
 fn dtype(ty: &api::BindingType) -> Result<vk::DescriptorType> {

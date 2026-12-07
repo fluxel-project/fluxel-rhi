@@ -19,7 +19,7 @@ mod layout;
 mod variant;
 
 pub use layout::VulkanBindGroupLayout;
-pub(crate) use layout::{create_group_layout, create_group_layout_variant};
+pub(crate) use layout::{create_group_layout, create_group_layout_variant, group_layout_support};
 
 #[derive(Clone)]
 pub struct VulkanBindGroup(Arc<Group>);

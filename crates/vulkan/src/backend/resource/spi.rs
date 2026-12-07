@@ -109,6 +109,12 @@ impl fluxel_rhi_core::backend::ResourceBackend for Vulkan {
     fn create_sampler(device: &VulkanDevice, desc: &api::SamplerDesc) -> Result<VulkanSampler> {
         resource::create_sampler(device, desc)
     }
+    fn bind_group_layout_support(
+        device: &VulkanDevice,
+        desc: &api::BindGroupLayoutDesc,
+    ) -> Result<()> {
+        pipeline::group_layout_support(device, desc)
+    }
     fn create_bind_group_layout(
         device: &VulkanDevice,
         desc: &api::BindGroupLayoutDesc,

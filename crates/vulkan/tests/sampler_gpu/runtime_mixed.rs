@@ -110,60 +110,70 @@ fn runtime_mixed_sampler_clamp_zero_gpu() {
             memory: MemoryClass::Readback,
         })
         .unwrap();
-    let group_layout = device
-        .create_bind_group_layout(&BindGroupLayoutDesc {
-            label: None,
-            entries: vec![
-                BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: vec![ShaderStage::Compute],
-                    ty: BindingType::SampledTexture {
-                        sample: TextureSampleType::Uint,
-                        dimension: TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: BindingCount::One,
-                    partially_bound: false,
-                    nonuniform_indexing: false,
+    let layout_desc = BindGroupLayoutDesc {
+        label: None,
+        entries: vec![
+            BindGroupLayoutEntry {
+                binding: 1,
+                visibility: vec![ShaderStage::Compute],
+                ty: BindingType::SampledTexture {
+                    sample: TextureSampleType::Uint,
+                    dimension: TextureViewDimension::D2,
+                    multisampled: false,
                 },
-                BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: vec![ShaderStage::Compute],
-                    ty: BindingType::SampledTexture {
-                        sample: TextureSampleType::Float,
-                        dimension: TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: BindingCount::One,
-                    partially_bound: false,
-                    nonuniform_indexing: false,
+                count: BindingCount::One,
+                partially_bound: false,
+                nonuniform_indexing: false,
+            },
+            BindGroupLayoutEntry {
+                binding: 2,
+                visibility: vec![ShaderStage::Compute],
+                ty: BindingType::SampledTexture {
+                    sample: TextureSampleType::Float,
+                    dimension: TextureViewDimension::D2,
+                    multisampled: false,
                 },
-                BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: vec![ShaderStage::Compute],
-                    ty: BindingType::StorageBuffer {
-                        dynamic_offset: false,
-                        min_size: 16,
-                        access: StorageAccess::ReadWrite,
-                    },
-                    count: BindingCount::One,
-                    partially_bound: false,
-                    nonuniform_indexing: false,
+                count: BindingCount::One,
+                partially_bound: false,
+                nonuniform_indexing: false,
+            },
+            BindGroupLayoutEntry {
+                binding: 3,
+                visibility: vec![ShaderStage::Compute],
+                ty: BindingType::StorageBuffer {
+                    dynamic_offset: false,
+                    min_size: 16,
+                    access: StorageAccess::ReadWrite,
                 },
-                BindGroupLayoutEntry {
-                    binding: 7,
-                    visibility: vec![ShaderStage::Compute],
-                    ty: BindingType::Sampler {
-                        filtering: false,
-                        comparison: false,
-                    },
-                    count: BindingCount::RuntimeSized { max_count: 4 },
-                    partially_bound: false,
-                    nonuniform_indexing: true,
+                count: BindingCount::One,
+                partially_bound: false,
+                nonuniform_indexing: false,
+            },
+            BindGroupLayoutEntry {
+                binding: 7,
+                visibility: vec![ShaderStage::Compute],
+                ty: BindingType::Sampler {
+                    filtering: false,
+                    comparison: false,
                 },
-            ],
-        })
-        .unwrap();
+                count: BindingCount::RuntimeSized { max_count: 4 },
+                partially_bound: false,
+                nonuniform_indexing: true,
+            },
+        ],
+    };
+    device.bind_group_layout_support(&layout_desc).unwrap();
+    let group_layout = device.create_bind_group_layout(&layout_desc).unwrap();
+    let mut invalid = layout_desc;
+    invalid.entries.last_mut().unwrap().count = BindingCount::RuntimeSized { max_count: 0 };
+    assert_eq!(
+        device.bind_group_layout_support(&invalid),
+        Err(Error::InvalidRange)
+    );
+    assert!(matches!(
+        device.create_bind_group_layout(&invalid),
+        Err(Error::InvalidRange)
+    ));
     let group = device
         .create_bind_group(&BindGroupDesc {
             label: None,
