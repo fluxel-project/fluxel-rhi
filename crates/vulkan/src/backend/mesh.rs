@@ -11,13 +11,23 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[path = "mesh/limits.rs"]
+mod limits;
+pub(super) use limits::{shader_limits, workgroup_limits};
+
 pub(crate) struct MeshDevice {
     loader: ash::ext::mesh_shader::Device,
     pub(super) task: bool,
     mesh_count: [u32; 3],
     mesh_total: u32,
+    mesh_size: [u32; 3],
+    mesh_invocations: u32,
+    mesh_output_vertices: u32,
+    mesh_output_primitives: u32,
     task_count: [u32; 3],
     task_total: u32,
+    task_size: [u32; 3],
+    task_invocations: u32,
 }
 impl MeshDevice {
     pub(crate) fn new(
@@ -31,11 +41,18 @@ impl MeshDevice {
             task,
             mesh_count: p.max_mesh_work_group_count,
             mesh_total: p.max_mesh_work_group_total_count,
+            mesh_size: p.max_mesh_work_group_size,
+            mesh_invocations: p.max_mesh_work_group_invocations,
+            mesh_output_vertices: p.max_mesh_output_vertices,
+            mesh_output_primitives: p.max_mesh_output_primitives,
             task_count: p.max_task_work_group_count,
             task_total: p.max_task_work_group_total_count,
+            task_size: p.max_task_work_group_size,
+            task_invocations: p.max_task_work_group_invocations,
         }
     }
 }
+
 #[derive(Clone)]
 pub struct VulkanMeshPipeline(Arc<MeshPipeline>);
 struct MeshPipeline {
@@ -146,12 +163,7 @@ impl fluxel_rhi_core::backend::MeshOps<Vulkan> for Mesh {
         } else {
             (m.mesh_count, m.mesh_total)
         };
-        if groups.iter().zip(limit).any(|(v, l)| *v > l)
-            || groups
-                .iter()
-                .try_fold(1u64, |n, v| n.checked_mul(u64::from(*v)))
-                .is_none_or(|n| n > u64::from(total))
-        {
+        if !limits::dispatch_is_valid(groups, limit, total) {
             return Err(Error::InvalidRange);
         }
         // SAFETY: feature enabled, active mesh pipeline and validated group limits.
@@ -279,6 +291,10 @@ fn topology_matches(topology: api::PrimitiveTopology, output_mode: u32) -> bool 
 #[path = "../tests/backend/mesh/topology_tests.rs"]
 mod topology_tests;
 
+#[cfg(test)]
+#[path = "../tests/backend/mesh/limits_tests.rs"]
+mod limits_tests;
+
 fn create(
     device: &VulkanDevice,
     desc: &api::MeshPipelineDesc<Vulkan>,
@@ -373,6 +389,25 @@ fn create(
         .collect();
     let layout = base_layout.for_shaders(&shader_refs)?;
     let shaders = compile(&layout)?;
+    for ((stage, kind, _), (shader, _)) in stage_descs.iter().zip(&shaders) {
+        let (size, invocations, output) = match kind {
+            api::ShaderStage::Task => (mesh.task_size, mesh.task_invocations, None),
+            api::ShaderStage::Mesh => (
+                mesh.mesh_size,
+                mesh.mesh_invocations,
+                Some((mesh.mesh_output_vertices, mesh.mesh_output_primitives)),
+            ),
+            _ => continue,
+        };
+        limits::validate_shader(
+            shader.words(),
+            &stage.entry,
+            *kind,
+            size,
+            invocations,
+            output,
+        )?;
+    }
     let specs: Vec<_> = stage_descs
         .iter()
         .zip(&shaders)

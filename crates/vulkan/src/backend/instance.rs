@@ -1125,6 +1125,10 @@ impl InstanceBackend for Vulkan {
                         } else {
                             0
                         },
+                        mesh_workgroup_limits: mesh_available
+                            .then(|| super::mesh::workgroup_limits(&mesh_properties, task_available)),
+                        mesh_shader_limits: mesh_available
+                            .then(|| super::mesh::shader_limits(&mesh_properties, task_available)),
                         uniform_offset_alignment: limits.min_uniform_buffer_offset_alignment,
                         max_uniform_buffer_binding_size: u64::from(limits.max_uniform_buffer_range),
                         storage_offset_alignment: limits.min_storage_buffer_offset_alignment,

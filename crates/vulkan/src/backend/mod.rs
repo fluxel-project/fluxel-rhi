@@ -66,6 +66,7 @@ mod resource;
 mod secondary;
 mod shader;
 mod shader_memory_decorations;
+mod shader_mesh_execution;
 mod sparse;
 mod submit;
 mod surface;

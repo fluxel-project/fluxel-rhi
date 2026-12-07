@@ -388,6 +388,9 @@ pub struct DeviceLimits {
     pub max_mesh_workgroup_total_count: u32,
     /// Uniform ceiling for each axis of an outer mesh dispatch. Zero is unreported.
     pub max_mesh_workgroups_per_dimension: u32,
+    /// Stage-specific workgroup limits when the backend reports native axes.
+    /// A pipeline with a task stage uses its task dispatch limits.
+    pub mesh_workgroup_limits: Option<MeshWorkgroupLimits>,
     /// Shader declaration and payload limits for the mesh/task stages.
     pub mesh_shader_limits: Option<MeshShaderLimits>,
     /// Maximum total number of ray-generation invocations in one trace.
@@ -404,6 +407,24 @@ pub struct DeviceLimits {
     /// Zero leaves this limit to backend descriptor admission.
     pub max_uniform_buffer_binding_size: u64,
     pub storage_offset_alignment: u64,
+}
+
+/// Native mesh and optional task workgroup limits for this device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeshWorkgroupLimits {
+    pub mesh: MeshWorkgroupLimitsPerStage,
+    pub task: Option<MeshWorkgroupLimitsPerStage>,
+}
+
+/// Dispatch and shader workgroup limits for one mesh or task stage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeshWorkgroupLimitsPerStage {
+    /// Maximum workgroups along each axis of a direct dispatch.
+    pub dispatch_count: [u32; 3],
+    /// Maximum total workgroups in a direct dispatch.
+    pub dispatch_total: u32,
+    /// Maximum shader invocations along each axis of a local workgroup.
+    pub local_size: [u32; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

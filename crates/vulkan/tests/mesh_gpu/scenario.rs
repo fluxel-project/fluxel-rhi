@@ -37,6 +37,28 @@ pub(super) fn exercise(dispatch: Dispatch, task: bool) {
         eprintln!("SKIP: mesh shader tier unavailable");
         return;
     }
+    let limits = d.capabilities().limits;
+    let workgroups = limits
+        .mesh_workgroup_limits
+        .expect("native mesh workgroup limits");
+    let shader_limits = limits
+        .mesh_shader_limits
+        .expect("native mesh shader limits");
+    let stage_limits = if task {
+        let Some(task_limits) = workgroups.task else {
+            eprintln!("SKIP: task shader unavailable");
+            return;
+        };
+        assert!(shader_limits.max_task_workgroup_invocations > 0);
+        task_limits
+    } else {
+        assert!(shader_limits.max_mesh_workgroup_invocations > 0);
+        assert!(shader_limits.max_mesh_output_primitives > 0);
+        workgroups.mesh
+    };
+    if dispatch == Dispatch::Direct {
+        eprintln!("Vulkan mesh fixture task={task}: {stage_limits:?}");
+    }
     let lane = d
         .lanes()
         .iter()
@@ -631,23 +653,31 @@ pub(super) fn exercise(dispatch: Dispatch, task: bool) {
             depth_read_only: false,
             stencil_read_only: false,
         };
-        let mut pass = e
-            .begin_raster(&RasterPassDesc {
-                label: None,
-                colors: &attachments,
-                depth_stencil: Some(depth_attachment),
-                render_area: Rect {
-                    x: 0,
-                    y: 0,
-                    width: 16,
-                    height: 16,
-                },
-                multiview_mask: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                secondary_inheritance: None,
-            })
-            .unwrap();
+        let pass_desc = RasterPassDesc {
+            label: None,
+            colors: &attachments,
+            depth_stencil: Some(depth_attachment),
+            render_area: Rect {
+                x: 0,
+                y: 0,
+                width: 16,
+                height: 16,
+            },
+            multiview_mask: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            secondary_inheritance: None,
+        };
+        if dispatch == Dispatch::Direct {
+            super::direct::reject_over_limit_dispatches(
+                &d,
+                lane,
+                &pass_desc,
+                &pipeline,
+                stage_limits,
+            );
+        }
+        let mut pass = e.begin_raster(&pass_desc).unwrap();
         pass.viewport(Viewport {
             x: 0.0,
             y: 0.0,
@@ -671,7 +701,10 @@ pub(super) fn exercise(dispatch: Dispatch, task: bool) {
             .push_constants(&mut pass, StageMask::MESH, 0, &1.0f32.to_le_bytes())
             .unwrap();
         match dispatch {
-            Dispatch::Direct => mesh.dispatch(&mut pass, [1, 1, 1]).unwrap(),
+            Dispatch::Direct => {
+                mesh.dispatch(&mut pass, [0, 1, 1]).unwrap();
+                mesh.dispatch(&mut pass, [1, 1, 1]).unwrap();
+            }
             Dispatch::Indirect => mesh.dispatch_indirect(&mut pass, &args, 0).unwrap(),
             Dispatch::Multi => mesh
                 .dispatch_indirect_multi(&mut pass, &args, 16, 2)

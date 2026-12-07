@@ -63,52 +63,8 @@ impl VulkanShader {
 // output topology. Vulkan has no input-assembly topology state for mesh
 // pipelines, so the public descriptor must be checked against this mode.
 fn mesh_output_mode(words: &[u32], entry: &str) -> Option<u32> {
-    if words.len() < 5 || words[0] != 0x0723_0203 {
-        return None;
-    }
-    let mut selected = None;
-    let mut offset = 5;
-    while offset < words.len() {
-        let header = words[offset];
-        let count = (header >> 16) as usize;
-        if count == 0 || offset.checked_add(count)? > words.len() {
-            return None;
-        }
-        let instruction = &words[offset..offset + count];
-        if header & 0xffff == 15 && count >= 4 && instruction[1] == 5365 {
-            let name = instruction[3..]
-                .iter()
-                .flat_map(|word| word.to_le_bytes())
-                .take_while(|byte| *byte != 0)
-                .collect::<Vec<_>>();
-            if name == entry.as_bytes() {
-                selected = Some(instruction[2]);
-            }
-        }
-        offset += count;
-    }
-    let id = selected?;
-    offset = 5;
-    let mut mode = None;
-    while offset < words.len() {
-        let header = words[offset];
-        let count = (header >> 16) as usize;
-        if count == 0 || offset.checked_add(count)? > words.len() {
-            return None;
-        }
-        let instruction = &words[offset..offset + count];
-        if header & 0xffff == 16
-            && count >= 3
-            && instruction[1] == id
-            && matches!(instruction[2], 27 | 5269 | 5298)
-        {
-            if mode.replace(instruction[2]).is_some() {
-                return None;
-            }
-        }
-        offset += count;
-    }
-    mode
+    super::shader_mesh_execution::mesh_execution_modes(words, entry, api::ShaderStage::Mesh)?
+        .topology
 }
 
 #[cfg(test)]

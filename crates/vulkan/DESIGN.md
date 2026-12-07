@@ -199,6 +199,18 @@ Core device limits expose the selected Vulkan adapter's image dimensions,
 vertex input stride, compute invocation and shared-memory budgets, and uniform
 binding range. Image format support and exact pipeline admission still apply.
 
+Dynamic buffer descriptor limits count all declared array elements across
+the pipeline layout. Ordinary and dynamic buffers share the per-stage limit
+for their descriptor class. Acceleration builds publish the geometry count,
+the BLAS-wide primitive count, and the TLAS instance count when enabled.
+
+Mesh devices publish separate task and mesh dispatch axes, workgroup totals,
+and shader declaration limits. Direct dispatch selects the native bounds of
+the outermost stage in the bound pipeline. Pipeline admission checks literal
+SPIR-V workgroup sizes and mesh output counts. Vulkan validates specialized
+workgroup sizes and native payload and output layout constraints during
+pipeline creation.
+
 The public route includes graphics and compute, multiple render targets,
 indirect drawing and dispatch, queries, secondary recording, clears/resolves,
 pipeline caches, mapping, placed memory, and native interop. Descriptor
