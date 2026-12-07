@@ -1083,6 +1083,11 @@ impl InstanceBackend for Vulkan {
                         }])
                     },
                     limits: DeviceLimits {
+                        // The Vulkan AS property values fit u32 by specification.
+                        // The probe leaves them zero when acceleration is unavailable.
+                        max_blas_primitive_count: ray_support.max_primitive_count as u32,
+                        max_blas_geometry_count: ray_support.max_geometry_count as u32,
+                        max_tlas_instance_count: ray_support.max_instance_count as u32,
                         max_ray_dispatch_count: if ray_pipeline {
                             ray_support.max_dispatch_invocations
                         } else {

@@ -12,6 +12,10 @@ pub(crate) mod retention;
 mod trace;
 pub(crate) use retention::RecordedRayOp;
 
+#[cfg(test)]
+#[path = "../../tests/backend/ray/limits.rs"]
+mod limits;
+
 mod pipeline;
 #[cfg(all(test, windows, feature = "hardware-tests"))]
 #[path = "../../tests/backend/ray/retention_gpu.rs"]

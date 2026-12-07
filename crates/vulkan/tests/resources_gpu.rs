@@ -381,6 +381,47 @@ fn dynamic_descriptor_limits_are_reported_and_applied_across_groups() {
 }
 
 #[test]
+fn acceleration_capacity_requests_use_native_build_limits() {
+    let instance = VulkanInstance::new().unwrap().instance().unwrap();
+    let adapter = instance.enumerate().unwrap()[0].id;
+    let request = || DeviceRequest {
+        adapter,
+        required_features: vec![],
+    };
+    let device = block_on(instance.open(request())).unwrap();
+    let limits = device.capabilities().limits;
+    let counts = [
+        limits.max_blas_primitive_count,
+        limits.max_blas_geometry_count,
+        limits.max_tlas_instance_count,
+    ];
+    if !device.capabilities().acceleration_structure {
+        assert_eq!(counts, [0; 3]);
+        eprintln!("Vulkan acceleration support unavailable; confirmed zero build limits");
+        return;
+    }
+    assert!(counts.iter().all(|count| *count != 0));
+    let capacity: [fn(u32) -> DeviceCapacity; 3] = [
+        DeviceCapacity::BlasPrimitiveCount,
+        DeviceCapacity::BlasGeometryCount,
+        DeviceCapacity::TlasInstanceCount,
+    ];
+    let exact = std::array::from_fn::<_, 3, _>(|index| capacity[index](counts[index]));
+    block_on(instance.open_with_capacities(request(), &exact)).unwrap();
+    for (count, capacity) in counts.into_iter().zip(capacity) {
+        if let Some(over) = count.checked_add(1) {
+            let above = capacity(over);
+            assert!(matches!(
+                block_on(instance.open_with_capacities(request(), &[above])),
+                Err(Error::Unsupported("requested device capacity"))
+            ));
+            eprintln!("Vulkan rejected acceleration requirement {above:?}");
+        }
+    }
+    eprintln!("Vulkan accepted acceleration requirements {exact:?}");
+}
+
+#[test]
 fn memory_observation_tracks_default_pool_buffer_lifetime() {
     let device = block_on(VulkanInstance::new().unwrap().open_default()).unwrap();
     let observation = device

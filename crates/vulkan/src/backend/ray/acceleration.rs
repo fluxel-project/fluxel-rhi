@@ -90,15 +90,7 @@ fn sizes_for_inputs(
         .ok_or(Error::Unsupported("Vulkan acceleration structures"))?
         .acceleration;
     let support = device.0.ray_support;
-    let total = input
-        .counts
-        .iter()
-        .try_fold(0u64, |sum, &count| sum.checked_add(u64::from(count)))
-        .ok_or(Error::InvalidRange)?;
-    if (input.top && total > support.max_instance_count)
-        || (!input.top
-            && (input.geometries.len() as u64 > support.max_geometry_count
-                || total > support.max_primitive_count))
+    if !within_native_limits(input.top, input.geometries.len(), &input.counts, support)
         || support.scratch_alignment == 0
     {
         return Err(Error::InvalidRange);
@@ -121,6 +113,30 @@ fn sizes_for_inputs(
         scratch_bytes: result.build_scratch_size.max(result.update_scratch_size),
         scratch_alignment: u64::from(device.0.ray_support.scratch_alignment),
     })
+}
+
+/// Checks the aggregate build bounds before passing the descriptor to Vulkan.
+///
+/// `maxPrimitiveCount` is a BLAS-wide budget, rather than a per-geometry
+/// limit: Vulkan counts triangles or AABBs across every BLAS geometry.
+pub(super) fn within_native_limits(
+    top: bool,
+    geometry_count: usize,
+    counts: &[u32],
+    support: super::probe::RaySupport,
+) -> bool {
+    let Some(total) = counts
+        .iter()
+        .try_fold(0u64, |sum, &count| sum.checked_add(u64::from(count)))
+    else {
+        return false;
+    };
+    if top {
+        total <= support.max_instance_count
+    } else {
+        u64::try_from(geometry_count).is_ok_and(|count| count <= support.max_geometry_count)
+            && total <= support.max_primitive_count
+    }
 }
 pub(crate) fn create(
     device: &VulkanDevice,
