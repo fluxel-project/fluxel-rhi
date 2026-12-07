@@ -430,6 +430,9 @@ impl Backend for Vulkan {
 
 impl fluxel_rhi_core::backend::PipelineBackend for Vulkan {
     type RasterPipelineFuture<'a> = cold_worker::ColdFuture<VulkanRasterPipeline>;
+    fn vertex_format_support(device: &VulkanDevice, format: api::VertexFormat) -> Result<()> {
+        pipeline::checked_vertex_format(device, format).map(|_| ())
+    }
     fn create_raster_pipeline<'a>(
         device: &'a VulkanDevice,
         desc: &'a api::RasterPipelineDesc<Self>,

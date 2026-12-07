@@ -11,7 +11,7 @@ use super::fixed::{
     validate_blends, validate_primitive,
 };
 use super::layout::{PushConstants, VulkanPipelineLayout};
-use super::vertex_format::vformat;
+use super::vertex_format::checked_format;
 use ash::vk;
 use fluxel_rhi_core::api::{self, Error, Result};
 use std::{ffi::CString, sync::Arc};
@@ -228,38 +228,15 @@ pub(crate) fn create_raster(
     if let Some(x) = fs {
         stages.push(x)
     };
-    let attributes: Vec<_> = desc
-        .vertex_buffers
-        .iter()
-        .enumerate()
-        .flat_map(|(b, v)| {
-            v.attributes
-                .iter()
-                .map(move |a| vk::VertexInputAttributeDescription {
-                    location: a.location,
-                    binding: b as u32,
-                    format: vformat(a.format).unwrap_or(vk::Format::UNDEFINED),
-                    offset: a.offset as u32,
-                })
-        })
-        .collect();
-    for attribute in &attributes {
-        if attribute.format == vk::Format::UNDEFINED {
-            return Err(Error::InvalidRange);
-        }
-        // SAFETY: the physical device and instance remain live through pipeline creation.
-        let properties = unsafe {
-            device
-                .0
-                .instance
-                .instance
-                .get_physical_device_format_properties(device.0.physical, attribute.format)
-        };
-        if !properties
-            .buffer_features
-            .contains(vk::FormatFeatureFlags::VERTEX_BUFFER)
-        {
-            return Err(Error::Unsupported("Vulkan device vertex format"));
+    let mut attributes = Vec::new();
+    for (binding, buffer) in desc.vertex_buffers.iter().enumerate() {
+        for attribute in &buffer.attributes {
+            attributes.push(vk::VertexInputAttributeDescription {
+                location: attribute.location,
+                binding: binding as u32,
+                format: checked_format(device, attribute.format)?,
+                offset: attribute.offset as u32,
+            });
         }
     }
     let bindings: Vec<_> = desc

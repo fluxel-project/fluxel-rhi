@@ -12,6 +12,11 @@ fn secondary_depth_bias_is_applied_and_reset_on_rebind() {
 
 fn check_depth_bias(use_secondary: bool) {
     let d = block_on(VulkanInstance::new().unwrap().open_default()).unwrap();
+    d.vertex_format_support(VertexFormat::Float32(3)).unwrap();
+    assert_eq!(
+        d.vertex_format_support(VertexFormat::Float32(0)),
+        Err(Error::InvalidRange)
+    );
     let lane = d
         .lanes()
         .iter()
@@ -55,72 +60,80 @@ fn check_depth_bias(use_secondary: bool) {
         depth_fail: StencilOperation::Keep,
         pass: StencilOperation::Keep,
     };
-    let pipeline = block_on(d.raster_pipeline_with_dynamic_depth_bias(
-        RasterPipelineDesc {
-            label: None,
-            layout,
-            vertex: PipelineStage {
-                module: vs,
-                entry: "vs_main".into(),
-                constants: vec![],
-            },
-            fragment: Some(PipelineStage {
-                module: ps,
-                entry: "ps_main".into(),
-                constants: vec![],
-            }),
-            vertex_buffers: vec![VertexBufferLayout {
-                stride: 24,
-                step_mode: VertexStepMode::Vertex,
-                attributes: vec![
-                    VertexAttribute {
-                        location: 0,
-                        offset: 0,
-                        format: VertexFormat::Float32(3),
-                    },
-                    VertexAttribute {
-                        location: 1,
-                        offset: 12,
-                        format: VertexFormat::Float32(3),
-                    },
-                ],
-            }],
-            color_targets: vec![Some(ColorTargetState {
-                format: TextureFormat::Rgba8Unorm,
-                blend: None,
-                write_mask: 15,
-            })],
-            primitive: PrimitiveState {
-                topology: PrimitiveTopology::TriangleList,
-                strip_index_format: None,
-                front_face: FrontFace::Ccw,
-                cull_mode: CullMode::None,
-                unclipped_depth: false,
-                polygon_mode: PolygonMode::Fill,
-                conservative: false,
-            },
-            depth_stencil: Some(DepthStencilState {
-                format: TextureFormat::Depth32Float,
-                depth_write_enabled: true,
-                depth_compare: CompareFunction::Less,
-                stencil_front: face,
-                stencil_back: face,
-                stencil_read_mask: 0,
-                stencil_write_mask: 0,
-                depth_bias_constant: 0,
-                depth_bias_slope_scale: 0.0,
-                depth_bias_clamp: 0.0,
-            }),
-            multisample: MultisampleState {
-                count: 1,
-                mask: u64::from(u32::MAX),
-                alpha_to_coverage_enabled: false,
-            },
-            multiview: None,
-            cache: None,
+    let pipeline_desc = RasterPipelineDesc {
+        label: None,
+        layout,
+        vertex: PipelineStage {
+            module: vs,
+            entry: "vs_main".into(),
+            constants: vec![],
         },
-        DynamicDepthBias::default(),
-    ))
+        fragment: Some(PipelineStage {
+            module: ps,
+            entry: "ps_main".into(),
+            constants: vec![],
+        }),
+        vertex_buffers: vec![VertexBufferLayout {
+            stride: 24,
+            step_mode: VertexStepMode::Vertex,
+            attributes: vec![
+                VertexAttribute {
+                    location: 0,
+                    offset: 0,
+                    format: VertexFormat::Float32(3),
+                },
+                VertexAttribute {
+                    location: 1,
+                    offset: 12,
+                    format: VertexFormat::Float32(3),
+                },
+            ],
+        }],
+        color_targets: vec![Some(ColorTargetState {
+            format: TextureFormat::Rgba8Unorm,
+            blend: None,
+            write_mask: 15,
+        })],
+        primitive: PrimitiveState {
+            topology: PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: FrontFace::Ccw,
+            cull_mode: CullMode::None,
+            unclipped_depth: false,
+            polygon_mode: PolygonMode::Fill,
+            conservative: false,
+        },
+        depth_stencil: Some(DepthStencilState {
+            format: TextureFormat::Depth32Float,
+            depth_write_enabled: true,
+            depth_compare: CompareFunction::Less,
+            stencil_front: face,
+            stencil_back: face,
+            stencil_read_mask: 0,
+            stencil_write_mask: 0,
+            depth_bias_constant: 0,
+            depth_bias_slope_scale: 0.0,
+            depth_bias_clamp: 0.0,
+        }),
+        multisample: MultisampleState {
+            count: 1,
+            mask: u64::from(u32::MAX),
+            alpha_to_coverage_enabled: false,
+        },
+        multiview: None,
+        cache: None,
+    };
+    if !use_secondary {
+        let mut invalid = pipeline_desc.clone();
+        invalid.vertex_buffers[0].attributes[0].format = VertexFormat::Float32(0);
+        assert!(matches!(
+            block_on(d.raster_pipeline(invalid)),
+            Err(Error::InvalidRange)
+        ));
+    }
+    let pipeline = block_on(
+        d.raster_pipeline_with_dynamic_depth_bias(pipeline_desc, DynamicDepthBias::default()),
+    )
     .unwrap();
     let color = d
         .create_texture(&TextureDesc {

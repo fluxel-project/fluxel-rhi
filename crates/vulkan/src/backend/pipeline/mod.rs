@@ -11,6 +11,7 @@ mod compute;
 pub(crate) mod descriptor_pool;
 pub(crate) mod fixed;
 mod vertex_format;
+pub(super) use vertex_format::checked_format as checked_vertex_format;
 pub(crate) use vertex_format::vformat as native_vertex_format;
 mod layout;
 mod raster;

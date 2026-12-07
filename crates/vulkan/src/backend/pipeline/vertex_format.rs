@@ -1,6 +1,30 @@
 //! Vulkan vertex attribute format mapping.
 use ash::vk;
-use fluxel_rhi_core::api;
+use fluxel_rhi_core::api::{self, Error, Result};
+
+use crate::backend::VulkanDevice;
+
+pub(in crate::backend) fn checked_format(
+    device: &VulkanDevice,
+    format: api::VertexFormat,
+) -> Result<vk::Format> {
+    let format = vformat(format).ok_or(Error::InvalidRange)?;
+    // SAFETY: the device retains the owning instance and selected physical device.
+    let properties = unsafe {
+        device
+            .0
+            .instance
+            .instance
+            .get_physical_device_format_properties(device.0.physical, format)
+    };
+    if !properties
+        .buffer_features
+        .contains(vk::FormatFeatureFlags::VERTEX_BUFFER)
+    {
+        return Err(Error::Unsupported("Vulkan device vertex format"));
+    }
+    Ok(format)
+}
 
 pub(crate) fn vformat(v: api::VertexFormat) -> Option<vk::Format> {
     match v {
