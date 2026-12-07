@@ -5,8 +5,8 @@ mod support;
 use fluxel_rhi_core::api::*;
 use fluxel_rhi_vulkan::{Vulkan, VulkanInstance};
 use raw_window_handle::{
-    RawDisplayHandle, RawWindowHandle, XcbDisplayHandle, XcbWindowHandle, XlibDisplayHandle,
-    XlibWindowHandle,
+    DisplayHandle, RawDisplayHandle, RawWindowHandle, WindowHandle, XcbDisplayHandle,
+    XcbWindowHandle, XlibDisplayHandle, XlibWindowHandle,
 };
 use std::{
     ffi::{c_char, c_int, c_ulong, c_void},
@@ -63,9 +63,9 @@ fn xlib_and_xcb_present() {
         XMapWindow(display, window);
         XFlush(display);
         let instance = VulkanInstance::new().unwrap();
-        let adapters = instance.instance().unwrap().enumerate().unwrap();
+        let core = instance.instance().unwrap();
+        let adapters = core.enumerate().unwrap();
         eprintln!("WSI test adapter: {}", adapters[0].name);
-        let device = block(instance.open_default()).unwrap();
         let connection = NonNull::new(XGetXCBConnection(display)).unwrap();
         let handles = [
             (
@@ -79,6 +79,22 @@ fn xlib_and_xcb_present() {
                 RawDisplayHandle::Xcb(XcbDisplayHandle::new(Some(connection), screen)),
             ),
         ];
+        for &(raw_window, raw_display) in &handles {
+            // Both borrowed handles are valid until the owned X11 window is destroyed below.
+            let target = (
+                WindowHandle::borrow_raw(raw_window),
+                DisplayHandle::borrow_raw(raw_display),
+            );
+            assert_eq!(
+                core.probe_surface(adapters[0].id, target),
+                Ok(SurfaceCompatibility::Compatible)
+            );
+        }
+        let device = block(core.open(DeviceRequest {
+            adapter: adapters[0].id,
+            required_features: vec![],
+        }))
+        .unwrap();
         for (raw_window, raw_display) in handles {
             let mut surface =
                 Vulkan::surface_from_raw_window_handle(&device, raw_window, raw_display).unwrap();

@@ -8,6 +8,23 @@
 use super::*;
 use fluxel_rhi_core::api::WaitRoute;
 
+pub(super) fn physical_adapter(instance: &InstanceState, ordinal: u64) -> Result<vk::PhysicalDevice> {
+    // SAFETY: the retained instance owns the physical device handles.
+    let physical = unsafe { instance.instance.enumerate_physical_devices() }.map_err(vk_error)?;
+    usize::try_from(ordinal)
+        .ok()
+        .and_then(|ordinal| physical.get(ordinal).copied())
+        .ok_or(Error::Unsupported("the requested Vulkan adapter"))
+}
+
+pub(super) fn graphics_family(instance: &InstanceState, physical: vk::PhysicalDevice) -> Option<u32> {
+    // SAFETY: the selected physical device was enumerated by this instance.
+    unsafe { instance.instance.get_physical_device_queue_family_properties(physical) }
+        .iter()
+        .position(|family| family.queue_flags.contains(vk::QueueFlags::GRAPHICS))
+        .map(|index| index as u32)
+}
+
 fn shader_atomic_float_extension_required(routes: [bool; 6]) -> bool {
     routes.into_iter().any(|enabled| enabled)
 }
@@ -69,28 +86,9 @@ impl InstanceBackend for Vulkan {
         request: &'a DeviceRequest,
     ) -> Self::OpenFuture<'a> {
         ready((|| {
-            // SAFETY: the instance remains retained throughout device opening.
-            let physical =
-                unsafe { instance.0.instance.enumerate_physical_devices() }.map_err(|error| {
-                    Error::Backend(format!(
-                        "Vulkan device-open physical enumeration: {error:?}"
-                    ))
-                })?;
-            let physical = physical
-                .get(request.adapter.ordinal as usize)
-                .copied()
-                .ok_or(Error::Unsupported("the requested Vulkan adapter"))?;
-            // SAFETY: the selected handle originated from this live instance;
-            // queue-family properties are copied out by the driver.
-            let family = unsafe {
-                instance
-                    .0
-                    .instance
-                    .get_physical_device_queue_family_properties(physical)
-            }
-            .iter()
-            .position(|f| f.queue_flags.contains(vk::QueueFlags::GRAPHICS))
-            .ok_or(Error::Unsupported("a Vulkan graphics queue"))? as u32;
+            let physical = physical_adapter(&instance.0, request.adapter.ordinal)?;
+            let family = graphics_family(&instance.0, physical)
+                .ok_or(Error::Unsupported("a Vulkan graphics queue"))?;
             let ray_support = super::ray::probe::probe(&instance.0.instance, physical)?;
             // SAFETY: extension enumeration and feature/property queries use the selected physical device.
             let device_extensions = unsafe {

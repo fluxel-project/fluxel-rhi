@@ -58,6 +58,12 @@ retains its loader dispatch table and outlives every logical device. Adapter
 enumeration and opening use the Core instance API; device creation chooses a
 graphics queue and, when available and requested, a compatible compute queue.
 
+The pre-device surface probe borrows a window and display pair, creates a
+temporary native surface, and checks the selected physical device's swapchain
+extension and the graphics queue family used by device opening. The query
+destroys that surface before returning. Device-bound creation still checks
+presentation support for the live target and its actual graphics family.
+
 The device records the features, extensions, limits, queue families, timestamp
 support, shader capabilities, and entry-point availability that it actually
 enabled. Capability reporting and shader admission read those recorded facts,
