@@ -827,6 +827,7 @@ impl InstanceBackend for Vulkan {
                     external_memory_handles,
                     external_semaphore_handles,
                     compute_family,
+                    compute_graphics: compute_info.queue_flags.contains(vk::QueueFlags::GRAPHICS),
                     compute_timestamp_bits: compute_info.timestamp_valid_bits,
                     compute_sparse_binding: sparse_queues.compute_binding,
                     graphics_sparse_binding: sparse_queues.graphics_binding,

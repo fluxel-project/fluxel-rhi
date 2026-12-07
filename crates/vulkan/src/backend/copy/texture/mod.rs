@@ -2,7 +2,7 @@
 
 mod region;
 
-use super::super::{VulkanBuffer, VulkanEncoder, resource};
+use super::super::{Vulkan, VulkanBuffer, VulkanEncoder, VulkanTexture, resource};
 use ash::vk;
 use fluxel_rhi_core::api::{self, Error, Result};
 use region::{buffer_region, extent, image_region, layers, offset};
@@ -14,41 +14,7 @@ pub(crate) fn copy_texture(
 ) -> Result<()> {
     // SAFETY: Core validates ownership and the encoder retains both images.
     let (s, d) = unsafe { (src.texture.native_ref(), dst.texture.native_ref()) };
-    image_region(s, &src)?;
-    image_region(d, &dst)?;
-    let sb = region::block(s.desc().format, src.aspect)?;
-    let db = region::block(d.desc().format, dst.aspect)?;
-    let formats_compatible = s.desc().format == d.desc().format
-        || (src.aspect == api::TextureAspects::COLOR
-            && dst.aspect == src.aspect
-            && sb.2 == db.2
-            && ((sb.0 == 1 && sb.1 == 1)
-                || (db.0 == 1 && db.1 == 1)
-                || (sb.0 == db.0 && sb.1 == db.1)));
-    let extents_compatible = src.extent[0].div_ceil(sb.0) == dst.extent[0].div_ceil(db.0)
-        && src.extent[1].div_ceil(sb.1) == dst.extent[1].div_ceil(db.1)
-        && src.extent[2] == dst.extent[2]
-        && ((sb.0, sb.1) != (db.0, db.1) || src.extent == dst.extent);
-    let dimensions_compatible = s.desc().dimension == d.desc().dimension
-        || e.device.maintenance5
-        || matches!(
-            (s.desc().dimension, d.desc().dimension),
-            (api::TextureDimension::D2, api::TextureDimension::D3)
-                | (api::TextureDimension::D3, api::TextureDimension::D2)
-        );
-    if !dimensions_compatible {
-        return Err(Error::Unsupported("Vulkan maintenance5 image type copy"));
-    }
-    if !s.desc().usage.contains(api::TextureUsage::COPY_SRC)
-        || !d.desc().usage.contains(api::TextureUsage::COPY_DST)
-        || !formats_compatible
-        || s.desc().samples != d.desc().samples
-        || !extents_compatible
-        || src.aspect != dst.aspect
-        || same_subresource(s, &src, d, &dst)
-    {
-        return Err(Error::InvalidRange);
-    }
+    validate_image_copy(e, s, &src, d, &dst)?;
     let region = vk::ImageCopy::default()
         .src_subresource(layers(s, &src))
         .src_offset(offset(s, &src))
@@ -105,6 +71,71 @@ pub(crate) fn copy_texture(
         );
     }
     e.textures.extend([s.clone(), d.clone()]);
+    Ok(())
+}
+
+pub(crate) fn copy_texture_support(
+    e: &VulkanEncoder,
+    src: &api::TextureRegion<'_, Vulkan>,
+    dst: &api::TextureRegion<'_, Vulkan>,
+) -> Result<()> {
+    // SAFETY: Core checked device ownership before querying this encoder.
+    let (s, d) = unsafe { (src.texture.native_ref(), dst.texture.native_ref()) };
+    validate_image_copy(e, s, src, d, dst)
+}
+
+fn validate_image_copy(
+    e: &VulkanEncoder,
+    s: &VulkanTexture,
+    src: &api::TextureRegion<'_, Vulkan>,
+    d: &VulkanTexture,
+    dst: &api::TextureRegion<'_, Vulkan>,
+) -> Result<()> {
+    image_region(s, src)?;
+    image_region(d, dst)?;
+    let sb = region::block(s.desc().format, src.aspect)?;
+    let db = region::block(d.desc().format, dst.aspect)?;
+    let formats_compatible = s.desc().format == d.desc().format
+        || (src.aspect == api::TextureAspects::COLOR
+            && dst.aspect == src.aspect
+            && sb.2 == db.2
+            && ((sb.0 == 1 && sb.1 == 1)
+                || (db.0 == 1 && db.1 == 1)
+                || (sb.0 == db.0 && sb.1 == db.1)));
+    let extents_compatible = src.extent[0].div_ceil(sb.0) == dst.extent[0].div_ceil(db.0)
+        && src.extent[1].div_ceil(sb.1) == dst.extent[1].div_ceil(db.1)
+        && src.extent[2] == dst.extent[2]
+        && ((sb.0, sb.1) != (db.0, db.1) || src.extent == dst.extent);
+    let dimensions_compatible = s.desc().dimension == d.desc().dimension
+        || e.device.maintenance5
+        || matches!(
+            (s.desc().dimension, d.desc().dimension),
+            (api::TextureDimension::D2, api::TextureDimension::D3)
+                | (api::TextureDimension::D3, api::TextureDimension::D2)
+        );
+    if !dimensions_compatible {
+        return Err(Error::Unsupported("Vulkan maintenance5 image type copy"));
+    }
+    if !s.desc().usage.contains(api::TextureUsage::COPY_SRC)
+        || !d.desc().usage.contains(api::TextureUsage::COPY_DST)
+        || !formats_compatible
+        || s.desc().samples != d.desc().samples
+        || !extents_compatible
+        || src.aspect != dst.aspect
+        || same_subresource(s, src, d, dst)
+    {
+        return Err(Error::InvalidRange);
+    }
+    // Without a graphics queue family, native depth and stencil image copies
+    // require single-sampled images even when the two aspect masks match.
+    if src.aspect != api::TextureAspects::COLOR
+        && s.desc().samples != 1
+        && !super::lane_supports_graphics(e)
+    {
+        return Err(Error::Unsupported(
+            "Vulkan multisampled depth/stencil copy requires graphics",
+        ));
+    }
     Ok(())
 }
 

@@ -349,6 +349,24 @@ fn explicit_buffer_and_texture_copies_round_trip() {
         )])
         .unwrap();
     encoder
+        .copy_texture_support(&region(&first), &region(&second))
+        .unwrap();
+    assert_eq!(
+        encoder.copy_texture_support(&region(&first), &region(&first)),
+        Err(Error::InvalidRange)
+    );
+    let mut invalid = region(&second);
+    invalid.extent[0] += 1;
+    assert_eq!(
+        encoder.copy_texture_support(&region(&first), &invalid),
+        Err(Error::InvalidRange)
+    );
+    let mut rejected = device.encoder(lane).unwrap();
+    assert_eq!(
+        rejected.copy_texture(region(&first), invalid),
+        Err(Error::InvalidRange)
+    );
+    encoder
         .copy_texture(region(&first), region(&second))
         .unwrap();
     encoder

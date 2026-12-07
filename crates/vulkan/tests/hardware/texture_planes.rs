@@ -75,7 +75,10 @@ fn maintenance5_copies_1d_array_to_3d_volume() {
         ),
     ])
     .unwrap();
-    match e.copy_texture(src(), dst()) {
+    let admission = e.copy_texture_support(&src(), &dst());
+    let recorded = e.copy_texture(src(), dst());
+    assert_eq!(admission, recorded);
+    match recorded {
         Ok(()) => {}
         Err(Error::Unsupported(_)) => {
             eprintln!("SKIP maintenance5 copy: device capability");

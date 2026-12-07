@@ -160,6 +160,7 @@ struct DeviceState {
     external_memory_handles: bool,
     external_semaphore_handles: bool,
     compute_family: u32,
+    compute_graphics: bool,
     compute_timestamp_bits: u32,
     compute_sparse_binding: bool,
     graphics_sparse_binding: bool,
@@ -638,6 +639,13 @@ impl fluxel_rhi_core::backend::CommandBackend for Vulkan {
         dst: api::TextureRegion<'_, Self>,
     ) -> Result<()> {
         copy::copy_texture(e, src, dst)
+    }
+    fn copy_texture_support(
+        e: &VulkanEncoder,
+        src: &api::TextureRegion<'_, Self>,
+        dst: &api::TextureRegion<'_, Self>,
+    ) -> Result<()> {
+        copy::copy_texture_support(e, src, dst)
     }
     fn buffer_to_texture(
         e: &mut VulkanEncoder,

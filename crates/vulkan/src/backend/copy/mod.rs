@@ -5,5 +5,10 @@ mod texture;
 
 pub(super) use buffer::{copy_buffer, write_buffer};
 pub(super) use texture::{
-    blit, buffer_to_texture, copy_texture, resolve, texture_to_buffer, write_texture,
+    blit, buffer_to_texture, copy_texture, copy_texture_support, resolve, texture_to_buffer,
+    write_texture,
 };
+
+fn lane_supports_graphics(encoder: &super::VulkanEncoder) -> bool {
+    encoder.lane.ordinal == 0 || (encoder.lane.ordinal == 1 && encoder.device.compute_graphics)
+}
