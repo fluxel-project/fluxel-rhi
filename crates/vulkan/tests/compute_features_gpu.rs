@@ -169,19 +169,33 @@ fn run(wgsl: bool, array: u8, measure_timestamps: bool) {
     }))
     .unwrap();
     let cache = d.create_pipeline_cache(None).unwrap();
+    let compute = d.compute().unwrap();
+    let pipeline_desc = |cache| ComputePipelineDesc {
+        label: None,
+        layout: pl.clone(),
+        compute: PipelineStage {
+            module: shader.clone(),
+            entry: "main".into(),
+            constants: vec![("value".into(), SpecializationValue::U32(42))],
+        },
+        cache: Some(cache),
+        required_subgroup_size: None,
+    };
+    let mut missing = pipeline_desc(cache.clone());
+    missing.compute.entry = "missing".into();
+    let error = compute.pipeline_support(&missing).unwrap_err();
+    assert!(matches!(error, Error::Shader(_)));
+    assert!(matches!(block(compute.create_pipeline(missing)), Err(actual) if actual == error));
+    let invalid_size = ComputePipelineDesc {
+        required_subgroup_size: Some(3),
+        ..pipeline_desc(cache.clone())
+    };
+    let error = compute.pipeline_support(&invalid_size).unwrap_err();
+    assert!(matches!(block(compute.create_pipeline(invalid_size)), Err(actual) if actual == error));
     let create = |cache| {
-        block(d.compute().unwrap().create_pipeline(ComputePipelineDesc {
-            label: None,
-            layout: pl.clone(),
-            compute: PipelineStage {
-                module: shader.clone(),
-                entry: "main".into(),
-                constants: vec![("value".into(), SpecializationValue::U32(42))],
-            },
-            cache: Some(cache),
-            required_subgroup_size: None,
-        }))
-        .unwrap()
+        let desc = pipeline_desc(cache);
+        compute.pipeline_support(&desc).unwrap();
+        block(compute.create_pipeline(desc)).unwrap()
     };
     let _first = create(cache.clone());
     let serialized = d.serialize_pipeline_cache(&cache).unwrap();

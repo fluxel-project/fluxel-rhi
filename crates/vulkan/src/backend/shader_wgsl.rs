@@ -5,6 +5,17 @@ use std::collections::HashSet;
 pub(super) struct WgslSource {
     desc: api::ShaderDesc,
     pub(super) immediate_layouts: Vec<(u32, u32)>,
+    entries: Vec<(String, naga::ShaderStage)>,
+}
+
+impl WgslSource {
+    pub(super) fn has_entry(&self, name: &str, kind: api::ShaderStage) -> Result<bool> {
+        let kind = stage(kind)?;
+        Ok(self
+            .entries
+            .iter()
+            .any(|(entry, shader_stage)| entry == name && *shader_stage == kind))
+    }
 }
 
 fn stage(stage: api::ShaderStage) -> Result<naga::ShaderStage> {
@@ -230,6 +241,11 @@ pub(crate) fn create_wgsl(device: &VulkanDevice, desc: &api::ShaderDesc) -> Resu
     }
     let (module, info) = parsed(device, desc)?;
     let immediate_layouts = immediate_layouts(desc, &module, &info)?;
+    let entries = module
+        .entry_points
+        .into_iter()
+        .map(|entry| (entry.name, entry.stage))
+        .collect();
     Ok(VulkanShader(Arc::new(ShaderState {
         device: device.0.clone(),
         module: vk::ShaderModule::null(),
@@ -238,6 +254,7 @@ pub(crate) fn create_wgsl(device: &VulkanDevice, desc: &api::ShaderDesc) -> Resu
         wgsl: Some(WgslSource {
             desc: desc.clone(),
             immediate_layouts,
+            entries,
         }),
     })))
 }

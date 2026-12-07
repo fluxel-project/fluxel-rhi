@@ -26,6 +26,6 @@ pub use layout::VulkanPipelineLayout;
 pub use raster::VulkanRasterPipeline;
 
 pub(crate) use binding::{create_group, create_group_layout, group_layout_support};
-pub(crate) use compute::create_compute;
+pub(crate) use compute::{compute_pipeline_support, create_compute};
 pub(crate) use layout::{create_layout, pipeline_layout_support};
 pub(crate) use raster::create_raster;

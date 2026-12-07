@@ -1667,6 +1667,9 @@ mod sampler;
 pub(crate) use sampler::usage as sampler_usage;
 #[path = "shader_wgsl.rs"]
 mod wgsl;
+#[path = "shader_entry.rs"]
+mod entry;
+pub(super) use entry::spirv_entry_id;
 pub(crate) use wgsl::{compile_variant, create_wgsl};
 #[path = "shader_numeric.rs"]
 mod numeric;

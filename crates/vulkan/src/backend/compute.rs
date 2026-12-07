@@ -12,6 +12,13 @@ impl fluxel_rhi_core::backend::ComputeOps<Vulkan> for VulkanCompute {
     where
         Vulkan: 'a;
 
+    fn pipeline_support(
+        device: &VulkanDevice,
+        desc: &api::ComputePipelineDesc<Vulkan>,
+    ) -> Result<()> {
+        pipeline::compute_pipeline_support(device, desc)
+    }
+
     fn create_pipeline<'a>(
         device: &'a VulkanDevice,
         desc: &'a api::ComputePipelineDesc<Vulkan>,

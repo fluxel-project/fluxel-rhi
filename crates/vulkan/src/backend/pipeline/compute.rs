@@ -39,10 +39,10 @@ impl Drop for Compute {
     }
 }
 
-pub(crate) fn create_compute(
+pub(crate) fn compute_pipeline_support(
     device: &VulkanDevice,
     desc: &api::ComputePipelineDesc<super::super::Vulkan>,
-) -> Result<VulkanComputePipeline> {
+) -> Result<()> {
     if let Some(size) = desc.required_subgroup_size {
         if !device.0.subgroup_size_control
             || !device
@@ -59,6 +59,16 @@ pub(crate) fn create_compute(
             return Err(Error::InvalidRange);
         }
     }
+    // SAFETY: Core checked the shader's device identity for both support and creation.
+    let source = unsafe { desc.compute.module.native_ref() };
+    source.validate_entry(&desc.compute.entry, api::ShaderStage::Compute)
+}
+
+pub(crate) fn create_compute(
+    device: &VulkanDevice,
+    desc: &api::ComputePipelineDesc<super::super::Vulkan>,
+) -> Result<VulkanComputePipeline> {
+    compute_pipeline_support(device, desc)?;
     // SAFETY: `ComputeDomain::create_pipeline` checked the shader and layout
     // DeviceIds against `device`; this borrow survives pipeline creation only.
     let source: &VulkanShader = unsafe { desc.compute.module.native_ref() };
@@ -150,8 +160,9 @@ pub(crate) fn create_compute(
 // Native SPIR-V can use LocalSizeId and arbitrary specialization expressions,
 // so it cannot be checked by this narrowly scoped parser.
 fn validate_generated_local_size(device: &VulkanDevice, words: &[u32], entry: &str) -> Result<()> {
-    let mut selected = None;
-    let mut modes = Vec::new();
+    let id = super::super::shader::spirv_entry_id(words, entry, api::ShaderStage::Compute)
+        .ok_or_else(|| Error::Shader("missing generated compute shader entry".into()))?;
+    let mut size = None;
     let mut offset = 5;
     while offset < words.len() {
         let count = (words[offset] >> 16) as usize;
@@ -159,26 +170,13 @@ fn validate_generated_local_size(device: &VulkanDevice, words: &[u32], entry: &s
             return Err(Error::Shader("invalid SPIR-V instruction".into()));
         }
         let inst = &words[offset..offset + count];
-        match inst[0] & 0xffff {
-            15 if count >= 4 && inst[1] == 5 => {
-                let name = inst[3..]
-                    .iter()
-                    .flat_map(|w| w.to_le_bytes())
-                    .take_while(|&b| b != 0)
-                    .collect::<Vec<_>>();
-                if name == entry.as_bytes() {
-                    selected = Some(inst[2]);
-                }
-            }
-            16 if count >= 6 && inst[2] == 17 => modes.push((inst[1], [inst[3], inst[4], inst[5]])),
-            _ => {}
+        if inst[0] & 0xffff == 16 && count >= 6 && inst[1] == id && inst[2] == 17 {
+            size = Some([inst[3], inst[4], inst[5]]);
+            break;
         }
         offset += count;
     }
-    let size = modes
-        .into_iter()
-        .find_map(|(id, size)| (Some(id) == selected).then_some(size))
-        .ok_or_else(|| Error::Shader("missing generated compute local size".into()))?;
+    let size = size.ok_or_else(|| Error::Shader("missing generated compute local size".into()))?;
     let invocations = size
         .iter()
         .try_fold(1u64, |n, &v| n.checked_mul(u64::from(v)))
