@@ -354,19 +354,23 @@ fn dynamic_descriptor_limits_are_reported_and_applied_across_groups() {
         }
         let full = make_group(max);
         let extra = make_group(1);
-        device
-            .create_pipeline_layout(&PipelineLayoutDesc {
-                label: None,
-                groups: &[&full],
-                push_constants: &[],
-            })
-            .unwrap();
+        let valid_layout = PipelineLayoutDesc {
+            label: None,
+            groups: &[&full],
+            push_constants: &[],
+        };
+        device.pipeline_layout_support(&valid_layout).unwrap();
+        device.create_pipeline_layout(&valid_layout).unwrap();
+        let oversized_layout = PipelineLayoutDesc {
+            groups: &[&full, &extra],
+            ..valid_layout
+        };
+        assert_eq!(
+            device.pipeline_layout_support(&oversized_layout),
+            Err(Error::InvalidRange)
+        );
         assert!(matches!(
-            device.create_pipeline_layout(&PipelineLayoutDesc {
-                label: None,
-                groups: &[&full, &extra],
-                push_constants: &[],
-            }),
+            device.create_pipeline_layout(&oversized_layout),
             Err(Error::InvalidRange)
         ));
         eprintln!(

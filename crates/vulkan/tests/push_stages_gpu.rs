@@ -68,26 +68,44 @@ fn disjoint_vertex_fragment_push_ranges_on_bundle() {
             }],
         })
         .unwrap();
-    let layout = d
-        .create_pipeline_layout(&PipelineLayoutDesc {
-            label: None,
-            groups: &[&bind_layout],
-            push_constants: &[
-                PushConstantRange {
-                    stages: vec![ShaderStage::Vertex, ShaderStage::Fragment],
-                    range: 0..4,
-                },
-                PushConstantRange {
-                    stages: vec![ShaderStage::Fragment],
-                    range: 0..4,
-                },
-                PushConstantRange {
-                    stages: vec![ShaderStage::Compute],
-                    range: 0..4,
-                },
-            ],
-        })
-        .unwrap();
+    let layout_desc = PipelineLayoutDesc {
+        label: None,
+        groups: &[&bind_layout],
+        push_constants: &[
+            PushConstantRange {
+                stages: vec![ShaderStage::Vertex, ShaderStage::Fragment],
+                range: 0..4,
+            },
+            PushConstantRange {
+                stages: vec![ShaderStage::Fragment],
+                range: 0..4,
+            },
+            PushConstantRange {
+                stages: vec![ShaderStage::Compute],
+                range: 0..4,
+            },
+        ],
+    };
+    d.pipeline_layout_support(&layout_desc).unwrap();
+    let layout = d.create_pipeline_layout(&layout_desc).unwrap();
+    let limit = d.capabilities().limits.max_push_constant_bytes;
+    let oversized = [
+        PushConstantRange {
+            stages: vec![ShaderStage::Vertex],
+            range: 0..limit,
+        },
+        PushConstantRange {
+            stages: vec![ShaderStage::Fragment],
+            range: 0..limit,
+        },
+    ];
+    let invalid = PipelineLayoutDesc {
+        push_constants: &oversized,
+        ..layout_desc
+    };
+    let expected = d.pipeline_layout_support(&invalid).unwrap_err();
+    assert!(matches!(expected, Error::Unsupported(_)));
+    assert!(matches!(d.create_pipeline_layout(&invalid), Err(actual) if actual == expected));
     let desc = || RasterPipelineDesc {
         label: None,
         layout: layout.clone(),

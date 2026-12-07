@@ -22,6 +22,8 @@ pub(crate) struct RaySupport {
     pub max_geometry_count: u64,
     pub max_primitive_count: u64,
     pub max_instance_count: u64,
+    pub max_per_stage_descriptors: u32,
+    pub max_layout_descriptors: u32,
 }
 
 impl RaySupport {
@@ -104,6 +106,9 @@ pub(crate) fn probe(instance: &Instance, physical: vk::PhysicalDevice) -> Result
         max_geometry_count: accel_properties.max_geometry_count,
         max_primitive_count: accel_properties.max_primitive_count,
         max_instance_count: accel_properties.max_instance_count,
+        max_per_stage_descriptors: accel_properties
+            .max_per_stage_descriptor_acceleration_structures,
+        max_layout_descriptors: accel_properties.max_descriptor_set_acceleration_structures,
     })
 }
 

@@ -289,6 +289,47 @@ pub(crate) fn create_layout(
     device: &VulkanDevice,
     desc: &api::PipelineLayoutDesc<'_, super::super::Vulkan>,
 ) -> Result<VulkanPipelineLayout> {
+    let PreparedLayout {
+        groups,
+        push_constants,
+        native_push_ranges,
+    } = prepare_layout(device, desc)?;
+    let sets: Vec<_> = groups.iter().map(VulkanBindGroupLayout::native).collect();
+    let info = vk::PipelineLayoutCreateInfo::default()
+        .set_layouts(&sets)
+        .push_constant_ranges(&native_push_ranges);
+    // SAFETY: the set-layout and push-range slices outlive this call, and all
+    // handles belong to the live DeviceState retained by the resulting Layout.
+    let layout =
+        unsafe { device.0.device.create_pipeline_layout(&info, None) }.map_err(vk_error)?;
+    Ok(VulkanPipelineLayout(Arc::new(Layout {
+        device: device.0.clone(),
+        layout,
+        public_groups: groups.clone(),
+        sampler_modes: vec![std::collections::HashMap::new(); groups.len()],
+        native_push_ranges,
+        _groups: groups,
+        push_constants,
+    })))
+}
+
+pub(crate) fn pipeline_layout_support(
+    device: &VulkanDevice,
+    desc: &api::PipelineLayoutDesc<'_, super::super::Vulkan>,
+) -> Result<()> {
+    prepare_layout(device, desc).map(|_| ())
+}
+
+struct PreparedLayout {
+    groups: Arc<[VulkanBindGroupLayout]>,
+    push_constants: PushConstants,
+    native_push_ranges: Arc<[vk::PushConstantRange]>,
+}
+
+fn prepare_layout(
+    device: &VulkanDevice,
+    desc: &api::PipelineLayoutDesc<'_, super::super::Vulkan>,
+) -> Result<PreparedLayout> {
     if desc
         .push_constants
         .iter()
@@ -359,30 +400,17 @@ pub(crate) fn create_layout(
         .groups
         .iter()
         .map(|group| {
-            // SAFETY: `Device::create_pipeline_layout` checked every group
-            // DeviceId against `device` before entering this backend function.
+            // SAFETY: Core checked every group's DeviceId for both support and creation.
             unsafe { group.native_ref() }.clone()
         })
         .collect();
-    buffer_limits::validate(&groups, &limits)?;
+    resource_limits::validate(&groups, &limits, &device.0.ray_support)?;
     validate_sampler_limits(&groups, &limits)?;
-    let sets: Vec<_> = groups.iter().map(VulkanBindGroupLayout::native).collect();
-    let info = vk::PipelineLayoutCreateInfo::default()
-        .set_layouts(&sets)
-        .push_constant_ranges(&native_push_ranges);
-    // SAFETY: the set-layout and push-range slices outlive this call, and all
-    // handles belong to the live DeviceState retained by the resulting Layout.
-    let layout =
-        unsafe { device.0.device.create_pipeline_layout(&info, None) }.map_err(vk_error)?;
-    Ok(VulkanPipelineLayout(Arc::new(Layout {
-        device: device.0.clone(),
-        layout,
-        public_groups: groups.clone(),
-        sampler_modes: vec![std::collections::HashMap::new(); groups.len()],
+    Ok(PreparedLayout {
+        groups,
         native_push_ranges,
-        _groups: groups,
         push_constants,
-    })))
+    })
 }
 
 fn pack_push_ranges(
@@ -515,7 +543,7 @@ fn check_sampler_limits(
 #[path = "../../tests/backend/pipeline/layout/sampler_budget_tests.rs"]
 mod sampler_budget_tests;
 
-mod buffer_limits;
+mod resource_limits;
 
 fn shader_stages(stages: &[api::ShaderStage]) -> Result<api::StageMask> {
     let mut mask = 0;

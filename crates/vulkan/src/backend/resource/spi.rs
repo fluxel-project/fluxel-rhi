@@ -136,4 +136,10 @@ impl fluxel_rhi_core::backend::ResourceBackend for Vulkan {
     ) -> Result<VulkanPipelineLayout> {
         pipeline::create_layout(device, desc)
     }
+    fn pipeline_layout_support(
+        device: &VulkanDevice,
+        desc: &api::PipelineLayoutDesc<'_, Self>,
+    ) -> Result<()> {
+        pipeline::pipeline_layout_support(device, desc)
+    }
 }
